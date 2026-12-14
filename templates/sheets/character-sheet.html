@@ -2,6 +2,7 @@
     <header class="sheet-header">
         <img class="sheet-portrait" src="{{img}}" alt="{{name}}" />
         <div class="header-info">
+            <div class="sheet-eyebrow">Heroes of Lite <span> / </span> Character</div>
             <h1 class="sheet-title"><input type="text" name="name" value="{{name}}" placeholder="Character Name" /></h1>
             <div class="header-details">
                 <div class="inline-field">
@@ -39,7 +40,7 @@
                 <!-- Left Column: always-visible vitals -->
                 <aside class="left-column">
                     <div class="hol-panel hp-display">
-                        <label>HP</label>
+                        <label>Hit Points</label>
                         <div class="hp-values">
                             <button type="button" class="hol-icon-button" data-action="adjustField" data-field="system.resources.hp.value" data-delta="-1" data-min="0" data-max="{{combatStatTotals.hp}}" title="Take damage">&minus;</button>
                             <input type="number" name="system.resources.hp.value" value="{{currentHP}}" min="0" max="{{combatStatTotals.hp}}" />
@@ -172,7 +173,7 @@
                                     {{/each}}
                                 </div>
                             </div>
-                            <div class="form-group">
+                            <div class="form-group terrain-field">
                                 <label>Terrain</label>
                                 <select name="system.terrain">
                                     {{selectOptions terrainOptions selected=system.terrain}}
@@ -306,6 +307,9 @@
                                     <div class="slot-body">
                                         {{#if this.equipped}}<span class="hol-badge equipped-badge" title="Equipped">E</span>{{/if}}
                                         <a class="item-name" data-action="openEmbeddedItem" data-item-id="{{this.item.id}}" title="Open weapon">{{this.item.name}}</a>
+                                        {{#if this.equipped}}
+                                        <button type="button" class="hol-icon-button" data-action="attackTarget" title="Attack targeted enemy" aria-label="Attack targeted enemy"><i class="fas fa-dice-d20"></i></button>
+                                        {{/if}}
                                         {{#unless this.equipped}}
                                         <button type="button" class="hol-button subtle" data-action="equipWeapon" data-weapon-id="{{this.item.id}}">Equip</button>
                                         {{/unless}}
@@ -474,6 +478,7 @@
                     {{#each weaponSlots}}
                     <div class="battle-inv-row {{#if this.equipped}}equipped{{/if}}">
                         {{#if this.item}}<span>{{this.item.name}}</span>{{else}}<span class="empty-text">&mdash;</span>{{/if}}
+                        {{#if this.equipped}}<button type="button" class="hol-icon-button" data-action="attackTarget" title="Attack targeted enemy" aria-label="Attack targeted enemy"><i class="fas fa-dice-d20"></i></button>{{/if}}
                     </div>
                     {{/each}}
                     <h4>Items</h4>

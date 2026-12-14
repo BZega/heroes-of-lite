@@ -13,6 +13,17 @@
                 <div class="forecast-stat"><label>Hit</label><span>{{attacker.hitChance}}</span></div>
                 <div class="forecast-stat"><label>Crit</label><span>{{attacker.critChance}}</span></div>
             </div>
+            <div class="forecast-stats forecast-unit-stats">
+                <div class="forecast-stat"><label>Atk</label><span>{{attacker.totals.atk}}</span></div>
+                <div class="forecast-stat"><label>Spd</label><span>{{attacker.totals.spd}}</span></div>
+                <div class="forecast-stat"><label>Dex</label><span>{{attacker.totals.dex}}</span></div>
+                <div class="forecast-stat"><label>Def</label><span>{{attacker.totals.def}}</span></div>
+                <div class="forecast-stat"><label>Res</label><span>{{attacker.totals.res}}</span></div>
+                <div class="forecast-stat"><label>Luck</label><span>{{attacker.totals.luck}}</span></div>
+                <div class="forecast-stat"><label>Hit</label><span>{{attacker.hit}}</span></div>
+                <div class="forecast-stat"><label>Avoid</label><span>{{attacker.avoid}}</span></div>
+                <div class="forecast-stat"><label>Crit Avd</label><span>{{attacker.critAvoid}}</span></div>
+            </div>
             <div class="forecast-badges">
                 {{#if attacker.effective}}<span class="hol-badge effective">Effective</span>{{/if}}
                 {{#if attacker.effectiveNegated}}<span class="hol-badge muted">Effect. blocked</span>{{/if}}
@@ -48,6 +59,17 @@
                 <div class="forecast-stat"><label>Hit</label><span>{{#if defender.canAct}}{{defender.hitChance}}{{else}}&mdash;{{/if}}</span></div>
                 <div class="forecast-stat"><label>Crit</label><span>{{#if defender.canAct}}{{defender.critChance}}{{else}}&mdash;{{/if}}</span></div>
             </div>
+            <div class="forecast-stats forecast-unit-stats">
+                <div class="forecast-stat"><label>Atk</label><span>{{defender.totals.atk}}</span></div>
+                <div class="forecast-stat"><label>Spd</label><span>{{defender.totals.spd}}</span></div>
+                <div class="forecast-stat"><label>Dex</label><span>{{defender.totals.dex}}</span></div>
+                <div class="forecast-stat"><label>Def</label><span>{{defender.totals.def}}</span></div>
+                <div class="forecast-stat"><label>Res</label><span>{{defender.totals.res}}</span></div>
+                <div class="forecast-stat"><label>Luck</label><span>{{defender.totals.luck}}</span></div>
+                <div class="forecast-stat"><label>Hit</label><span>{{defender.hit}}</span></div>
+                <div class="forecast-stat"><label>Avoid</label><span>{{defender.avoid}}</span></div>
+                <div class="forecast-stat"><label>Crit Avd</label><span>{{defender.critAvoid}}</span></div>
+            </div>
             <div class="forecast-badges">
                 {{#unless defender.canAct}}<span class="hol-badge muted">No counter</span>{{/unless}}
                 {{#if defender.effective}}<span class="hol-badge effective">Effective</span>{{/if}}
@@ -78,7 +100,7 @@
         <div class="forecast-buttons">
             <button type="button" class="hol-button" data-action="cancel">Cancel</button>
             <button type="button" class="hol-button primary" data-action="fight" {{#if outOfRange}}disabled{{/if}}>
-                <i class="fas fa-khanda"></i> Fight
+                <i class="fas fa-dice-d20"></i> Attack
             </button>
         </div>
     </div>

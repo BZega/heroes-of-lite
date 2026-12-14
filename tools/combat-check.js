@@ -5,7 +5,7 @@
 
 import assert from 'node:assert/strict';
 import { buildForecast, resolveCombat, accuracyMode, rollChance, requiredRoll, effectiveMultiplier } from '../modules/combat/engine.ts';
-import { diceNeeded } from '../modules/combat/apply.ts';
+import { diceNeeded, rollDicePool } from '../modules/combat/apply.ts';
 import { triangleRelation } from '../modules/rules.ts';
 
 /** Minimal stand-in for `buildUnitProfile` output. */
@@ -195,6 +195,24 @@ const tests = {
     assert.equal(countering.defender.staffCounter, true);
     // Might is ignored, so Power is the bare Attack of 10.
     assert.equal(countering.defender.power, 10);
+  },
+
+  'Staff counters are physical and limited to adjacent targets': () => {
+    const defender = profile({ group: 'staff', damageType: 'magical', range: { min: 1, max: 3 }, atk: 10 });
+    const adjacent = buildForecast({ attacker: profile({ def: 8, res: 0 }), defender, distance: 1 });
+    assert.equal(adjacent.defender.damage, 2);
+    assert.equal(adjacent.defender.mitigationStat, 'def');
+    const distant = buildForecast({ attacker: profile({ range: { min: 2, max: 2 } }), defender, distance: 2 });
+    assert.equal(distant.defender.canAct, false);
+  },
+
+  'Silenced and defeated units cannot use magical attacks': () => {
+    const magical = profile({ damageType: 'magical', status: { blocksMagic: true } });
+    assert.equal(buildForecast({ attacker: magical, defender: profile(), distance: 1 }).attacker.canAct, false);
+    assert.equal(buildForecast({ attacker: profile(), defender: magical, distance: 1 }).defender.canAct, false);
+    const staff = profile({ group: 'staff', damageType: 'magical', status: { blocksMagic: true } });
+    assert.equal(buildForecast({ attacker: profile(), defender: staff, distance: 1 }).defender.canAct, false);
+    assert.equal(buildForecast({ attacker: profile({ currentHP: 0 }), defender: profile(), distance: 1 }).attacker.canAct, false);
   },
 
   'Wrathful Staff lets a staff initiate with full Might': () => {
@@ -665,21 +683,23 @@ const tests = {
     }
   },
 
-  'Running out of pooled dice falls back rather than crashing': () => {
-    const f = buildForecast({ attacker: profile({ spd: 9 }), defender: profile({ spd: 4 }), distance: 1 });
-    const stingy = [15];
-    let i = 0;
-    const result = resolveCombat(f, { attacker: { hp: 30, maxHp: 30 }, defender: { hp: 30, maxHp: 30 } },
-      () => stingy[i++] ?? Math.ceil(Math.random() * 20));
-    assert.equal(result.log.length, f.order.length);
-    result.log.forEach(entry => assert.ok(entry.roll >= 1 && entry.roll <= 20));
+  'Dice pools do not silently substitute unlogged rolls': async () => {
+    globalThis.Roll = class {
+      dice = [{ results: [{ result: 12 }] }];
+      async evaluate() { return this; }
+    };
+    await assert.rejects(rollDicePool(0), /at least one/);
+    await assert.rejects(rollDicePool(2), /expected number/);
+    const pool = await rollDicePool(1);
+    assert.equal(pool.next(), 12);
+    assert.throws(() => pool.next(), /exhausted/);
   }
 };
 
 let failed = 0;
 for (const [name, run] of Object.entries(tests)) {
   try {
-    run();
+    await run();
     console.log(`  ok  ${name}`);
   } catch (error) {
     failed++;

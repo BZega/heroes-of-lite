@@ -124,12 +124,20 @@ async function postCombatCard(
  * Roll every die the exchange needs in one go so the engine can stay synchronous.
  */
 export async function rollDicePool(count: number): Promise<{ next: () => number; roll: Roll | null }> {
-  if (count <= 0) return { next: (): number => Math.ceil(Math.random() * 20), roll: null };
+  if (!Number.isInteger(count) || count <= 0) throw new Error('Combat requires at least one d20.');
 
   const roll = await new Roll(`${count}d20`).evaluate();
   const values = roll.dice[0]?.results?.map(result => result.result) ?? [];
+  if (values.length !== count) throw new Error('The combat dice pool did not return the expected number of dice.');
   let index = 0;
-  return { next: (): number => values[index++] ?? Math.ceil(Math.random() * 20), roll };
+  return {
+    next: (): number => {
+      const value = values[index++];
+      if (value === undefined) throw new Error('The combat dice pool was exhausted.');
+      return value;
+    },
+    roll
+  };
 }
 
 /** How many d20s a forecast will consume, accounting for advantage and disadvantage. */

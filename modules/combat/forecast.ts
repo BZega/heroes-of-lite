@@ -5,7 +5,8 @@
 
 import { appTemplate } from '../constants.ts';
 import { buildUnitProfile } from '../rules.ts';
-import { weaponTags } from '../refineIndex.ts';
+import { weaponTags, weaponRefines } from '../refineIndex.ts';
+import { syncRefineEffects } from '../effects/buffs.ts';
 import { buildForecast, resolveCombat } from './engine.ts';
 import { applyCombatResult, diceNeeded, rollDicePool, tokenDistance } from './apply.ts';
 import type { CombatForecast, ForecastSide, UnitProfile } from '../../types/hol.ts';
@@ -23,7 +24,6 @@ export default class HolCombatForecast extends foundry.applications.api.Handleba
 ) {
   declare attackerToken: Token;
   declare defenderToken: Token;
-  private _lastForecast: ForecastSnapshot | null = null;
 
   static override DEFAULT_OPTIONS = {
     id: 'hol-combat-forecast',
@@ -75,12 +75,15 @@ export default class HolCombatForecast extends foundry.applications.api.Handleba
 
   override async _prepareContext(): Promise<Record<string, any>> {
     const { attacker, defender, distance, forecast } = this.computeForecast();
-    this._lastForecast = { attacker, defender, forecast };
     const sideContext = (token: Token, profile: UnitProfile, side: ForecastSide) => ({
       name: token.name,
       img: token.document?.texture?.src ?? token.actor?.img,
       hp: profile.currentHP,
       maxHp: profile.totals.hp,
+      totals: side.totals,
+      hit: side.hit,
+      avoid: profile.derived.avoid,
+      critAvoid: profile.derived.critAvoid,
       hpPercent: profile.totals.hp > 0 ? Math.round((profile.currentHP / profile.totals.hp) * 100) : 0,
       weapon: side.weaponName,
       canAct: side.canAct,
@@ -128,7 +131,15 @@ export default class HolCombatForecast extends foundry.applications.api.Handleba
     super._onRender(context, options);
     this.element.querySelector('.forecast-weapon-select')?.addEventListener('change', async event => {
       const select = event.currentTarget as HTMLSelectElement;
-      await this.attackerToken.actor?.update({ 'system.inventory.equipped': select.value });
+      const actor = this.attackerToken.actor;
+      if (!actor?.isOwner) return;
+      const weapon = actor.items.get(select.value);
+      if (!weapon || weapon.type !== 'weapon') {
+        ui.notifications?.warn('That weapon is no longer available.');
+        return;
+      }
+      await actor.update({ 'system.inventory.equipped': select.value });
+      await syncRefineEffects(actor, weapon, weaponRefines(weapon));
       void this.render();
     });
   }
@@ -138,9 +149,13 @@ export default class HolCombatForecast extends foundry.applications.api.Handleba
   }
 
   static async _onFight(this: HolCombatForecast): Promise<void> {
-    const { attacker, defender, forecast } = this._lastForecast ?? this.computeForecast();
+    const { attacker, defender, forecast } = this.computeForecast();
     if (!forecast.attacker.canAct) {
-      ui.notifications?.warn('That target is out of range for the equipped weapon.');
+      ui.notifications?.warn('This unit cannot attack with its current weapon at that range.');
+      return;
+    }
+    if (!this.attackerToken.actor?.isOwner || !this.defenderToken.actor?.isOwner) {
+      ui.notifications?.warn('Both combatants must be controlled by you to apply this exchange. Ask the GM to resolve it.');
       return;
     }
 

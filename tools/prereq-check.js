@@ -5,7 +5,7 @@
 
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
-import { checkPrerequisites, skillCapForLevel, nextSkillLevel, proficiencyAllowance } from '../modules/skills.ts';
+import { checkPrerequisites, checkSkillEligibility, skillCapForLevel, nextSkillLevel, proficiencyAllowance } from '../modules/skills.ts';
 
 const skills = JSON.parse(await readFile(new URL('../data/seed/skills.json', import.meta.url), 'utf8'));
 const byId = new Map(skills.map(entry => [entry.id, entry]));
@@ -94,6 +94,18 @@ const tests = {
     assert.ok(qualifies('skill.expertise', unit({ level: 20 })));
     // Armour reaches level-20 skills at level 15 (rules p.12).
     assert.ok(qualifies('skill.expertise', unit({ level: 15, movementType: 'armor' })));
+  },
+
+  'Skill eligibility enforces level gates and reports malformed requirements': () => {
+    const context = {
+      level: 9, movementType: 'infantry', weaponProficiencies: new Set(),
+      trait: '', knownSlugs: new Set(), hasCombatArt: false, isGM: false
+    };
+    const candidate = prerequisite => ({ name: 'Test', system: { prerequisite } });
+    assert.match(checkSkillEligibility(candidate([' level:10 ']), context).reason, /level 10/);
+    assert.deepEqual(checkSkillEligibility(candidate(['level:10']), { ...context, level: 10 }), { ok: true });
+    assert.match(checkSkillEligibility(candidate(['level:ten']), context).reason, /valid level/);
+    assert.match(checkSkillEligibility(candidate(['unknown:10']), context).reason, /supported prerequisite/);
   },
 
   'Exclusive prerequisites block conflicting skills': () => {

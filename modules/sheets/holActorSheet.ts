@@ -38,6 +38,7 @@ export default class HolActorSheet extends foundry.applications.api.HandlebarsAp
             removeItem: this._onRemoveItem,
             toggleBattleMode: this._onToggleBattleMode,
             openEmbeddedItem: this._onOpenEmbeddedItem,
+            attackTarget: this._onAttackTarget,
             toggleStatus: this._onToggleStatus,
             setActiveSupport: this._onSetActiveSupport
         }
@@ -603,6 +604,23 @@ export default class HolActorSheet extends foundry.applications.api.HandlebarsAp
         // Refines that buff the wielder only apply while the weapon is held.
         const weapon = actor.items.get(weaponId) ?? null;
         await syncRefineEffects(actor, weapon, weapon ? weaponRefines(weapon) : []);
+    }
+
+    static async _onAttackTarget(this: HolActorSheet): Promise<void> {
+        const actor = this.document as Actor;
+        const controlled = (canvas?.tokens?.controlled ?? []).filter(token => token.actor?.uuid === actor.uuid);
+        const active = controlled.length ? controlled : actor.getActiveTokens().filter(token => token.actor?.uuid === actor.uuid);
+        if (active.length !== 1) {
+            ui.notifications?.warn('Select exactly one token for this character before attacking.');
+            return;
+        }
+        const targets = Array.from(game.user.targets);
+        if (targets.length !== 1) {
+            ui.notifications?.warn('Target exactly one enemy to attack.');
+            return;
+        }
+        const { default: HolCombatForecast } = await import('../combat/forecast.ts');
+        await HolCombatForecast.open(active[0], targets[0]);
     }
 
     /** Open the sheet for an embedded item (weapon, consumable, skill) on this actor. */

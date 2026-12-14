@@ -109,6 +109,7 @@ function buildSide(profile: UnitProfile, foeProfile: UnitProfile, { isInitiator,
   // Wrathful Staff, which lets it be used like any other weapon (rules p.10/p.37).
   const wrathfulStaff = mods.staffInitiate || (profile.skills?.has('wrathful-staff') ?? false);
   const staffCounter = weapon?.group === 'staff' && !isInitiator && !wrathfulStaff;
+  const damageType = staffCounter ? 'physical' : weapon?.damageType ?? 'physical';
   const might = !armed || staffCounter ? 0 : weapon!.might * multiplier;
 
   let power = totals.atk + might + profile.powerBonus;
@@ -119,10 +120,10 @@ function buildSide(profile: UnitProfile, foeProfile: UnitProfile, { isInitiator,
   // Blessed Strike targets the softer of Def/Res; Sorcery Blade forces Res.
   const mitigationStat: StatKey = mods.damageUsesLowerDefRes
     ? (foeTotals.def <= foeTotals.res ? 'def' : 'res')
-    : mods.damageVsRes || weapon?.damageType === 'magical' ? 'res' : 'def';
+    : mods.damageVsRes || damageType === 'magical' ? 'res' : 'def';
   const mitigation = foeTotals[mitigationStat];
 
-  const typedReduction = weapon?.damageType === 'magical'
+  const typedReduction = damageType === 'magical'
     ? foeMods.magicalDamageTaken
     : foeMods.physicalDamageTaken;
   const reduction = foeMods.damageTaken + typedReduction;
@@ -144,7 +145,7 @@ function buildSide(profile: UnitProfile, foeProfile: UnitProfile, { isInitiator,
     + mods.enemyCritAvoid;
   const canCrit = !tags.has('limit:noCrit');
 
-  const range = weapon?.range ?? { min: 1, max: 1 };
+  const range = staffCounter ? { min: 1, max: 1 } : weapon?.range ?? { min: 1, max: 1 };
   const effectiveRange = { min: range.min, max: range.max + mods.maxRange };
 
   const hitNeeded = requiredRoll(hit, avoid);
@@ -154,7 +155,7 @@ function buildSide(profile: UnitProfile, foeProfile: UnitProfile, { isInitiator,
     armed,
     weaponName: weapon?.name ?? 'Unarmed',
     weaponGroup: weapon?.group ?? '',
-    damageType: weapon?.damageType ?? 'physical',
+    damageType,
     range: effectiveRange,
     tags,
     mods,
@@ -244,7 +245,9 @@ export function buildForecast({ attacker, defender, distance = 1, turn = 1, cont
 
   const inAttackerRange = distance >= a.range.min && distance <= a.range.max;
   // Staves cannot initiate combat without Wrathful Staff (rules p.10).
-  a.canAct = a.armed && inAttackerRange && (a.weaponGroup !== 'staff' || a.wrathfulStaff);
+  a.canAct = a.armed && attacker.currentHP > 0 && defender.currentHP > 0 && inAttackerRange
+    && !(attacker.status.blocksMagic && attacker.equipped?.damageType === 'magical')
+    && (a.weaponGroup !== 'staff' || a.wrathfulStaff);
 
   // Distant Counter lets the defender answer from any range (rules p.65).
   const defenderInRange = defenderMods.counterAtAnyRange
@@ -252,6 +255,7 @@ export function buildForecast({ attacker, defender, distance = 1, turn = 1, cont
   d.canAct = d.armed
     && defenderInRange
     && !defender.status.blocksCounter
+    && !(defender.status.blocksMagic && defender.equipped?.damageType === 'magical')
     && defender.currentHP > 0;
 
   const spdDiff = a.totals.spd - d.totals.spd;

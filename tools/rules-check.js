@@ -62,6 +62,22 @@ const weapon = (id, might, weaponGroup = 'sword') => ({
 });
 
 const tests = {
+  'Dropping a level-gated skill below its required level warns and does not assign it': async () => {
+    const sheet = sheetFor({ level: 9 });
+    const warnings = [];
+    globalThis.ui = { notifications: { warn: message => warnings.push(message) } };
+    sheet.document.items.find = () => undefined;
+    let updated = false;
+    sheet.document.update = async () => { updated = true; };
+    sheet.document.createEmbeddedDocuments = async () => { throw new Error('ineligible skill was embedded'); };
+    await sheet._addSkillToActor({
+      name: 'Restricted Skill', type: 'skill',
+      system: { typeGroup: 'all-access', prerequisite: ['level:10'] }
+    }, 0);
+    assert.equal(updated, false);
+    assert.match(warnings[0], /level 10/);
+  },
+
   'Hit is floor(Dex / 4)': async () => {
     const ctx = await sheetFor({ stats: { hp: 15, atk: 3, spd: 3, dex: 6, def: 3, res: 3, luck: 3 } })._prepareContext({});
     assert.equal(ctx.derived.hit, 1);

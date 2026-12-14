@@ -1387,6 +1387,10 @@
   gap: 0.8rem;
 }
 
+.heroes-of-lite.hol-sheet .forecast-inner {
+  overflow-y: auto;
+}
+
 .heroes-of-lite.hol-sheet .forecast-grid {
   display: grid;
   grid-template-columns: 1fr 110px 1fr;
@@ -1408,7 +1412,11 @@
 .heroes-of-lite.hol-sheet .forecast-side.attacker {
   border-color: var(--hol-gold);
   box-shadow: inset 0 3px 0 var(--hol-gold);
+  order: 3;
 }
+
+.heroes-of-lite.hol-sheet .forecast-side.defender { order: 1; }
+.heroes-of-lite.hol-sheet .forecast-middle { order: 2; }
 
 .heroes-of-lite.hol-sheet .forecast-side.inactive {
   opacity: 0.65;
@@ -2213,3 +2221,389 @@
 .hol-chat-card .strike.is-crit { background: #f3d98c; }
 .hol-chat-card .strike-result { color: #b01713; }
 .hol-chat-card .hol-chat-footer { border-top-color: #8a5a28; }
+
+/* Character and asset sheets */
+.heroes-of-lite.hol-sheet:is(.actor-sheet, .item-sheet) {
+  --hol-navy: #213c4b;
+  --hol-navy-dark: #142a36;
+  --hol-crimson: #a23f40;
+  --hol-gold: #9c743d;
+  --hol-gold-soft: #d8b77c;
+  --hol-parchment: #f5f6f3;
+  --hol-parchment-dark: #e9eeeb;
+  --hol-surface: #fff;
+  --hol-brown: #315a62;
+  --hol-brown-dark: #213c4b;
+  --hol-tan: #e6f0ec;
+  --hol-ink: #253841;
+  --hol-ink-soft: #526870;
+  --hol-muted: #71858a;
+  --hol-border: #d5e0dc;
+  --hol-danger: #a23f40;
+  --hol-success: #39836f;
+  --hol-radius: 12px;
+  --hol-radius-sm: 7px;
+  --hol-gap: 0.8rem;
+  --hol-shadow: 0 3px 14px rgba(32, 59, 65, 0.06);
+  --hol-header: linear-gradient(120deg, #172f3d, #315c60);
+}
+
+.heroes-of-lite.hol-sheet:is(.actor-sheet, .item-sheet) .hol-sheet-inner {
+  container-type: inline-size;
+  font-family: "Segoe UI", "Signika", sans-serif;
+}
+
+.heroes-of-lite.hol-sheet:is(.actor-sheet, .item-sheet) .sheet-header,
+.heroes-of-lite.hol-sheet.actor-sheet.battle-active .sheet-header {
+  gap: 1.15rem;
+  padding: 1.1rem 1.35rem;
+  border: 0;
+  background: var(--hol-header);
+  box-shadow: none;
+}
+
+.heroes-of-lite.hol-sheet:is(.actor-sheet, .item-sheet) .sheet-portrait,
+.heroes-of-lite.hol-sheet.actor-sheet .battle-portrait {
+  border: 2px solid rgba(255, 255, 255, 0.65);
+  border-radius: 14px;
+  box-shadow: 0 4px 14px rgba(8, 24, 31, 0.2);
+}
+
+.heroes-of-lite.hol-sheet:is(.actor-sheet, .item-sheet) .header-info {
+  gap: 0.35rem;
+}
+
+.heroes-of-lite.hol-sheet:is(.actor-sheet, .item-sheet) .sheet-eyebrow {
+  color: #b7d4cb;
+  font-size: 0.65rem;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+}
+
+.heroes-of-lite.hol-sheet:is(.actor-sheet, .item-sheet) .sheet-eyebrow span {
+  padding: 0 0.2rem;
+  color: #d8b77c;
+}
+
+.heroes-of-lite.hol-sheet:is(.actor-sheet, .item-sheet) .sheet-title input {
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: #fff;
+  font-size: 1.5rem;
+  font-weight: 700;
+  line-height: 1.2;
+}
+
+.heroes-of-lite.hol-sheet:is(.actor-sheet, .item-sheet) .sheet-title input::placeholder {
+  color: #c9d8d5;
+}
+
+.heroes-of-lite.hol-sheet:is(.actor-sheet, .item-sheet) .header-details {
+  gap: 0.4rem 1rem;
+}
+
+.heroes-of-lite.hol-sheet:is(.actor-sheet, .item-sheet) .inline-field label {
+  color: #c8dcd7;
+  font-size: 0.65rem;
+}
+
+.heroes-of-lite.hol-sheet:is(.actor-sheet, .item-sheet) .inline-field input,
+.heroes-of-lite.hol-sheet:is(.actor-sheet, .item-sheet) .inline-field select {
+  min-height: 30px;
+  border-color: rgba(255, 255, 255, 0.2);
+  background-color: rgba(255, 255, 255, 0.94);
+}
+
+.heroes-of-lite.hol-sheet:is(.actor-sheet, .item-sheet) .sheet-tabs {
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  padding: 0.45rem 0.8rem;
+  gap: 0.25rem;
+  border: 0;
+  border-bottom: 1px solid var(--hol-border);
+  background: #f5f8f6;
+}
+
+.heroes-of-lite.hol-sheet:is(.actor-sheet, .item-sheet) .sheet-tabs .item {
+  flex: 1 0 auto;
+  padding: 0.55rem 0.7rem;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--hol-ink-soft);
+  font-size: 0.78rem;
+  font-style: normal;
+  text-shadow: none;
+}
+
+.heroes-of-lite.hol-sheet:is(.actor-sheet, .item-sheet) .sheet-tabs .item:hover {
+  background: #e5eeea;
+  color: var(--hol-navy);
+}
+
+.heroes-of-lite.hol-sheet:is(.actor-sheet, .item-sheet) .sheet-tabs .item.active {
+  background: var(--hol-navy);
+  color: #fff;
+  box-shadow: none;
+}
+
+.heroes-of-lite.hol-sheet:is(.actor-sheet, .item-sheet) .tab.active {
+  padding: 1.25rem 1.4rem;
+}
+
+.heroes-of-lite.hol-sheet:is(.actor-sheet, .item-sheet) h3,
+.heroes-of-lite.hol-sheet.actor-sheet .battle-quadrant h4 {
+  margin-bottom: 0.85rem;
+  padding-bottom: 0.55rem;
+  border-bottom: 1px solid var(--hol-border);
+  color: var(--hol-navy);
+  font-size: 0.9rem;
+  font-style: normal;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+  text-decoration: none;
+}
+
+.heroes-of-lite.hol-sheet:is(.actor-sheet, .item-sheet) .section-header h3 {
+  margin: 0;
+}
+
+.heroes-of-lite.hol-sheet:is(.actor-sheet, .item-sheet) input[type="text"],
+.heroes-of-lite.hol-sheet:is(.actor-sheet, .item-sheet) input[type="number"],
+.heroes-of-lite.hol-sheet:is(.actor-sheet, .item-sheet) textarea,
+.heroes-of-lite.hol-sheet:is(.actor-sheet, .item-sheet) select {
+  border-color: var(--hol-border);
+  border-radius: 7px;
+  background-color: #f9fbfa;
+  color: var(--hol-ink);
+  font-weight: 500;
+}
+
+.heroes-of-lite.hol-sheet:is(.actor-sheet, .item-sheet) .sheet-title input {
+  border-color: transparent;
+  background: transparent;
+  color: #fff;
+  font-weight: 700;
+}
+
+.heroes-of-lite.hol-sheet:is(.actor-sheet, .item-sheet) input:focus,
+.heroes-of-lite.hol-sheet:is(.actor-sheet, .item-sheet) textarea:focus,
+.heroes-of-lite.hol-sheet:is(.actor-sheet, .item-sheet) select:focus,
+.heroes-of-lite.hol-sheet:is(.actor-sheet, .item-sheet) :focus-visible {
+  outline: 2px solid #5b998b;
+  outline-offset: 1px;
+  border-color: #5b998b;
+  box-shadow: none;
+}
+
+.heroes-of-lite.hol-sheet:is(.actor-sheet, .item-sheet) .form-group > label,
+.heroes-of-lite.hol-sheet:is(.actor-sheet, .item-sheet) .stat-bonus-grid .stat-row label {
+  color: var(--hol-ink-soft);
+  font-size: 0.68rem;
+  font-weight: 700;
+}
+
+.heroes-of-lite.hol-sheet.item-sheet .field-grid {
+  grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
+}
+
+.heroes-of-lite.hol-sheet.actor-sheet .terrain-field {
+  grid-column: span 2;
+}
+
+.heroes-of-lite.hol-sheet:is(.actor-sheet, .item-sheet) .hol-panel,
+.heroes-of-lite.hol-sheet:is(.actor-sheet, .item-sheet) .hol-slot,
+.heroes-of-lite.hol-sheet:is(.actor-sheet, .item-sheet) .hol-checkbox,
+.heroes-of-lite.hol-sheet:is(.actor-sheet, .item-sheet) .stat-bonus-grid .stat-row,
+.heroes-of-lite.hol-sheet:is(.actor-sheet, .item-sheet) .charge-counter {
+  border-color: var(--hol-border);
+  background: #fff;
+}
+
+.heroes-of-lite.hol-sheet:is(.actor-sheet, .item-sheet) .hol-slot {
+  padding: 0.7rem 0.8rem;
+}
+
+.heroes-of-lite.hol-sheet:is(.actor-sheet, .item-sheet) .hol-slot.is-equipped,
+.heroes-of-lite.hol-sheet:is(.actor-sheet, .item-sheet) .support-entry.is-active-support {
+  border-color: #72a898;
+  background: #edf7f2;
+}
+
+.heroes-of-lite.hol-sheet:is(.actor-sheet, .item-sheet) .skill-slot:is(.over-cap, .has-issue),
+.heroes-of-lite.hol-sheet:is(.actor-sheet, .item-sheet) .stat-table .stat-row.over-cap {
+  border-color: var(--hol-danger);
+  background: #fff2f1;
+}
+
+.heroes-of-lite.hol-sheet:is(.actor-sheet, .item-sheet) .hol-tag,
+.heroes-of-lite.hol-sheet:is(.actor-sheet, .item-sheet) .hol-badge {
+  border-radius: 999px;
+  background: #e3f0e9;
+  color: #285d50;
+}
+
+.heroes-of-lite.hol-sheet:is(.actor-sheet, .item-sheet) .hol-button,
+.heroes-of-lite.hol-sheet:is(.actor-sheet, .item-sheet) .hol-icon-button {
+  border-color: var(--hol-border);
+  background: #fff;
+  color: var(--hol-navy);
+}
+
+.heroes-of-lite.hol-sheet:is(.actor-sheet, .item-sheet) .hol-button:hover,
+.heroes-of-lite.hol-sheet:is(.actor-sheet, .item-sheet) .hol-icon-button:hover {
+  border-color: #7ca99c;
+  background: #e3f0e9;
+}
+
+.heroes-of-lite.hol-sheet.actor-sheet .battle-toggle {
+  border-color: rgba(255, 255, 255, 0.35);
+  background: rgba(255, 255, 255, 0.1);
+  color: #fff;
+}
+
+.heroes-of-lite.hol-sheet.actor-sheet .battle-toggle:hover {
+  background: rgba(255, 255, 255, 0.22);
+}
+
+.heroes-of-lite.hol-sheet.actor-sheet .main-layout {
+  grid-template-columns: minmax(230px, 280px) minmax(0, 1fr);
+}
+
+.heroes-of-lite.hol-sheet.actor-sheet .left-column {
+  padding: 1rem;
+  border-right: 1px solid var(--hol-border);
+  background: #f1f5f2;
+}
+
+.heroes-of-lite.hol-sheet.actor-sheet .hp-display {
+  padding: 0.9rem;
+  border-top: 3px solid #6fa893;
+}
+
+.heroes-of-lite.hol-sheet.actor-sheet :is(.hp-display > label, .derived-stat label,
+  .combat-preview .preview-row label, .stat-table .stat-row label,
+  .battle-stat-row label, .battle-nc-row label, .battle-mini-stat label,
+  .battle-terrain-section label) {
+  padding: 0;
+  background: transparent;
+  color: var(--hol-ink-soft);
+  text-align: left;
+  font-weight: 700;
+}
+
+.heroes-of-lite.hol-sheet.actor-sheet .hp-display > label {
+  margin-bottom: 0.6rem;
+  text-align: center;
+}
+
+.heroes-of-lite.hol-sheet.actor-sheet .hp-values input {
+  font-size: 1.25rem;
+  font-weight: 700;
+}
+
+.heroes-of-lite.hol-sheet.actor-sheet .derived-stat {
+  min-height: 52px;
+  padding: 0.6rem;
+  border-color: var(--hol-border);
+  background: #fff;
+}
+
+.heroes-of-lite.hol-sheet.actor-sheet .derived-stat span,
+.heroes-of-lite.hol-sheet.actor-sheet .combat-preview .total,
+.heroes-of-lite.hol-sheet.actor-sheet .stat-table .stat-row .total {
+  color: #276b5b;
+  font-size: 1.1rem;
+}
+
+.heroes-of-lite.hol-sheet.actor-sheet .combat-preview {
+  padding: 0.85rem;
+}
+
+.heroes-of-lite.hol-sheet.actor-sheet .stat-table .stat-header {
+  border-color: var(--hol-border);
+  color: var(--hol-muted);
+}
+
+.heroes-of-lite.hol-sheet.actor-sheet .stat-table .stat-row {
+  padding: 0.45rem 0.55rem;
+  border-color: var(--hol-border);
+  background: #f8faf9;
+}
+
+.heroes-of-lite.hol-sheet.actor-sheet .battle-grid {
+  grid-template-rows: auto auto;
+  gap: 0.75rem;
+  padding: 0.9rem;
+  overflow-y: auto;
+  background: #eef3f0;
+}
+
+.heroes-of-lite.hol-sheet.actor-sheet .battle-quadrant {
+  overflow: visible;
+  padding: 1rem;
+  border: 1px solid var(--hol-border);
+  border-radius: 12px;
+  background: #fff;
+}
+
+.heroes-of-lite.hol-sheet.actor-sheet :is(.battle-stat-row, .battle-nc-row, .battle-mini-stat) {
+  border-color: transparent;
+  background: #f3f7f5;
+}
+
+.heroes-of-lite.hol-sheet.actor-sheet :is(.battle-inv-row, .battle-skill-entry, .battle-support-entry) {
+  border-color: var(--hol-border);
+  background: #f8faf9;
+}
+
+.heroes-of-lite.hol-sheet.actor-sheet :is(.battle-inv-row.equipped, .battle-skill-entry.has-skill) {
+  border-color: #b7d9ca;
+  background: #edf7f2;
+}
+
+@container (max-width: 720px) {
+  .heroes-of-lite.hol-sheet.actor-sheet .main-layout {
+    display: flex;
+    flex-direction: column;
+    overflow-y: auto;
+  }
+
+  @container (max-width: 430px) {
+    .heroes-of-lite.hol-sheet.actor-sheet .terrain-field {
+      grid-column: auto;
+    }
+
+    .heroes-of-lite.hol-sheet:is(.actor-sheet, .item-sheet) .sheet-header {
+      flex-wrap: wrap;
+    }
+  }
+
+  .heroes-of-lite.hol-sheet.actor-sheet .left-column {
+    flex: none;
+    overflow: visible;
+    border-right: 0;
+    border-bottom: 1px solid var(--hol-border);
+  }
+
+  .heroes-of-lite.hol-sheet.actor-sheet .right-column {
+    flex: none;
+  }
+
+  .heroes-of-lite.hol-sheet.actor-sheet .right-column .tab.active {
+    overflow: visible;
+  }
+
+  .heroes-of-lite.hol-sheet.actor-sheet .battle-grid {
+    display: flex;
+    flex-direction: column;
+    overflow-y: auto;
+  }
+
+  .heroes-of-lite.hol-sheet.actor-sheet .battle-quadrant {
+    flex: none;
+    overflow: visible;
+  }
+}

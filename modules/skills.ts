@@ -22,7 +22,7 @@ export function slugForSkill(skill: { name?: string; flags?: Record<string, any>
 
 /** Prerequisites may be authored as an array or a comma separated string. */
 export function toPrereqArray(value: unknown): string[] {
-  if (Array.isArray(value)) return value.map(String);
+  if (Array.isArray(value)) return value.map(part => String(part).trim()).filter(Boolean);
   return String(value ?? '').split(',').map(part => part.trim()).filter(Boolean);
 }
 
@@ -106,15 +106,16 @@ export function parseAlternatives(raw: unknown): { kind: string; value: string }
   const alternatives: { kind: string; value: string }[] = [];
   let kind = '';
   for (const segment of String(raw).split('|')) {
-    const idx = segment.indexOf(':');
+    const part = segment.trim();
+    const idx = part.indexOf(':');
     if (idx !== -1) {
-      kind = segment.slice(0, idx);
-      alternatives.push({ kind, value: segment.slice(idx + 1) });
+      kind = part.slice(0, idx).trim();
+      alternatives.push({ kind, value: part.slice(idx + 1).trim() });
     } else if (kind) {
-      alternatives.push({ kind, value: segment });
+      alternatives.push({ kind, value: part });
     } else {
       // A valueless prerequisite such as `gmOnly` is the kind itself.
-      alternatives.push({ kind: segment, value: '' });
+      alternatives.push({ kind: part, value: '' });
     }
   }
   return alternatives;
@@ -128,7 +129,8 @@ function checkClause({ kind, value }: { kind: string; value: string }, context: 
 
   switch (kind) {
     case 'level': {
-      const need = Number(value) || 0;
+      const need = Number(value);
+      if (!Number.isInteger(need) || need < 1) return `a valid level requirement (found "${value}")`;
       if (effectiveLevel >= need) return true;
       return armorBonus
         ? `level ${need} (you are level ${context.level}; Armor counts as ${effectiveLevel})`
@@ -145,14 +147,13 @@ function checkClause({ kind, value }: { kind: string; value: string }, context: 
     case 'exclusive':
       return !context.knownSlugs.has(value) || `you already have the exclusive skill ${value.replace(/-/g, ' ')}`;
     case 'requires':
-      if (value !== 'combatArt') return true;
+      if (value !== 'combatArt') return `a supported requirement (found "${kind}:${value}")`;
       return context.hasCombatArt || 'at least one Combat Art';
     case 'gmOnly':
     case 'gmApproval':
       return context.isGM || 'the Game Master to assign it';
     default:
-      // Unmodelled prerequisite kinds are not enforced.
-      return true;
+      return `a supported prerequisite (found "${kind}${value ? `:${value}` : ''}")`;
   }
 }
 

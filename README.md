@@ -21,10 +21,10 @@ Wait, Open Sheet.
 The menu live-refreshes when you change targets, so you can retarget without reopening it.
 
 Attacking
-Target an enemy (press T over their token), then Attack in the menu, or press E, or type /attack. That opens the Combat Forecast (forecast.ts) — a Fire Emblem style side-by-side showing damage, number of strikes, hit %, crit %, advantage/disadvantage, weapon triangle, effectiveness, the strike order, and the speed difference. There's a weapon dropdown that re-equips
+Target an enemy (press T over their token), then use the dice button beside the equipped weapon on the character sheet, Attack in the menu, press E, or type /attack. That opens the Combat Forecast (forecast.ts) — a Fire Emblem style side-by-side showing damage, number of strikes, hit %, crit %, advantage/disadvantage, weapon triangle, effectiveness, the strike order, and the speed difference. There's a weapon dropdown that re-equips
 and recomputes on the fly.
 
-Click Fight and the system rolls the whole exchange as one dice pool, applies HP, statuses and Charge to both actors, and posts a combat card to chat.
+Click Attack and the system rolls the whole exchange as one dice pool, applies HP, statuses and Charge to both actors, and posts a combat card to chat. Currently, resolving the exchange requires ownership of both actors; otherwise a GM must resolve it. Per-owner chat damage application is not yet available.
 
 What it does for you vs. what you still do
 Automated: hit rolls vs Avoid (ties to defender), advantage/disadvantage thresholds, crits vs Critical Avoid, follow-ups at 4+ Speed, Vantage/Desperation ordering, weapon triangle Hit and Tri, effective-damage tripling (and the Shield skills that negate it), post-combat damage, status infliction from refines, Charge gain, terrain Avoid/Def, and support bonuses when partners are within 2 tiles.

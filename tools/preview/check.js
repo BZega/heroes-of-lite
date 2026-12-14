@@ -150,6 +150,27 @@ async function run() {
       layout.forEach(problem => failures.push(`${win.slug}: ${problem}`));
       consoleErrors.forEach(error => failures.push(`${win.slug}: console error - ${error}`));
 
+      if (win.classes.includes('actor-sheet') || win.classes.includes('item-sheet')) {
+        for (const width of [560, 400]) {
+          await page.locator('.hol-sheet').evaluate((root, size) => { root.style.width = `${size}px`; }, width);
+          const target = win.slug === 'actor-battle'
+            ? page.locator('.battle-terrain-value')
+            : page.locator('.tab.active input:visible, .tab.active select:visible, .tab.active textarea:visible').last();
+          if (await target.count()) {
+            await target.scrollIntoViewIfNeeded();
+            const visible = await target.evaluate(el => {
+              const control = el.getBoundingClientRect();
+              const window = el.closest('.window-content').getBoundingClientRect();
+              return control.left >= window.left - 1 && control.right <= window.right + 1
+                && control.top >= window.top - 1 && control.bottom <= window.bottom + 1;
+            });
+            if (!visible) failures.push(`${win.slug}: content is unreachable at ${width}px`);
+          }
+          const overflow = await page.locator('.hol-sheet').evaluate(root => root.scrollWidth - root.clientWidth);
+          if (overflow > 1) failures.push(`${win.slug}: horizontal overflow at ${width}px`);
+        }
+      }
+
       await page.close();
     }
   } finally {
