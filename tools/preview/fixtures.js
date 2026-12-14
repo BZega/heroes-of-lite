@@ -260,6 +260,7 @@ export const actionMenuContext = {
   configured: true,
   canAct: true,
   phaseName: 'Player',
+  folder: 'attack',
   hasSelectedWeapon: true,
   weapons: [
     { id: 'w1', name: 'Silver Lance', equipped: true },

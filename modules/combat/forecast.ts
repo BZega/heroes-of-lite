@@ -5,13 +5,13 @@
 
 import { appTemplate } from '../constants.ts';
 import { buildUnitProfile } from '../rules.ts';
-import { weaponTags, weaponRefines } from '../refineIndex.ts';
-import { syncRefineEffects } from '../effects/buffs.ts';
+import { weaponTags } from '../refineIndex.ts';
 import { canEquipWeapon } from '../skills.ts';
 import { buildForecast } from './engine.ts';
 import { tokenDistance } from './apply.ts';
-import { requestCombat } from './authority.ts';
+import { requestCombat, requestEquipment } from './authority.ts';
 import { availableCombatStrategies, validateCombatStrategies } from './strategies.ts';
+import { phaseState } from './phaseState.ts';
 import type { CombatStrategy } from './strategies.ts';
 import type { CombatForecast, ForecastSide, UnitProfile } from '../../types/hol.ts';
 
@@ -29,6 +29,7 @@ export default class HolCombatForecast extends foundry.applications.api.Handleba
   declare attackerToken: Token;
   declare defenderToken: Token;
   private _submittingCombat = false;
+  private _actorHook: number | null = null;
   private _strategies: CombatStrategy[] = [];
 
   static override DEFAULT_OPTIONS = {
@@ -133,6 +134,7 @@ export default class HolCombatForecast extends foundry.applications.api.Handleba
       defender: sideContext(this.defenderToken, defender, forecast.defender),
       order: forecast.order,
       weapons,
+      phaseConfigured: (phaseState(game.combat)?.index ?? -1) >= 0,
       invalidWeapon,
       hasSelectedWeapon: weapons.some(weapon => weapon.equipped),
       strategies: availableCombatStrategies(attacker).map(skill => ({
@@ -161,9 +163,14 @@ export default class HolCombatForecast extends foundry.applications.api.Handleba
         void this.render();
         return;
       }
-      await actor.update({ 'system.inventory.equipped': select.value });
-      await syncRefineEffects(actor, weapon, weaponRefines(weapon));
-      void this.render();
+      try {
+        await requestEquipment(this.attackerToken, select.value);
+        void this.render();
+      } catch (error) {
+        console.error('HoL | Could not equip weapon:', error);
+        ui.notifications?.error(error instanceof Error ? error.message : 'Could not equip weapon. See the console.');
+        void this.render();
+      }
     });
     for (const input of this.element.querySelectorAll<HTMLInputElement>('input[data-strategy]')) {
       input.addEventListener('change', () => {
@@ -186,6 +193,17 @@ export default class HolCombatForecast extends foundry.applications.api.Handleba
         void this.render();
       });
     }
+    if (this._actorHook === null) {
+      this._actorHook = Hooks.on('updateActor', (actor: Actor) => {
+        if (actor.uuid === this.attackerToken.actor?.uuid || actor.uuid === this.defenderToken.actor?.uuid) void this.render();
+      });
+    }
+  }
+
+  override _onClose(options: Record<string, unknown>): void {
+    if (this._actorHook !== null) Hooks.off('updateActor', this._actorHook);
+    this._actorHook = null;
+    super._onClose(options);
   }
 
   static async _onCancel(this: HolCombatForecast): Promise<void> {

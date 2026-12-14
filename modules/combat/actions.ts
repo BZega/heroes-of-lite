@@ -2,12 +2,14 @@
  * Non-attack actions a unit can take on its phase (rules p.22-25).
  */
 
-import { buildUnitProfile } from '../rules.ts';
+import { buildUnitProfile, SHIFTER_TRAITS } from '../rules.ts';
 import { weaponTags } from '../refineIndex.ts';
+import { canEquipWeapon } from '../skills.ts';
 import { clearStatusesOnKO, cureStatuses } from '../effects/statuses.ts';
 import { applyTonic, tonicEffectData } from '../effects/buffs.ts';
 import { tokenDistance } from './apply.ts';
-import { phaseRound } from './phaseState.ts';
+import { phaseRound, phaseState } from './phaseState.ts';
+import { availableWholeAction, halfActionsUsed } from './actionState.ts';
 
 const announce = (token: Token, flavor: string): Promise<ChatMessage> => ChatMessage.create({
   speaker: ChatMessage.getSpeaker({ token: token.document }),
@@ -153,16 +155,18 @@ export async function useStaffEffect(token: Token, targetToken?: Token | null): 
   await announce(token, `heals <strong>${targetToken.name}</strong> for ${healed - targetProfile.currentHP} HP with ${weapon.name}.`);
 }
 
-/** Untransforming retains Gauge until a phase is spent resting (rules p.11). */
-export async function toggleTransform(token: Token): Promise<void> {
+export function hasTransformationWeapon(actor: Actor): boolean {
+  return ((actor.system.inventory?.weapons ?? []) as string[]).some(id => {
+    const item = actor.items.get(id);
+    return item?.type === 'weapon' && Object.hasOwn(SHIFTER_TRAITS, item.system?.weaponGroup ?? '');
+  });
+}
+
+export function validateTransform(token: Token): void {
   const actor = token.actor;
   if (!actor) throw new Error('The acting token has no unit.');
   const profile = buildUnitProfile(actor, { weaponTags });
-
-  if (!profile.isShifter) {
-    throw new Error('Only Strike, Talon and Breath users can transform.');
-  }
-
+  if (profile.currentHP <= 0) throw new Error('A defeated unit cannot act.');
   const combat = game.combat;
   const round = phaseRound(combat);
   const inCombat = !!combat && round > 0 && combat.combatants.some(combatant =>
@@ -171,6 +175,28 @@ export async function toggleTransform(token: Token): Promise<void> {
   if (inCombat && actor.system.transformedThisPhase) {
     throw new Error('A unit can only transform or untransform once per phase.');
   }
+  if (!profile.isTransformed) {
+    const weapon = profile.equipped && actor.items.get(profile.equipped.id);
+    if (!profile.isShifter || !weapon || !canEquipWeapon(actor, weapon)) {
+      throw new Error('Equip a proficient Strike, Talon, or Breath weapon before transforming.');
+    }
+  }
+  if ((phaseState(combat)?.index ?? -1) >= 0) {
+    availableWholeAction(token, true);
+    if (halfActionsUsed(token)) throw new Error('Transform before using any actions.');
+  }
+}
+
+/** Untransforming retains Gauge until a phase is spent resting (rules p.11). */
+export async function toggleTransform(token: Token): Promise<void> {
+  validateTransform(token);
+  const actor = token.actor!;
+  const profile = buildUnitProfile(actor, { weaponTags });
+  const combat = game.combat;
+  const round = phaseRound(combat);
+  const inCombat = !!combat && round > 0 && combat.combatants.some(combatant =>
+    combatant.token?.uuid === token.document.uuid
+  );
 
   const transforming = !profile.isTransformed;
   const gauge = transforming

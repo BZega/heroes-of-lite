@@ -31,6 +31,7 @@ declare global {
     delete(): Promise<this>;
     toObject(): Record<string, any>;
     _preCreate(data: Record<string, any>, options: Record<string, unknown>, user: unknown): Promise<boolean | void>;
+    _preUpdate(data: Record<string, any>, options: Record<string, unknown>, user: GameUser): Promise<boolean | void>;
     getFlag(scope: string, key: string): unknown;
     setFlag(scope: string, key: string, value: unknown): Promise<this>;
     unsetFlag(scope: string, key: string): Promise<this>;

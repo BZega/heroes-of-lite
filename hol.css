@@ -1689,6 +1689,113 @@
    Action menu
    ========================================================================== */
 
+.heroes-of-lite.hol-sheet .command-header {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  min-width: 0;
+}
+
+.heroes-of-lite.hol-sheet .command-header img {
+  width: 36px;
+  height: 36px;
+  object-fit: cover;
+  border-radius: 6px;
+}
+
+.heroes-of-lite.hol-sheet .command-header > div {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.heroes-of-lite.hol-sheet .command-header small,
+.heroes-of-lite.hol-sheet .command-detail small {
+  color: var(--hol-ink-soft);
+  font-size: 0.72rem;
+}
+
+.heroes-of-lite.hol-sheet .command-icon {
+  flex: 0 0 30px;
+  width: 30px;
+  padding: 0;
+}
+
+.heroes-of-lite.hol-sheet .command-folders {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 0.3rem;
+}
+
+.heroes-of-lite.hol-sheet .command-layout.has-open-folder {
+  display: grid;
+  grid-template-columns: 130px minmax(0, 1fr);
+  gap: 0.4rem;
+  align-items: start;
+}
+
+.heroes-of-lite.hol-sheet .has-open-folder .command-folders {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.heroes-of-lite.hol-sheet .command-folders button {
+  min-width: 0;
+  min-height: 48px;
+  padding: 0.35rem 0.1rem;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.2rem;
+  font-size: 0.66rem;
+  line-height: 1.15;
+}
+
+.heroes-of-lite.hol-sheet .command-folders button[aria-expanded="true"] {
+  border-color: var(--hol-gold);
+  background: rgba(201, 162, 39, 0.18);
+}
+
+.heroes-of-lite.hol-sheet .command-folders button:disabled,
+.heroes-of-lite.hol-sheet .command-detail button:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.heroes-of-lite.hol-sheet .command-detail {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  border: 1px solid var(--hol-border);
+  border-radius: var(--hol-radius);
+  padding: 0.55rem;
+  background: var(--hol-surface);
+  min-width: 0;
+  max-height: 320px;
+  overflow-y: auto;
+}
+
+.heroes-of-lite.hol-sheet .command-row,
+.heroes-of-lite.hol-sheet .command-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  min-width: 0;
+}
+
+.heroes-of-lite.hol-sheet .command-row > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.heroes-of-lite.hol-sheet .command-row button {
+  flex: 0 0 auto;
+  width: auto;
+  min-width: 2rem;
+}
+
 .heroes-of-lite.hol-sheet .action-header {
   display: flex;
   align-items: center;

@@ -185,9 +185,8 @@
                             <div class="form-group">
                                 <label>Gauge <span class="derived-tag" title="Decreases by 1 each transformed turn to a minimum of 1; resets after a turn untransformed">shifter</span></label>
                                 <div class="hol-stepper">
-                                    <button type="button" class="hol-icon-button" data-action="adjustField" data-field="system.gauge" data-delta="-1" data-min="0" data-max="4" title="Lower gauge">&minus;</button>
-                                    <input type="number" name="system.gauge" value="{{system.gauge}}" min="0" max="4" />
-                                    <button type="button" class="hol-icon-button" data-action="adjustField" data-field="system.gauge" data-delta="1" data-min="0" data-max="4" title="Raise gauge">&plus;</button>
+                                    <span>{{#if isTransformed}}{{derived.gauge}}{{else}}Untransformed{{/if}}</span>
+                                    <button type="button" data-action="transform" {{#unless canTransform}}disabled{{/unless}} title="{{transformReason}}">{{#if isTransformed}}Untransform{{else}}Transform{{/if}}</button>
                                 </div>
                             </div>
                             {{/if}}

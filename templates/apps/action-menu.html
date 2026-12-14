@@ -1,100 +1,60 @@
 <div class="hol-sheet-inner action-menu-inner">
-    <header class="action-header">
-        <img class="action-portrait" src="{{img}}" alt="{{name}}" />
-        <div class="action-identity">
-            <div class="action-eyebrow">UNIT COMMAND</div>
-            <div class="action-name">{{name}}</div>
-            <div class="action-hp">
-                <div class="forecast-hp-bar"><div class="forecast-hp-fill" style="width: {{hpPercent}}%"></div></div>
-                <span>{{hp}} / {{maxHp}}</span>
-            </div>
-            <div class="action-meta">
-                <span>{{status}}</span><span>&bull;</span><span>Charge {{charge}}</span>
-            </div>
-        </div>
-        <button type="button" class="hol-icon-button" data-action="openSheet" title="Open sheet"><i class="fas fa-user"></i></button>
+    <header class="command-header">
+        <img src="{{img}}" alt="" />
+        <div><strong>{{name}}</strong><small>HP {{hp}} / {{maxHp}} &middot; Charge {{charge}}</small></div>
+        <button type="button" class="command-icon" data-action="openSheet" title="Open sheet" aria-label="Open sheet"><i class="fas fa-user"></i></button>
     </header>
-
-    <div class="action-summary">
-        <div><span class="action-summary-label">PHASE</span><strong>{{#if phaseName}}{{phaseName}}{{else}}Not configured{{/if}}</strong></div>
-        <div><span class="action-summary-label">MOVEMENT</span><strong>{{move}} tiles</strong><small>Track manually</small></div>
-        <div><span class="action-summary-label">TERRAIN</span><strong>{{terrain}}</strong><small>Cost {{terrainCost}} / tile</small></div>
-    </div>
-
     {{#if actionReason}}<p class="action-notice">{{actionReason}}</p>{{/if}}
-    <div class="action-target">
-        {{#if targetName}}
-            Target: <strong>{{targetName}}</strong> &mdash; {{distance}} tile{{#unless (eq distance 1)}}s{{/unless}} away
-        {{else}}
-            <span class="empty-text">No target selected</span>
-        {{/if}}
-    </div>
+    <div class="command-layout {{#if folder}}has-open-folder{{/if}}">
+    <nav class="command-folders" aria-label="Unit actions">
+        <button type="button" data-action="folder" data-folder="movement" aria-expanded="{{#if (eq folder 'movement')}}true{{else}}false{{/if}}"><i class="fas fa-person-walking"></i><span>Movement</span></button>
+        <button type="button" data-action="folder" data-folder="skills" aria-expanded="{{#if (eq folder 'skills')}}true{{else}}false{{/if}}"><i class="fas fa-star"></i><span>Skills</span></button>
+        <button type="button" data-action="terrain"><i class="fas fa-mountain"></i><span>Terrain</span></button>
+        <button type="button" data-action="folder" data-folder="attack" aria-expanded="{{#if (eq folder 'attack')}}true{{else}}false{{/if}}"><i class="fas fa-khanda"></i><span>Attack</span></button>
+        <button type="button" data-action="folder" data-folder="items" aria-expanded="{{#if (eq folder 'items')}}true{{else}}false{{/if}}"><i class="fas fa-flask"></i><span>Items</span></button>
+        <button type="button" data-action="rescue" {{#unless canRescue}}disabled{{/unless}} title="{{#if configured}}Rescue requires manual resolution during configured phases{{else}}Rescue the targeted ally{{/if}}"><i class="fas fa-hands-holding"></i><span>Rescue</span></button>
+        <button type="button" data-action="wait" {{#unless configured}}disabled{{/unless}} {{#unless canAct}}disabled{{/unless}}><i class="fas fa-hourglass-half"></i><span>Wait</span></button>
+        {{#if isShifter}}<button type="button" data-action="transform" {{#unless canTransform}}disabled{{/unless}} title="{{transformReason}}"><i class="fas fa-paw"></i><span>{{#if isTransformed}}Untransform{{else}}Transform{{/if}}</span></button>{{/if}}
+    </nav>
 
-    <div class="action-loadout">
-        <label for="action-weapon-select">Equipped weapon <small>Equip is a half action; track manually.</small></label>
-        <select id="action-weapon-select" class="action-weapon-select" {{#unless canAct}}disabled{{/unless}}>
-            {{#unless hasSelectedWeapon}}<option value="" selected disabled>Choose a proficient weapon</option>{{/unless}}
-            {{#each weapons}}<option value="{{this.id}}" {{#if this.equipped}}selected{{/if}}>{{this.name}}</option>{{/each}}
-        </select>
-    </div>
-
-    <h3 class="action-section-title">Actions</h3>
-    <div class="action-buttons">
-        <button type="button" class="hol-action-button attack" data-action="attack" {{#unless canAttack}}disabled{{/unless}}>
-            <i class="fas fa-khanda"></i>
-            <span class="action-label">Attack</span>
-            <span class="action-sub">{{attackHint}}</span>
-        </button>
-
-        {{#if isStaffUser}}
-        <button type="button" class="hol-action-button" data-action="staffEffect" {{#if configured}}disabled{{/if}} {{#unless canAct}}disabled{{/unless}}>
-            <i class="fas fa-staff-snake"></i>
-            <span class="action-label">Staff Effect</span>
-            <span class="action-sub">{{#if configured}}Resolve manually during configured phases{{else}}Heal the targeted ally{{/if}}</span>
-        </button>
-        {{/if}}
-
-        {{#if isShifter}}
-        <button type="button" class="hol-action-button" data-action="transform" {{#unless canAct}}disabled{{/unless}}>
-            <i class="fas fa-paw"></i>
-            <span class="action-label">{{#if isTransformed}}Untransform{{else}}Transform{{/if}}</span>
-            <span class="action-sub">{{#if isTransformed}}Rest to refill the Gauge{{else}}Free action, Gauge starts at 4{{/if}}</span>
-        </button>
-        {{/if}}
-
-        <button type="button" class="hol-action-button" data-action="rescue" {{#unless canRescue}}disabled{{/unless}}>
-            <i class="fas fa-hands-holding"></i>
-            <span class="action-label">Rescue</span>
-            <span class="action-sub">{{#if configured}}Resolve manually during configured phases{{else}}Carry an adjacent ally{{/if}}</span>
-        </button>
-
-        <button type="button" class="hol-action-button" data-action="wait" {{#unless configured}}disabled{{/unless}} {{#unless canAct}}disabled{{/unless}}>
-            <i class="fas fa-hourglass-half"></i>
-            <span class="action-label">Wait</span>
-            <span class="action-sub">Finish this unit; GM advances the phase</span>
-        </button>
-    </div>
-
-    {{#if actionSkills.length}}
-    <div class="action-items">
-        <h3>Action Skills</h3>
-        {{#each actionSkills}}
-        <button type="button" class="hol-item-button" data-action="actionSkill" data-skill-id="{{this.id}}" {{#unless ../configured}}disabled{{/unless}} {{#unless ../canAct}}disabled{{/unless}}>
-            <span>{{this.name}}</span>
-        </button>
-        {{/each}}
-    </div>
+    {{#if (eq folder 'movement')}}
+    <section class="command-detail">
+        <strong>Movement</strong><span>Used: not tracked / {{move}} available</span>
+        <small>{{terrain}} &middot; {{terrainCost}} per tile</small>
+    </section>
     {{/if}}
-
-    <div class="action-items">
-        <h3>Items</h3>
+    {{#if (eq folder 'skills')}}
+    <section class="command-detail" aria-label="Skills">
+        {{#each skills}}
+        <div class="command-row"><span>{{this.name}} <small>{{this.type}}</small></span>
+            {{#if this.action}}<button type="button" data-action="actionSkill" data-skill-id="{{this.id}}" {{#unless ../configured}}disabled{{/unless}} {{#unless ../canAct}}disabled{{/unless}}>Use{{#if this.action.cost}} ({{this.action.cost}}){{/if}}</button>{{/if}}
+        </div>
+        {{else}}<span class="empty-text">No skills equipped</span>{{/each}}
+    </section>
+    {{/if}}
+    {{#if (eq folder 'attack')}}
+    <section class="command-detail" aria-label="Weapons">
+        {{#each weapons}}
+        <div class="command-row">
+            <span>{{#if this.equipped}}<b title="Equipped">E</b> {{/if}}{{this.name}}</span>
+            <button type="button" data-action="equip" data-item-id="{{this.id}}" data-equipped="{{this.equipped}}" {{#unless ../canAct}}disabled{{/unless}} title="{{#if this.equipped}}Unequip{{else}}Equip{{/if}}">{{#if this.equipped}}U{{else}}E{{/if}}</button>
+        </div>
+        {{else}}<span class="empty-text">No proficient weapons carried</span>{{/each}}
+        {{#if targetName}}<small>Target: {{targetName}} &middot; {{distance}} tiles</small>{{/if}}
+        {{#if hasSelectedWeapon}}{{#if targetName}}
+        <button type="button" class="command-attack" data-action="attack" {{#unless canAttack}}disabled{{/unless}} title="{{attackHint}}"><i class="fas fa-dice-d20"></i> Attack</button>
+        {{/if}}{{/if}}
+        {{#if isStaffUser}}<button type="button" data-action="staffEffect" {{#if configured}}disabled{{/if}} {{#unless canAct}}disabled{{/unless}} title="{{#if configured}}Resolve staff effects manually during configured phases{{else}}Use staff effect{{/if}}">Staff Effect</button>{{/if}}
+    </section>
+    {{/if}}
+    {{#if (eq folder 'items')}}
+    <section class="command-detail" aria-label="Items">
         {{#each consumables}}
-        <button type="button" class="hol-item-button" data-action="useItem" data-item-id="{{this.id}}" {{#if this.spent}}disabled{{/if}} {{#unless ../canAct}}disabled{{/unless}}>
-            <span>{{this.name}}</span>
-            <span class="hol-badge">{{this.uses}}</span>
+        <button type="button" class="command-item" data-action="useItem" data-item-id="{{this.id}}" {{#if this.spent}}disabled{{/if}} {{#unless ../canAct}}disabled{{/unless}}>
+            <span>{{this.name}}</span>{{#if this.consumable}}<small>{{this.uses}} uses</small>{{/if}}
         </button>
-        {{else}}
-        <span class="empty-text">No consumables carried</span>
-        {{/each}}
+        {{else}}<span class="empty-text">No items carried</span>{{/each}}
+    </section>
+    {{/if}}
     </div>
 </div>

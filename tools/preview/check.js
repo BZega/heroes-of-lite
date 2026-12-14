@@ -156,6 +156,11 @@ async function run() {
           return el.scrollHeight <= el.clientHeight || el.scrollTop > 0;
         });
         if (!reachable) failures.push('action-menu: lower actions are not scrollable');
+        const overflowing = await page.locator('.command-folders button').evaluateAll(buttons =>
+          buttons.some(button => [...button.children].some(child =>
+            child.getBoundingClientRect().right > button.getBoundingClientRect().right + 1
+            || child.getBoundingClientRect().bottom > button.getBoundingClientRect().bottom + 1)));
+        if (overflowing) failures.push('action-menu: a folder icon or label overflows its button');
       }
 
       if (win.classes.includes('actor-sheet') || win.classes.includes('item-sheet')) {

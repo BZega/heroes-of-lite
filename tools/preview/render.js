@@ -155,7 +155,7 @@ export const WINDOWS = [
     dir: 'apps',
     classes: 'action-menu',
     context: actionMenuContext,
-    width: 420,
+    width: 320,
     height: 640
   }
 ];

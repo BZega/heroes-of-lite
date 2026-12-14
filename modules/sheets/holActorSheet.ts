@@ -8,12 +8,16 @@ import {
 import { weaponTags, weaponRefines } from '../refineIndex.ts';
 import { STATUS_DEFS, STATUS_KEYS, statusEffects, statusFlags, applyStatus, removeStatus } from '../effects/statuses.ts';
 import { syncRefineEffects, supportBonusFrom } from '../effects/buffs.ts';
+import { confirmTransform, requestEquipment } from '../combat/authority.ts';
+import { hasTransformationWeapon, validateTransform } from '../combat/actions.ts';
+import { phaseState } from '../combat/phaseState.ts';
 import type { StatBlock, StatKey, StatusKey, SupportRank } from '../../types/hol.ts';
 
 export default class HolActorSheet extends foundry.applications.api.HandlebarsApplicationMixin(foundry.applications.sheets.ActorSheetV2) {
     private _inventoryCleaned = false;
     private _battleModeActive = false;
     private _attackListeners?: AbortController;
+    private _transformHooks: { name: string; id: number }[] = [];
     _activeTabId?: string;
 
     static override DEFAULT_OPTIONS: Record<string, any> = {
@@ -36,6 +40,7 @@ export default class HolActorSheet extends foundry.applications.api.HandlebarsAp
             editPortrait: this._onEditPortrait,
             incrementCharge: this._onIncrementCharge,
             decrementCharge: this._onDecrementCharge,
+            transform: this._onTransform,
             equipWeapon: this._onEquipWeapon,
             removeItem: this._onRemoveItem,
             toggleBattleMode: this._onToggleBattleMode,
@@ -78,7 +83,22 @@ export default class HolActorSheet extends foundry.applications.api.HandlebarsAp
         context['combatStatTotals']        = profile.totals;
         context['traits']                  = profile.traits;
         context['isTransformed']           = profile.isTransformed;
-        context['showGauge']               = profile.isShifter;
+        context['showGauge']               = hasTransformationWeapon(actor) || profile.isTransformed;
+        let transformReason = '';
+        if (context['showGauge']) {
+            const token = this._transformationToken();
+            if (!actor.isOwner) transformReason = 'You do not control this unit.';
+            else if (!token) transformReason = 'Select exactly one token for this unit.';
+            else {
+                try {
+                    validateTransform(token);
+                } catch (error) {
+                    transformReason = error instanceof Error ? error.message : 'Transformation availability could not be determined.';
+                }
+            }
+        }
+        context['canTransform'] = !transformReason;
+        context['transformReason'] = transformReason;
         context['statusList']              = this._statusRows(actor);
         context['statusSummary']           = profile.status.label;
         context['terrainName']             = profile.terrainKey;
@@ -228,12 +248,34 @@ export default class HolActorSheet extends foundry.applications.api.HandlebarsAp
 
     override _onRender(context: Record<string, any>, options: Record<string, unknown>): void {
         super._onRender(context, options);
+        if (!this._transformHooks.length) {
+            const refresh = (): void => {
+                const actor = this.document as Actor;
+                if (hasTransformationWeapon(actor) || Number(actor.system.gauge) > 0) void this.render();
+            };
+            this._transformHooks = [
+                { name: 'controlToken', id: Hooks.on('controlToken', (token: Token) => {
+                    if (token.actor?.uuid === this.document.uuid) refresh();
+                }) },
+                { name: 'updateCombat', id: Hooks.on('updateCombat', refresh) },
+                { name: 'updateCombatant', id: Hooks.on('updateCombatant', (combatant: Combatant) => {
+                    if (combatant.actor?.uuid === this.document.uuid) refresh();
+                }) }
+            ];
+        }
         this._activateAttackButtons();
         activateSheetTabs(this);
         this._activateDragDrop();
         this._updateBattleHPBar();
         this._restoreBattleMode();
         this._cleanupDuplicateInventory().catch(error => console.error('HoL | Inventory cleanup failed:', error));
+    }
+
+    override _onClose(options: Record<string, unknown>): void {
+        for (const hook of this._transformHooks) Hooks.off(hook.name, hook.id);
+        this._transformHooks = [];
+        this._attackListeners?.abort();
+        super._onClose(options);
     }
 
     _activateAttackButtons(): void {
@@ -610,6 +652,26 @@ export default class HolActorSheet extends foundry.applications.api.HandlebarsAp
         }
     }
 
+    _transformationToken(): Token | null {
+        const actor = this.document as Actor;
+        const matchesActor = (token: Token): boolean =>
+            token.actor?.uuid === actor.uuid || (!actor.token && token.document.actorId === actor.id);
+        const controlled = (typeof canvas === 'undefined' ? [] : canvas?.tokens?.controlled ?? []).filter(matchesActor);
+        const active = controlled.length ? controlled : (actor.getActiveTokens?.() ?? []).filter(matchesActor);
+        return active.length === 1 ? active[0]! : null;
+    }
+
+    static async _onTransform(this: HolActorSheet): Promise<void> {
+        try {
+            const token = this._transformationToken();
+            if (!token) throw new Error('Select exactly one token for this unit.');
+            await confirmTransform(token);
+        } catch (error) {
+            console.error('HoL | Could not transform:', error);
+            ui.notifications?.error(error instanceof Error ? error.message : 'Could not transform. See the console.');
+        }
+    }
+
     static async _onEditPortrait(this: HolActorSheet): Promise<void> {
         const actor = this.document as Actor;
         if (!actor.isOwner) return;
@@ -637,6 +699,23 @@ export default class HolActorSheet extends foundry.applications.api.HandlebarsAp
         const weapon = actor.items.get(weaponId) ?? null;
         if (!weapon || !canEquipWeapon(actor, weapon)) {
             ui.notifications?.warn('That weapon is not carried or the unit lacks its proficiency.');
+            return;
+        }
+        if ((phaseState(game.combat)?.index ?? -1) >= 0
+          && game.combat?.combatants.some(entry => entry.actor?.uuid === actor.uuid)) {
+            const matches = (canvas?.tokens?.placeables ?? []).filter(token => token.actor?.uuid === actor.uuid);
+            const selected = matches.filter(token => (canvas?.tokens?.controlled ?? []).includes(token));
+            const tokens = selected.length ? selected : matches;
+            if (tokens.length !== 1) {
+                ui.notifications?.warn('Select exactly one token for this unit to equip during a phase.');
+                return;
+            }
+            try {
+                await requestEquipment(tokens[0]!, weaponId);
+            } catch (error) {
+                console.error('HoL | Could not request equipment change:', error);
+                ui.notifications?.error(error instanceof Error ? error.message : 'Could not change equipment. See the console.');
+            }
             return;
         }
         await actor.update({ 'system.inventory.equipped': weaponId });

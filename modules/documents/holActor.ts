@@ -1,5 +1,39 @@
 import { SYSTEM_ID } from '../constants.ts';
+import { STAT_FLOOR } from '../rules.ts';
 import type { DerivedStats, EquippedWeapon, StatBlock } from '../../types/hol.ts';
+
+export function pointUpdate(
+  system: Record<string, any>, changes: Record<string, any>
+): { error: string | null; levelDeficit: boolean | null } {
+  const value = (path: string): unknown => {
+    if (Object.hasOwn(changes, path)) return changes[path];
+    return path.split('.').reduce<unknown>((current, key) =>
+      current && typeof current === 'object' ? (current as Record<string, unknown>)[key] : undefined, changes);
+  };
+  const currentLevel = Number(system.level) || 1;
+  const nextLevel = Number(value('system.level') ?? currentLevel);
+  const combatKeys = Object.keys(STAT_FLOOR) as (keyof StatBlock)[];
+  const combatSpent = (next: boolean): number => combatKeys.reduce((total, key) => {
+    const old = Number(system.stats?.[key] ?? STAT_FLOOR[key]);
+    return total + Number((next ? value(`system.stats.${key}`) : undefined) ?? old) - STAT_FLOOR[key];
+  }, 0);
+  const nonCombatKeys = ['strength', 'intellect', 'perception', 'charisma'];
+  const nonCombatSpent = (next: boolean): number => nonCombatKeys.reduce((total, key) => {
+    const old = Number(system.nonCombat?.[key] ?? 0);
+    return total + Number((next ? value(`system.nonCombat.${key}`) : undefined) ?? old);
+  }, 0);
+  const oldCombat = combatSpent(false);
+  const nextCombat = combatSpent(true);
+  const nextNonCombat = nonCombatSpent(true);
+  if (nextCombat > oldCombat && nextCombat > 12 + (nextLevel - 1) * 3) {
+    return { error: 'Not enough unspent combat points.', levelDeficit: null };
+  }
+  if (nextNonCombat > nonCombatSpent(false) && nextNonCombat > 6) {
+    return { error: 'Not enough unallocated non-combat points.', levelDeficit: null };
+  }
+  const remaining = 12 + (nextLevel - 1) * 3 - nextCombat;
+  return { error: null, levelDeficit: remaining >= 0 ? false : nextLevel < currentLevel ? true : null };
+}
 
 /**
  * Actor subclass for Heroes of Lite.
@@ -8,6 +42,21 @@ import type { DerivedStats, EquippedWeapon, StatBlock } from '../../types/hol.ts
  * read-only conveniences that spare callers from reaching into `system` directly.
  */
 export default class HeroesOfLiteActor extends Actor {
+  override async _preUpdate(changes: Record<string, any>, options: Record<string, unknown>, user: GameUser): Promise<boolean | void> {
+    if (this.type === 'unit') {
+      const result = pointUpdate(this.system, changes);
+      if (result.error) {
+        ui.notifications?.warn(result.error);
+        return false;
+      }
+      if (result.levelDeficit !== null
+        && Boolean(this.flags?.[SYSTEM_ID]?.['levelPointDeficit']) !== result.levelDeficit) {
+        foundry.utils.setProperty(changes, `flags.${SYSTEM_ID}.levelPointDeficit`, result.levelDeficit);
+      }
+    }
+    return super._preUpdate(changes, options, user);
+  }
+
   /** Combat stat totals including bonuses, temporary gains and terrain. */
   get totals(): StatBlock {
     return this.system.totals ?? {};

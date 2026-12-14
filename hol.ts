@@ -25,7 +25,7 @@ import {
   registerChatCommands,
   registerKeybindings,
   registerSceneControls,
-  registerTokenHud,
+  registerActionSelection,
   registerTurnAutomation
 } from './modules/automation/register.ts';
 
@@ -96,7 +96,7 @@ Hooks.once('init', function () {
   });
 
   registerKeybindings();
-  registerTokenHud();
+  registerActionSelection();
   registerChatCommands();
   registerSceneControls();
   registerTerrainAutomation();

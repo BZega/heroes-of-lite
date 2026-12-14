@@ -90,7 +90,7 @@
     <div class="forecast-footer">
         <div class="forecast-weapon-picker">
             <label>Weapon</label>
-            <select class="forecast-weapon-select">
+            <select class="forecast-weapon-select" {{#if phaseConfigured}}disabled title="Change equipment in the unit action panel"{{/if}}>
                 {{#unless hasSelectedWeapon}}<option value="" selected disabled>Choose a proficient weapon</option>{{/unless}}
                 {{#each weapons}}
                 <option value="{{this.id}}" {{#if this.equipped}}selected{{/if}}>{{this.name}}</option>

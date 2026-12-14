@@ -1,5 +1,5 @@
 /**
- * Registers the player-facing entry points for the automation: token HUD button,
+ * Registers the player-facing entry points for the automation: selected-token panel,
  * keybinding, chat commands, scene control tool and the `game.heroesOfLite` API.
  */
 
@@ -100,26 +100,28 @@ export function registerKeybindings() {
   });
 }
 
-/** Add an action button to the token HUD for units the user controls. */
-export function registerTokenHud() {
-  Hooks.on('renderTokenHUD', (hud, element) => {
-    const html = element instanceof HTMLElement ? element : element?.[0];
-    const token = hud.object;
-    if (!html || token?.actor?.type !== 'unit' || !token.actor.isOwner) return;
-
-    const column = html.querySelector('.col.left') ?? html.querySelector('.left');
-    if (!column) return;
-
-    const button = document.createElement('button');
-    button.type = 'button';
-    button.className = 'control-icon hol-hud-actions';
-    button.dataset.tooltip = 'Heroes of Lite Actions';
-    button.innerHTML = '<i class="fas fa-bolt"></i>';
-    button.addEventListener('click', event => {
-      event.preventDefault();
-      HolActionMenu.open(token);
+/** Keep one action panel in step with the user's controlled unit. */
+export function registerActionSelection(): void {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let pending = Promise.resolve();
+  const refresh = (): void => {
+    if (timer !== undefined) clearTimeout(timer);
+    timer = setTimeout(() => {
+      const controlled = canvas?.tokens?.controlled ?? [];
+      const token = controlled.length === 1 ? controlled[0]! : null;
+      pending = pending.then(() => HolActionMenu.select(token)).catch(error => {
+        console.error('HoL | Could not open selected unit actions:', error);
+        ui.notifications?.error('Could not open unit actions. See the console for details.');
+      });
+    }, 0);
+  };
+  Hooks.on('controlToken', refresh);
+  Hooks.on('canvasTearDown', () => {
+    if (timer !== undefined) clearTimeout(timer);
+    pending = pending.then(() => HolActionMenu.select(null)).catch(error => {
+      console.error('HoL | Could not close unit actions:', error);
+      ui.notifications?.error('Could not close unit actions. See the console for details.');
     });
-    column.appendChild(button);
   });
 }
 

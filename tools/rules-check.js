@@ -483,7 +483,8 @@ const tests = {
     const entry = { id: 'c1', actor, token: token.document, flags: {},
       async setFlag(scope, key, value) { this.flags[scope] ??= {}; this.flags[scope][key] = structuredClone(value); } };
     const phases = { types: ['Player', 'Enemy'], assignments: { c1: 'Player' }, index: 0, round: 1 };
-    const previous = { combat: game.combat, users: game.users, user: game.user, canvas: globalThis.canvas };
+    const previous = { combat: game.combat, users: game.users, user: game.user, canvas: globalThis.canvas,
+      dialog: foundry.applications.api.DialogV2 };
     let handler;
     globalThis.Hooks = { on: (name, callback) => { if (name === 'createChatMessage') handler = callback; } };
     globalThis.canvas = { scene, tokens: { placeables: [token] } };
@@ -493,6 +494,7 @@ const tests = {
     game.user = owner;
     game.users = { activeGM: { id: 'gm', isSelf: true }, get: id => id === owner.id ? owner : other };
     try {
+      foundry.applications.api.DialogV2 = { confirm: async () => false };
       registerCombatAuthority();
       const menu = new HolActionMenu(token);
       assert.equal((await menu._prepareContext()).canAct, true);
@@ -502,6 +504,9 @@ const tests = {
       await assert.rejects(resolveAuthoritativeConsumable(token, 'barrier', owner), /self-use/);
       assert.equal(entry.flags['heroes-of-lite'], undefined);
 
+      await HolActionMenu._onUseItem.call({ token, render: async () => {} }, {}, { dataset: { itemId: 'herb' } });
+      assert.equal(created.length, 0);
+      foundry.applications.api.DialogV2.confirm = async () => true;
       await HolActionMenu._onUseItem.call({ token, render: async () => {} }, {}, { dataset: { itemId: 'herb' } });
       assert.deepEqual(created[0].flags['heroes-of-lite'].consumableRequest,
         { sceneId: 'map', attackerId: 'hero', itemId: 'herb' });
@@ -544,6 +549,108 @@ const tests = {
       game.users = previous.users;
       game.user = previous.user;
       globalThis.canvas = previous.canvas;
+      foundry.applications.api.DialogV2 = previous.dialog;
+    }
+  },
+
+  'Equipment changes spend half actions through the active GM': async () => {
+    const { resolveAuthoritativeEquipment, resolveAuthoritativeWait, resolveAuthoritativeTransform } =
+      await import('../modules/combat/authority.ts');
+    const blade = weapon('blade', 4);
+    const axe = weapon('axe', 4, 'axe');
+    const actor = sheetFor({
+      weaponProficiency: 'sword', inventory: { weapons: ['blade', 'axe'], items: [], equipped: '' }
+    }, [blade, axe]).document;
+    const owner = { id: 'owner', isGM: false, targets: new Set() };
+    actor.testUserPermission = user => user.id === owner.id;
+    actor.update = async data => { actor.system.inventory.equipped = data['system.inventory.equipped']; };
+    const token = { id: 'hero', name: 'Hero', actor, document: { uuid: 'Scene.map.Token.hero' } };
+    const entry = { id: 'c1', actor, token: token.document, flags: {},
+      async update(changes) {
+        this.flags['heroes-of-lite'] ??= {};
+        for (const [key, value] of Object.entries(changes)) {
+          this.flags['heroes-of-lite'][key.split('.').at(-1)] = structuredClone(value);
+        }
+      },
+      async setFlag(scope, key, value) { this.flags[scope] ??= {}; this.flags[scope][key] = value; } };
+    const phases = { types: ['Player', 'Enemy'], assignments: { c1: 'Player' }, index: 0, round: 1 };
+    const previous = { combat: game.combat, users: game.users };
+    game.combat = { combatants: [entry], flags: { 'heroes-of-lite': { phases } } };
+    game.users = { activeGM: { isSelf: true } };
+    try {
+      await assert.rejects(resolveAuthoritativeEquipment(token, 'axe', owner), /proficiency/);
+      assert.deepEqual(entry.flags, {});
+      await resolveAuthoritativeEquipment(token, 'blade', owner);
+      assert.equal(actor.system.inventory.equipped, 'blade');
+      assert.equal(entry.flags['heroes-of-lite'].halfActions.count, 1);
+      await assert.rejects(resolveAuthoritativeTransform(token, owner), /before using any actions/);
+      await resolveAuthoritativeEquipment(token, '', owner);
+      assert.equal(actor.system.inventory.equipped, '');
+      assert.equal(entry.flags['heroes-of-lite'].halfActions.count, 2);
+      await assert.rejects(resolveAuthoritativeWait(token, owner), /already spent/);
+      phases.round = 2;
+      await resolveAuthoritativeEquipment(token, 'blade', owner);
+      assert.equal(entry.flags['heroes-of-lite'].halfActions.count, 1);
+      await resolveAuthoritativeWait(token, owner);
+      assert.equal(entry.flags['heroes-of-lite'].wholeAction.round, 2);
+    } finally {
+      game.combat = previous.combat;
+      game.users = previous.users;
+    }
+  },
+
+  'Selecting one token opens its action panel and deselecting closes it': async () => {
+    const previousData = foundry.data;
+    foundry.data = { fields: {} };
+    const { registerActionSelection } = await import('../modules/automation/register.ts');
+    const { default: HolActionMenu } = await import('../modules/combat/actionMenu.ts');
+    const original = { hooks: globalThis.Hooks, canvas: globalThis.canvas, select: HolActionMenu.select };
+    const callbacks = new Map();
+    const selections = [];
+    globalThis.Hooks = { on: (name, callback) => callbacks.set(name, callback) };
+    const token = { id: 'hero' };
+    globalThis.canvas = { tokens: { controlled: [token] } };
+    HolActionMenu.select = async selected => { selections.push(selected); };
+    try {
+      registerActionSelection();
+      assert.equal(callbacks.has('renderTokenHUD'), false);
+      callbacks.get('controlToken')();
+      await new Promise(resolve => setTimeout(resolve, 10));
+      assert.equal(selections[0], token);
+      canvas.tokens.controlled = [];
+      callbacks.get('controlToken')();
+      await new Promise(resolve => setTimeout(resolve, 10));
+      assert.equal(selections[1], null);
+    } finally {
+      globalThis.Hooks = original.hooks;
+      globalThis.canvas = original.canvas;
+      HolActionMenu.select = original.select;
+      foundry.data = previousData;
+    }
+  },
+
+  'Action folders toggle and insufficient Charge is reported before requesting a skill': async () => {
+    const { default: HolActionMenu } = await import('../modules/combat/actionMenu.ts');
+    const menu = { _folder: '', render: async () => {} };
+    const folder = name => HolActionMenu._onFolder.call(menu, {}, { dataset: { folder: name } });
+    folder('skills');
+    assert.equal(menu._folder, 'skills');
+    folder('attack');
+    assert.equal(menu._folder, 'attack');
+    folder('attack');
+    assert.equal(menu._folder, '');
+    const skill = { id: 'alert', name: 'Alert Stance', type: 'skill',
+      flags: { 'heroes-of-lite': { skillKey: 'skill.alert-stance' } },
+      system: { type: 'action', tags: [] } };
+    const actor = sheetFor({ skills: ['alert'], charge: 0 }, [skill]).document;
+    const previous = globalThis.ui;
+    let message = '';
+    globalThis.ui = { notifications: { error: value => { message = value; } } };
+    try {
+      await HolActionMenu._onActionSkill.call({ token: { actor } }, {}, { dataset: { skillId: 'alert' } });
+      assert.equal(message, 'Not enough charge');
+    } finally {
+      globalThis.ui = previous;
     }
   },
 
@@ -712,7 +819,7 @@ const tests = {
   'Transformation retains its Gauge until the next resting phase': async () => {
     const { toggleTransform, runPhaseStart } = await import('../modules/combat/actions.ts');
     const shifter = sheetFor({
-      gauge: 2, inventory: { weapons: ['w'], items: [], equipped: 'w' }
+      gauge: 2, weaponProficiency: 'strike', inventory: { weapons: ['w'], items: [], equipped: 'w' }
     }, [weapon('w', 3, 'strike')]).document;
     shifter.update = async data => {
       for (const [key, value] of Object.entries(data)) {
@@ -732,6 +839,9 @@ const tests = {
 
     await runPhaseStart(shifter);
     assert.equal(shifter.system.gauge, 1);
+    await runPhaseStart(shifter);
+    assert.equal(shifter.system.gauge, 1);
+    assert.equal((await sheetFor(shifter.system, [weapon('w', 3, 'strike')])._prepareContext({})).isTransformed, true);
     await toggleTransform(token);
     assert.equal(shifter.system.restingGauge, 1);
     await runPhaseStart(shifter);
@@ -750,10 +860,56 @@ const tests = {
     assert.equal(shifter.system.gauge, 4);
   },
 
+  'Sheet transformation confirms and preserves transformed state when a weapon is unequipped': async () => {
+    const sheet = sheetFor({
+      weaponProficiency: 'strike', inventory: { weapons: ['w'], items: [], equipped: 'w' }
+    }, [weapon('w', 3, 'strike')]);
+    const actor = sheet.document;
+    actor.uuid = 'Actor.shifter';
+    actor.isOwner = true;
+    actor.update = async data => {
+      for (const [key, value] of Object.entries(data)) {
+        if (key.startsWith('system.') && !key.slice(7).includes('.')) actor.system[key.slice(7)] = value;
+      }
+    };
+    const token = { name: 'Shifter', actor, document: { uuid: 'Scene.map.Token.shifter' } };
+    const previous = { canvas: globalThis.canvas, combat: game.combat, dialog: foundry.applications.api.DialogV2 };
+    globalThis.canvas = { tokens: { controlled: [token] } };
+    globalThis.ChatMessage = { create: async () => ({}), getSpeaker: () => ({}) };
+    game.combat = null;
+    try {
+      foundry.applications.api.DialogV2 = { confirm: async () => false };
+      let context = await sheet._prepareContext({});
+      assert.equal(context.showGauge, true);
+      assert.equal(context.canTransform, true);
+      await HolActorSheet._onTransform.call(sheet);
+      assert.equal(actor.system.gauge, 0);
+      foundry.applications.api.DialogV2.confirm = async () => true;
+      await HolActorSheet._onTransform.call(sheet);
+      assert.equal(actor.system.gauge, 4);
+      actor.system.inventory.equipped = '';
+      context = await sheet._prepareContext({});
+      assert.equal(context.isTransformed, true);
+      assert.equal(context.derived.gauge, 4);
+      await HolActorSheet._onTransform.call(sheet);
+      assert.equal(actor.system.gauge, 0);
+      context = await sheet._prepareContext({});
+      assert.equal(context.canTransform, false);
+      assert.match(context.transformReason, /Equip a proficient/);
+      const template = await readFile(new URL('../templates/sheets/character-sheet.html', import.meta.url), 'utf8');
+      assert.doesNotMatch(template, /name="system\.gauge"/);
+      assert.match(template, /data-action="transform"/);
+    } finally {
+      globalThis.canvas = previous.canvas;
+      game.combat = previous.combat;
+      foundry.applications.api.DialogV2 = previous.dialog;
+    }
+  },
+
   'Transformation is limited to once per combat phase': async () => {
     const { toggleTransform, runPhaseStart } = await import('../modules/combat/actions.ts');
     const shifter = sheetFor({
-      gauge: 2, inventory: { weapons: ['w'], items: [], equipped: 'w' }
+      gauge: 2, weaponProficiency: 'strike', inventory: { weapons: ['w'], items: [], equipped: 'w' }
     }, [weapon('w', 3, 'strike')]).document;
     shifter.update = async data => {
       for (const [key, value] of Object.entries(data)) {
@@ -784,7 +940,7 @@ const tests = {
     const { runPhaseStart } = await import('../modules/combat/actions.ts');
     const { default: HolActionMenu } = await import('../modules/combat/actionMenu.ts');
     const shifter = sheetFor({
-      gauge: 0, restingGauge: 4, inventory: { weapons: ['w'], items: [], equipped: 'w' }
+      gauge: 0, restingGauge: 4, weaponProficiency: 'strike', inventory: { weapons: ['w'], items: [], equipped: 'w' }
     }, [weapon('w', 3, 'strike')]).document;
     const owner = { id: 'owner', isGM: false, targets: new Set() };
     const other = { id: 'other', isGM: false, targets: new Set() };
@@ -802,7 +958,8 @@ const tests = {
       async setFlag(scope, key, value) { this.flags[scope] ??= {}; this.flags[scope][key] = structuredClone(value); } };
     const phases = { types: ['Player', 'Enemy'], assignments: { c1: 'Player' }, index: 0, round: 1 };
     const combat = { id: 'encounter', round: 0, combatants: [entry], flags: { 'heroes-of-lite': { phases } } };
-    const previous = { combat: game.combat, users: game.users, user: game.user, canvas: globalThis.canvas };
+    const previous = { combat: game.combat, users: game.users, user: game.user, canvas: globalThis.canvas,
+      dialog: foundry.applications.api.DialogV2 };
     let handler;
     globalThis.Hooks = { on: (name, callback) => { if (name === 'createChatMessage') handler = callback; } };
     globalThis.canvas = { scene, tokens: { placeables: [token] } };
@@ -812,7 +969,11 @@ const tests = {
     game.user = owner;
     game.users = { activeGM: { id: 'gm', isSelf: true }, get: id => id === owner.id ? owner : other };
     try {
+      foundry.applications.api.DialogV2 = { confirm: async () => false };
       registerCombatAuthority();
+      await HolActionMenu._onTransform.call({ token, render: async () => {} });
+      assert.equal(created.length, 0);
+      foundry.applications.api.DialogV2.confirm = async () => true;
       await HolActionMenu._onTransform.call({ token, render: async () => {} });
       assert.deepEqual(created[0].whisper, ['gm', 'owner']);
       assert.deepEqual(created[0].flags['heroes-of-lite'].transformRequest, { sceneId: 'map', attackerId: 'shifter' });
@@ -821,6 +982,7 @@ const tests = {
       });
       assert.match((await completed).content, /Transform resolved/);
       assert.equal(shifter.system.gauge, 4);
+      assert.equal((await new HolActionMenu(token)._prepareContext()).canTransform, false);
       assert.equal(entry.flags['heroes-of-lite'], undefined);
       await assert.rejects(resolveAuthoritativeTransform(token, owner), /once per phase/);
       await assert.rejects(resolveAuthoritativeTransform(token, other), /do not control/);
@@ -831,6 +993,7 @@ const tests = {
       phases.round = 2;
       await runPhaseStart(shifter, combat);
       assert.equal(shifter.system.gauge, 3);
+      assert.equal((await new HolActionMenu(token)._prepareContext()).canTransform, true);
       const toggles = await Promise.allSettled([
         resolveAuthoritativeTransform(token, owner), resolveAuthoritativeTransform(token, owner)
       ]);
@@ -853,6 +1016,7 @@ const tests = {
       game.users = previous.users;
       game.user = previous.user;
       globalThis.canvas = previous.canvas;
+      foundry.applications.api.DialogV2 = previous.dialog;
     }
   },
 
@@ -1139,6 +1303,48 @@ const tests = {
     assert.equal(ctx.unallocatedCombatPoints, 0);
     assert.equal(ctx.overspentPoints, 2);
     assert.equal(ctx.overspentCombatPoints, 45);
+  },
+
+  'Point allocations cannot exceed either budget, but a level decrease may expose a deficit': async () => {
+    const previousActor = globalThis.Actor;
+    const previousSetProperty = foundry.utils.setProperty;
+    const previousUI = globalThis.ui;
+    globalThis.Actor = class { async _preUpdate() { return true; } };
+    foundry.utils.setProperty = (object, path, value) => {
+      const keys = path.split('.');
+      let current = object;
+      for (const key of keys.slice(0, -1)) current = current[key] ??= {};
+      current[keys.at(-1)] = value;
+      return true;
+    };
+    globalThis.ui = { notifications: { warn() {} } };
+    try {
+      const { default: UnitActor, pointUpdate } = await import('../modules/documents/holActor.ts');
+      const system = sheetFor({
+        level: 2,
+        stats: { hp: 20, atk: 8, spd: 8, dex: 3, def: 3, res: 3, luck: 3 },
+        nonCombat: { strength: 3, intellect: 3, perception: 0, charisma: 0 }
+      }).document.system;
+      assert.match(pointUpdate(system, { 'system.stats.dex': 4 }).error, /combat points/);
+      assert.match(pointUpdate(system, { system: { nonCombat: { perception: 1 } } }).error, /non-combat points/);
+      assert.equal(pointUpdate(system, { 'system.level': 1 }).levelDeficit, true);
+      assert.equal(pointUpdate(system, { 'system.level': 3, 'system.stats.dex': 4 }).error, null);
+      const actor = Object.create(UnitActor.prototype);
+      Object.assign(actor, { type: 'unit', system, flags: {} });
+      assert.equal(await actor._preUpdate({ 'system.stats.dex': 4 }, {}, {}), false);
+      const levelChange = { 'system.level': 1 };
+      assert.equal(await actor._preUpdate(levelChange, {}, {}), true);
+      assert.equal(levelChange.flags['heroes-of-lite'].levelPointDeficit, true);
+      const deficit = sheetFor({ ...system, level: 1 }).document;
+      deficit.flags = { 'heroes-of-lite': { levelPointDeficit: true } };
+      const sheet = Object.create(HolActorSheet.prototype);
+      Object.defineProperty(sheet, 'document', { value: deficit });
+      assert.equal((await sheet._prepareContext({})).unallocatedCombatPoints, -3);
+    } finally {
+      globalThis.Actor = previousActor;
+      foundry.utils.setProperty = previousSetProperty;
+      globalThis.ui = previousUI;
+    }
   },
 
   'Equipping requires an actual granted proficiency and a carried weapon': async () => {

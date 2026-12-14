@@ -304,10 +304,10 @@ export function buildUnitProfile(
 
   const gauge = Math.max(0, Math.min(4, toInt(system.gauge)));
   const isShifter = Object.hasOwn(SHIFTER_TRAITS, group);
-  const isTransformed = isShifter && gauge > 0;
+  const isTransformed = gauge > 0;
 
   const baseMight = toInt(weapon?.system?.might);
-  const might = baseMight + (isTransformed ? gauge : 0);
+  const might = baseMight + (isShifter && isTransformed ? gauge : 0);
 
   const equipped: EquippedWeapon | null = weapon ? {
     id: weapon.id,
@@ -422,7 +422,8 @@ export function buildUnitProfile(
       acrobatics: Math.min(3, Math.floor(totals.spd / 5))
     },
     unallocatedPoints: Math.max(0, nonCombatRemaining),
-    unallocatedCombatPoints: Math.max(0, combatRemaining),
+    unallocatedCombatPoints: actor.flags?.['heroes-of-lite']?.['levelPointDeficit']
+      ? combatRemaining : Math.max(0, combatRemaining),
     overspentPoints: Math.max(0, -nonCombatRemaining),
     overspentCombatPoints: Math.max(0, -combatRemaining),
     caps: { hp: caps.hp, stat: caps.stat },

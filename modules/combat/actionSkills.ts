@@ -20,7 +20,16 @@ function skillKey(item: Item): string {
     ?? item.name.toLowerCase().replace(/\s+/g, '-')).replace(/^skill\./, '');
 }
 
-export function supportedActionSkills(actor: Actor): { id: string; name: string; rally: boolean; target: boolean }[] {
+export function actionSkillCharge(actor: Actor, skill: Item): number {
+  const key = skillKey(skill);
+  const base = key === 'bliss' ? 1 : key === 'alert-stance' ? 3
+    : key === 'dark-spikes' || key === 'gm.upheaval' ? 4 : 0;
+  const profile = buildUnitProfile(actor, { weaponTags });
+  return base >= 3 && profile.skillList.some(entry => entry.key === 'quickened-pulse' && entry.type === 'passive')
+    ? base - 1 : base;
+}
+
+export function supportedActionSkills(actor: Actor): { id: string; name: string; rally: boolean; target: boolean; cost: number }[] {
   return (Array.isArray(actor.system.skills) ? actor.system.skills : [])
     .map((id: string) => actor.items.get(id))
     .filter((item: Item | undefined): item is Item => !!item && item.type === 'skill' && item.system.type === 'action')
@@ -28,7 +37,8 @@ export function supportedActionSkills(actor: Actor): { id: string; name: string;
       || ['bliss', 'alert-stance', 'dark-spikes', 'gm.upheaval', 'gm.self-destruct'].includes(skillKey(item)))
     .map((item: Item) => ({
       id: item.id, name: item.name, rally: Object.hasOwn(RALLIES, skillKey(item)),
-      target: Object.hasOwn(RALLIES, skillKey(item)) || skillKey(item) === 'bliss'
+      target: Object.hasOwn(RALLIES, skillKey(item)) || skillKey(item) === 'bliss',
+      cost: actionSkillCharge(actor, item)
     }));
 }
 
@@ -108,10 +118,7 @@ export function validateActionSkills(token: Token, target: Token | null, ids: st
   }
 
   const profile = buildUnitProfile(actor, { weaponTags });
-  const baseCost = key === 'bliss' ? 1 : key === 'alert-stance' ? 3
-    : key === 'dark-spikes' || key === 'gm.upheaval' ? 4 : 0;
-  const quickened = profile.skillList.some(skill => skill.key === 'quickened-pulse' && skill.type === 'passive');
-  const charge = baseCost >= 3 && quickened ? baseCost - 1 : baseCost;
+  const charge = actionSkillCharge(actor, skills[0]!);
   if (profile.derived.charge < charge) throw new Error('Not enough Charge to use this skill.');
   return { actor, target: targetActor, skills, charge, damageTargets,
     sourceToken: token.document, selfDestructDamage: Math.max(0, profile.totals.atk),

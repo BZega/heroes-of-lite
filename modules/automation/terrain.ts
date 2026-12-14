@@ -62,7 +62,9 @@ export async function syncTokenTerrain(tokenDocument: TokenDocument): Promise<vo
   const actor = tokenDocument.actor;
   if (!actor || actor.type !== 'unit') return;
 
-  const key = terrainForToken(tokenDocument);
+  const manual = actor.flags?.[SYSTEM_ID]?.['manualTerrain'];
+  const key = terrainForToken(tokenDocument)
+    || (typeof manual === 'string' && Object.hasOwn(TERRAIN, manual) ? manual : '');
   if ((actor.system.terrain ?? '') === key) return;
 
   await actor.update({ 'system.terrain': key });

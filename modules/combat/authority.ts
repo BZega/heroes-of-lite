@@ -1,15 +1,17 @@
 import { SYSTEM_ID } from '../constants.ts';
 import { buildUnitProfile } from '../rules.ts';
-import { weaponTags } from '../refineIndex.ts';
+import { weaponTags, weaponRefines } from '../refineIndex.ts';
+import { syncRefineEffects } from '../effects/buffs.ts';
 import { applyCombatResult, diceNeeded, rollDicePool, tokenDistance } from './apply.ts';
 import { buildForecast, resolveCombat } from './engine.ts';
-import { spendWholeAction } from './actionState.ts';
-import { toggleTransform, useConsumable, validateAutomatedConsumable, waitAction } from './actions.ts';
+import { halfActionsUsed, spendHalfAction, spendWholeAction } from './actionState.ts';
+import { toggleTransform, useConsumable, validateAutomatedConsumable, validateTransform, waitAction } from './actions.ts';
 import { onBeforeAction } from './skillLifecycle.ts';
 import { withTurnLock } from './turnLock.ts';
 import { applyActionSkills, validateActionSkills } from './actionSkills.ts';
 import { validateCombatStrategies } from './strategies.ts';
 import { canEquipWeapon } from '../skills.ts';
+import { phaseState } from './phaseState.ts';
 
 interface CombatRequest {
   sceneId: string;
@@ -24,6 +26,9 @@ interface TokenRequest {
 }
 
 interface ConsumableRequest extends TokenRequest {
+  itemId: string;
+}
+interface EquipmentRequest extends TokenRequest {
   itemId: string;
 }
 
@@ -59,6 +64,13 @@ function readConsumableRequest(value: unknown): ConsumableRequest | null {
   if (!token || !value || typeof value !== 'object') return null;
   const itemId = (value as Record<string, unknown>).itemId;
   return typeof itemId === 'string' && itemId ? { ...token, itemId } : null;
+}
+
+function readEquipmentRequest(value: unknown): EquipmentRequest | null {
+  const token = readTokenRequest(value);
+  if (!token || !value || typeof value !== 'object') return null;
+  const itemId = (value as Record<string, unknown>).itemId;
+  return typeof itemId === 'string' ? { ...token, itemId } : null;
 }
 
 function readActionSkillRequest(value: unknown): ActionSkillRequest | null {
@@ -130,7 +142,23 @@ export async function resolveAuthoritativeWait(token: Token, requester: GameUser
 export async function resolveAuthoritativeTransform(token: Token, requester: GameUser): Promise<void> {
   return withTurnLock(async () => {
     onBeforeAction(token, requester, true);
+    if (halfActionsUsed(token)) throw new Error('Transform before using any actions.');
     await toggleTransform(token);
+  });
+}
+
+export async function resolveAuthoritativeEquipment(token: Token, itemId: string, requester: GameUser): Promise<void> {
+  return withTurnLock(async () => {
+    onBeforeAction(token, requester, true);
+    const actor = token.actor!;
+    const weapon = itemId ? actor.items.get(itemId) : null;
+    if (itemId && (!weapon || !canEquipWeapon(actor, weapon))) {
+      throw new Error('That weapon is not carried or the unit lacks its proficiency.');
+    }
+    if ((actor.system.inventory?.equipped ?? '') === itemId) return;
+    await spendHalfAction(token);
+    await actor.update({ 'system.inventory.equipped': itemId });
+    await syncRefineEffects(actor, weapon ?? null, weapon ? weaponRefines(weapon) : []);
   });
 }
 
@@ -184,9 +212,21 @@ async function processConsumable(userId: string, request: ConsumableRequest): Pr
   if (!canvas?.scene || canvas.scene.id !== request.sceneId || !canvas.tokens) {
     throw new Error('The active GM must view the scene containing the unit.');
   }
+
   const token = canvas.tokens.placeables.find(entry => entry.id === request.attackerId);
   if (!token) throw new Error('The unit is no longer on the scene.');
   await resolveAuthoritativeConsumable(token, request.itemId, user);
+}
+
+async function processEquipment(userId: string, request: EquipmentRequest): Promise<void> {
+  const user = game.users.get(userId);
+  if (!user) throw new Error('The requesting user was not found.');
+  if (!canvas?.scene || canvas.scene.id !== request.sceneId || !canvas.tokens) {
+    throw new Error('The active GM must view the scene containing the unit.');
+  }
+  const token = canvas.tokens.placeables.find(entry => entry.id === request.attackerId);
+  if (!token) throw new Error('The unit is no longer on the scene.');
+  await resolveAuthoritativeEquipment(token, request.itemId, user);
 }
 
 async function processActionSkill(userId: string, request: ActionSkillRequest): Promise<void> {
@@ -210,8 +250,9 @@ export function registerCombatAuthority(): void {
     const transform = readTokenRequest(message.flags?.[SYSTEM_ID]?.['transformRequest']);
     const consumable = readConsumableRequest(message.flags?.[SYSTEM_ID]?.['consumableRequest']);
     const skill = readActionSkillRequest(message.flags?.[SYSTEM_ID]?.['actionSkillRequest']);
-    if (!request && !wait && !transform && !consumable && !skill) return;
-    const label = request ? 'Combat' : wait ? 'Wait' : transform ? 'Transform' : consumable ? 'Consumable' : 'Action skill';
+    const equipment = readEquipmentRequest(message.flags?.[SYSTEM_ID]?.['equipmentRequest']);
+    if (!request && !wait && !transform && !consumable && !skill && !equipment) return;
+    const label = request ? 'Combat' : wait ? 'Wait' : transform ? 'Transform' : consumable ? 'Consumable' : skill ? 'Action skill' : 'Equipment';
     pendingRequests = pendingRequests.then(async () => {
       try {
         if (request) await processRequest(userId, request);
@@ -219,6 +260,7 @@ export function registerCombatAuthority(): void {
         else if (transform) await processTokenAction(userId, transform, 'Transform');
         else if (consumable) await processConsumable(userId, consumable);
         else if (skill) await processActionSkill(userId, skill);
+        else if (equipment) await processEquipment(userId, equipment);
       } catch (error) {
         console.error(`HoL | ${label} request failed:`, error);
         const reason = error instanceof Error ? error.message : 'Unexpected error. See the GM console.';
@@ -255,8 +297,47 @@ export async function requestWait(token: Token): Promise<void> {
   return requestTokenAction(token, 'Wait');
 }
 
+export async function requestEquipment(token: Token, itemId: string): Promise<void> {
+  const actor = token.actor;
+  if (!actor?.isOwner) throw new Error('You do not control that unit.');
+  const weapon = itemId ? actor.items.get(itemId) : null;
+  if (itemId && (!weapon || !canEquipWeapon(actor, weapon))) {
+    throw new Error('That weapon is not carried or the unit lacks its proficiency.');
+  }
+  if ((actor.system.inventory?.equipped ?? '') === itemId) return;
+  if ((phaseState(game.combat)?.index ?? -1) < 0) {
+    await actor.update({ 'system.inventory.equipped': itemId });
+    await syncRefineEffects(actor, weapon ?? null, weapon ? weaponRefines(weapon) : []);
+    return;
+  }
+  const gm = game.users.activeGM;
+  if (!gm) throw new Error('An active GM is required to equip a weapon during a phase.');
+  const scene = token.document.parent;
+  if (!scene) throw new Error('The unit must be on a scene.');
+  await ChatMessage.create({
+    content: '<p>Equipment change requested; awaiting the active GM.</p>',
+    whisper: [gm.id, game.user.id],
+    flags: { [SYSTEM_ID]: { equipmentRequest: { sceneId: scene.id, attackerId: token.id, itemId } } }
+  });
+}
+
 export async function requestTransform(token: Token): Promise<void> {
   return requestTokenAction(token, 'Transform');
+}
+
+export async function confirmTransform(token: Token): Promise<void> {
+  if (!token.actor?.isOwner) throw new Error('You do not control this unit.');
+  validateTransform(token);
+  const transformed = buildUnitProfile(token.actor, { weaponTags }).isTransformed;
+  const action = transformed ? 'Untransform' : 'Transform';
+  const confirmed = await foundry.applications.api.DialogV2.confirm({
+    window: { title: action },
+    content: `<p>Would you like to ${action.toLowerCase()}?</p>`,
+    yes: { label: 'Confirm' }, no: { label: 'Cancel' }
+  });
+  if (!confirmed) return;
+  if ((phaseState(game.combat)?.index ?? -1) >= 0) await requestTransform(token);
+  else await toggleTransform(token);
 }
 
 export async function requestConsumable(token: Token, itemId: string): Promise<void> {

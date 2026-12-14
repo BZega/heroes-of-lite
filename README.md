@@ -47,16 +47,14 @@ Tag terrain. Open the scene, go to the Regions layer, draw a region over the for
 Drop tokens for your units. Set each token's Disposition (Friendly/Hostile/Neutral) correctly; legacy phase bookkeeping uses disposition, while configured unit types use the assignments below.
 Start a Combat Encounter with all those tokens in the tracker. Turn, status and charge automation only runs while a combat exists.
 Per-turn use
-Select your token, then open the action menu any of these ways:
-
-Trigger	Notes
-Q	Default keybind, rebindable in Configure Controls
-⚡ on the token HUD	Right-click token → bolt icon, left column
-/hol or /actions in chat	Same window
-The unit action panel shows HP, status, phase, terrain and its movement cost,
-Charge, movement allowance, a weapon selector, and your target's distance.
-Movement and half actions are not tracked automatically; record them manually.
-Weapon selection only lists carried weapons the unit is proficient with.
+Select one owned unit token to open its compact action panel; deselect it to
+close the panel. Q or `/hol` can reopen it. The GM can select any unit.
+Use Foundry's target control to select another unit for Attack or Rescue.
+Open a folder to see its contents; opening another folder closes the first.
+The Movement folder shows the allowance, but movement used is not yet tracked.
+The Terrain button sets a manual terrain; tagged regions override it while
+the unit is inside them, and untagged locations use the manual setting.
+Attack lists carried weapons the unit is proficient with. E equips and U unequips.
 
 Attack — needs exactly one target. Greyed out with a reason if you have no weapon, are out of range, or
 are holding a staff without Wrathful Staff.
@@ -64,9 +62,8 @@ Use Item — one button per consumable in your inventory, showing remaining uses
 Action Skills — equipped Rally skills, Bliss, Alert Stance, Dark Spikes, and GM
 Upheaval and Self-Destruct are available during configured phases. When using a
 Rally, choose any additional Rally skills to apply to the same adjacent ally.
-Staff Effect — staff users only; resolve manually in configured phases.
 Transform / Untransform — shifters only.
-Rescue — enabled only when your Aid exceeds the target's Con; resolve manually in configured phases.
+Rescue — legacy announcement only; resolve manually in configured phases.
 Wait — finishes the unit's whole action in a configured phase. The GM advances
 the phase manually using `/hol next`.
 Open Sheet.
@@ -74,11 +71,14 @@ The panel refreshes when targets, units, combatants, or phases change.
 
 Attacking
 Target an enemy (press T over their token), then use the dice button beside the equipped weapon on the character sheet, Attack in the menu, press E, or type /attack. That opens the Combat Forecast (forecast.ts) — a Fire Emblem style side-by-side showing damage, number of strikes, hit %, crit %, advantage/disadvantage, weapon triangle, effectiveness, the strike order, and the speed difference. There's a weapon dropdown that re-equips
-and recomputes on the fly.
+and recomputes on the fly outside configured phases. In configured phases, use
+the unit action panel to change equipment.
 Weapons require the appropriate proficiency to equip. If an older unit already
 has an invalid weapon equipped, choose a proficient carried weapon (or remove
 the invalid one) before combat; the GM rechecks both units when resolving it.
-Equipping is a half action that must currently be tracked manually.
+In configured phases the active GM processes each equip or unequip as a half
+action. A unit can take one half action and a whole action, or two half actions.
+Other half actions still require manual tracking.
 
 Choose any equipped Gamble or Deep Bite Strategies in the forecast before
 attacking; their combined Charge is spent by the GM when combat begins.
@@ -117,14 +117,20 @@ also spend the whole action through the active GM. Rally and Alert Stance expire
 at the start of the user's next phase, not at the end of the current phase;
 their effects are also cleared when the encounter ends. For Dark Spikes and
 Upheaval, assign every unit on the scene to an encounter phase before use.
-Other actions, half actions, movement budgets, and
+Other actions, other half actions, movement budgets, and
 most skills are not yet automated. A failed action after spending may
 require the GM to correct the combatant's
 `heroes-of-lite.wholeAction` flag before retrying.
 
+The selected-unit panel and character sheet both offer a confirmed
+Transform/Untransform action for units carrying Strike, Talon, or Breath weapons.
+Equip a proficient transformation weapon before transforming. Gauge falls at
+the start of each transformed turn to a minimum of 1; the unit does not
+automatically untransform at 1.
+
 In configured phases, Transform/Untransform is processed by the active GM,
 only during the unit's phase, once per phase, and before Attack, Wait, a
-supported consumable, or a supported action skill. It does not spend an action. Other action types are not
+supported consumable, a supported action skill, or an equipment change. It does not spend an action. Other action types are not
 tracked yet, so their ordering relative to transformation must still be
 enforced manually.
 
