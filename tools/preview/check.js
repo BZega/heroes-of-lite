@@ -190,12 +190,13 @@ async function run() {
           return disabled;
         });
         if (!actionDisabled) failures.push(`${win.slug}: compendium edit action is enabled`);
-        const close = page.locator('.window-header button[data-action="close"]');
-        if (await close.isDisabled()) {
-          failures.push(`${win.slug}: close button is disabled`);
-        } else {
+        const headerClose = page.locator('.window-header button[data-action="close"]');
+        if (await headerClose.isDisabled()) failures.push(`${win.slug}: window close button is disabled`);
+        const close = page.locator('.hol-close-readonly');
+        if (!(await close.count()) || await close.isDisabled()) failures.push(`${win.slug}: read-only close button is unavailable`);
+        else {
           await close.click();
-          if (await page.locator('.hol-sheet').count()) failures.push(`${win.slug}: close button did not close the window`);
+          if (await page.locator('.hol-sheet').count()) failures.push(`${win.slug}: read-only close button did not close the window`);
         }
       } else if (win.classes.includes('item-sheet')) {
         const editableField = page.locator('.hol-sheet-inner input:not([disabled]), .hol-sheet-inner select:not([disabled]), .hol-sheet-inner textarea:not([disabled])');

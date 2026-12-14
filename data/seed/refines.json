@@ -170,9 +170,7 @@
     "costG": 200,
     "appliesToWeaponGroups": ["staff"],
     "description": "Adds +5 to the Weapon's Power when restoring an ally's HP.",
-    "statBonuses": {
-      "might": 5
-    }
+    "tags": ["healBonus:5"]
   },
   {
     "id": "refine.restore",
@@ -216,7 +214,7 @@
     "costG": 600,
     "appliesToWeaponGroups": ["staff"],
     "description": "Effect: On Hit, inflicts Break on one opponent. Range 1-2.",
-    "tags": ["status:break", "requires:hit", "target:enemy"],
+    "tags": ["status:broken", "requires:hit", "target:enemy"],
     "statBonuses": {
       "minRange": 1,
       "maxRange": 2
@@ -229,7 +227,7 @@
     "costG": 600,
     "appliesToWeaponGroups": ["staff"],
     "description": "Effect: On Hit, inflicts Shock on one opponent. Range 1-2.",
-    "tags": ["status:shock", "requires:hit", "target:enemy"],
+    "tags": ["status:shocked", "requires:hit", "target:enemy"],
     "statBonuses": {
       "minRange": 1,
       "maxRange": 2
@@ -315,7 +313,7 @@
     "id": "refine.incapacitating",
     "name": "Incapacitating",
     "category": "basic",
-    "costG": 200,
+    "costG": 600,
     "appliesToWeaponGroups": ["curse"],
     "description": "If the user initiates combat and their attack hits, the foe becomes Shocked after combat.",
     "tags": ["requires:initiator", "requires:hit", "status:shocked"]
@@ -324,7 +322,7 @@
     "id": "refine.enraging",
     "name": "Enraging",
     "category": "basic",
-    "costG": 200,
+    "costG": 600,
     "appliesToWeaponGroups": ["curse"],
     "description": "If the user initiates combat and their attack hits, the foe becomes Berserk after combat.",
     "tags": ["requires:initiator", "requires:hit", "status:berserk"]
@@ -333,7 +331,7 @@
     "id": "refine.enfeebling",
     "name": "Enfeebling",
     "category": "basic",
-    "costG": 200,
+    "costG": 600,
     "appliesToWeaponGroups": ["curse"],
     "description": "If the user initiates combat and their attack hits, the foe becomes Broken after combat.",
     "tags": ["requires:initiator", "requires:hit", "status:broken"]
@@ -429,12 +427,10 @@
     "id": "refine.recover",
     "name": "Recover",
     "category": "advanced",
-    "costG": 800,
+    "costG": 600,
     "appliesToWeaponGroups": ["staff"],
     "description": "Adds +10 the Weapon's Power when restoring an ally's HP.",
-    "statBonuses": {
-      "might": 10
-    }
+    "tags": ["healBonus:10"]
   },
   {
     "id": "refine.physic",
@@ -493,7 +489,7 @@
   {
     "id": "refine.evenbrighter",
     "name": "Even Brighter",
-    "category": "basic",
+    "category": "advanced",
     "costG": 800,
     "appliesToWeaponGroups": ["shiftingStone"],
     "description": "User heals 6 HP when equipped with this weapon at the start of even turns.",
@@ -502,7 +498,7 @@
   {
     "id": "refine.oddlyglowing",
     "name": "Oddly Glowing",
-    "category": "basic",
+    "category": "advanced",
     "costG": 800,
     "appliesToWeaponGroups": ["shiftingStone"],
     "description": "User heals 7 HP when equipped with this weapon at the start of odd turns.",
@@ -562,16 +558,13 @@
     "costG": -200,
     "appliesToWeaponGroups": ["dagger", "anima", "light", "dark"],
     "description": "Min and Max Range becomes 1. Cannot be removed or changed.",
-    "statBonuses": {
-      "minRange": 1,
-      "maxRange": 1
-    }
+    "tags": ["range:fixed:1", "refine:permanent"]
   },
   {
     "id": "refine.sealed",
     "name": "Sealed",
     "category": "gmOnly",
-    "costG": -200,
+    "costG": null,
     "appliesToWeaponGroups": ["sword", "lance", "axe", "dagger", "bow", "anima", "light", "dark", "shiftingStone"],
     "description": "Seals away a Weapon's Basic Refine. Cannot be removed or changed."
   },
@@ -590,8 +583,8 @@
   {
     "id": "refine.heavy",
     "name": "Heavy",
-    "category": "basic",
-    "costG": 0,
+    "category": "gmOnly",
+    "costG": null,
     "appliesToWeaponGroups": ["siege"],
     "description": "Adds +3 to the Weapon's Might.",
     "statBonuses": {

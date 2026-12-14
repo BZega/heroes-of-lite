@@ -2135,7 +2135,7 @@
   {
     "id": "skill.subdue",
     "name": "Subdue",
-    "type": "technique",
+    "type": "strategy",
     "typeGroup": "combat",
     "prereq": [
       "level:20"

@@ -1,7 +1,7 @@
 import HolItemSheetBase from './holItemSheetBase.ts';
 import { sheetTemplate } from '../constants.ts';
 import { findRefineById, getDragEventData, toNumber } from '../helpers.ts';
-import { weaponRefines } from '../refineIndex.ts';
+import { weaponRefines, weaponTags } from '../refineIndex.ts';
 import { syncRefineEffects } from '../effects/buffs.ts';
 import type { RefineSlot } from '../../types/hol.ts';
 
@@ -142,6 +142,10 @@ export default class HolWeaponSheet extends HolItemSheetBase {
     const weaponGroup = this.document.system.weaponGroup ?? '';
     const validGroups = droppedItem.system?.appliesToWeaponGroups ?? [];
 
+    if (currentRefines[slotIndex]?.id) {
+      ui.notifications.warn('Remove the existing refine before applying another.');
+      return;
+    }
     if (validGroups.length && !validGroups.includes(weaponGroup)) {
       ui.notifications.warn(`This refine cannot be applied to ${weaponGroup || 'untyped'} weapons.`);
       return;
@@ -172,7 +176,9 @@ export default class HolWeaponSheet extends HolItemSheetBase {
     refines[slotIndex] = { id: droppedItem.id, name: droppedItem.name };
 
     const bonuses = droppedItem.system?.statBonuses ?? {};
-    const range = weaponGroup === 'staff'
+    const fixedRange = weaponTags(this.document).has('range:fixed:1')
+      || droppedItem.system?.tags?.includes('range:fixed:1');
+    const range = fixedRange ? { min: 1, max: 1 } : weaponGroup === 'staff'
       ? await this._calculateStaffRange(refines)
       : {
         min: toNumber(details.range?.min) + toNumber(bonuses.minRange),
@@ -184,7 +190,8 @@ export default class HolWeaponSheet extends HolItemSheetBase {
       'system.refines': refines,
       'system.might': toNumber(details.might) + toNumber(bonuses.might),
       'system.range': range,
-      'system.costG': toNumber(details.costG) + toNumber(droppedItem.system?.costG)
+      'system.costG': details.costG == null || droppedItem.system?.costG == null
+        ? null : toNumber(details.costG) + toNumber(droppedItem.system.costG)
     });
 
     await this._refreshWielderBonuses();
@@ -210,12 +217,21 @@ export default class HolWeaponSheet extends HolItemSheetBase {
     }
 
     const refineItem = await findRefineById(refineId);
-    const bonuses = refineItem?.system?.statBonuses ?? {};
+    if (!refineItem) {
+      ui.notifications.warn('The refine could not be found and cannot be removed.');
+      return;
+    }
+    if (refineItem.system?.tags?.includes('refine:permanent')) {
+      ui.notifications.warn('This refine cannot be removed or changed.');
+      return;
+    }
+    const bonuses = refineItem.system?.statBonuses ?? {};
 
     const refines = foundry.utils.deepClone(details.refines ?? [{}, {}]);
     refines[slotIndex] = { id: '', name: '' };
 
-    const range = this.document.system.weaponGroup === 'staff'
+    const range = weaponTags(this.document).has('range:fixed:1') ? { min: 1, max: 1 }
+      : this.document.system.weaponGroup === 'staff'
       ? await this._calculateStaffRange(refines)
       : {
         min: toNumber(details.range?.min) - toNumber(bonuses.minRange),
@@ -227,7 +243,8 @@ export default class HolWeaponSheet extends HolItemSheetBase {
       'system.refines': refines,
       'system.might': toNumber(details.might) - toNumber(bonuses.might),
       'system.range': range,
-      'system.costG': toNumber(details.costG) - toNumber(refineItem?.system?.costG)
+      'system.costG': details.costG == null || refineItem?.system?.costG == null
+        ? null : toNumber(details.costG) - toNumber(refineItem.system.costG)
     });
 
     await this._refreshWielderBonuses();

@@ -308,7 +308,7 @@
                                         {{#if this.equipped}}<span class="hol-badge equipped-badge" title="Equipped">E</span>{{/if}}
                                         <a class="item-name" data-action="openEmbeddedItem" data-item-id="{{this.item.id}}" title="Open weapon">{{this.item.name}}</a>
                                         {{#if this.equipped}}
-                                        <button type="button" class="hol-icon-button" data-action="attackTarget" title="Attack targeted enemy" aria-label="Attack targeted enemy"><i class="fas fa-dice-d20"></i></button>
+                                        <button type="button" class="hol-icon-button hol-attack-button" title="Attack targeted enemy" aria-label="Attack targeted enemy"><i class="fas fa-dice-d20"></i></button>
                                         {{/if}}
                                         {{#unless this.equipped}}
                                         <button type="button" class="hol-button subtle" data-action="equipWeapon" data-weapon-id="{{this.item.id}}">Equip</button>
@@ -478,7 +478,7 @@
                     {{#each weaponSlots}}
                     <div class="battle-inv-row {{#if this.equipped}}equipped{{/if}}">
                         {{#if this.item}}<span>{{this.item.name}}</span>{{else}}<span class="empty-text">&mdash;</span>{{/if}}
-                        {{#if this.equipped}}<button type="button" class="hol-icon-button" data-action="attackTarget" title="Attack targeted enemy" aria-label="Attack targeted enemy"><i class="fas fa-dice-d20"></i></button>{{/if}}
+                        {{#if this.equipped}}<button type="button" class="hol-icon-button hol-attack-button" title="Attack targeted enemy" aria-label="Attack targeted enemy"><i class="fas fa-dice-d20"></i></button>{{/if}}
                     </div>
                     {{/each}}
                     <h4>Items</h4>

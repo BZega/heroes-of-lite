@@ -182,6 +182,11 @@ async function loadAndValidateSeeds() {
       if (typeof entry[field] !== 'string' || !entry[field]) throw new Error(`Missing ${field} in ${name}: ${entry.id}`);
     }
   }
+  for (const skill of skills) {
+    if (!/^\d+(?:\+X)?$/.test(String(skill.requiredCharge ?? '0'))) {
+      throw new Error(`Invalid charge requirement on ${skill.id}.`);
+    }
+  }
   const available = {
     weapons: new Set(weapons.map(entry => entry.id)),
     skills: new Set(skills.map(entry => entry.id)),
@@ -256,6 +261,8 @@ async function seedRefines(refines: Record<string, any>[]) {
   const gmPack = getPack('hol-gm-refines');
 
   await withUnlockedPacks([playerPack, gmPack], async () => {
+    const existingPlayerIds = new Set((await playerPack.getDocuments())
+      .map(doc => doc.flags?.[SYSTEM_ID]?.sourceId).filter(id => typeof id === 'string'));
     const toItemData = (refine: Record<string, any>) => ({
       id: refine.id,
       name: refine.name,
@@ -273,10 +280,10 @@ async function seedRefines(refines: Record<string, any>[]) {
     });
 
     const playerData = refines
-      .filter(refine => refine.category !== 'gmOnly')
+      .filter(refine => refine.category !== 'gmOnly' || existingPlayerIds.has(refine.id))
       .map(toItemData);
     const gmData = refines
-      .filter(refine => refine.category === 'gmOnly')
+      .filter(refine => refine.category === 'gmOnly' && !existingPlayerIds.has(refine.id))
       .map(toItemData);
 
     await refreshSeededItems(playerPack, playerData);
@@ -325,7 +332,7 @@ async function seedSkills(skills: Record<string, any>[]) {
           type: skill.type,
           typeGroup: skill.typeGroup,
           prerequisite: skill.prereq ?? [],
-          requiredCharge: Number(skill.requiredCharge) || 0,
+          requiredCharge: Number.parseInt(String(skill.requiredCharge ?? '0'), 10),
           effect: skill.effect,
           statBonuses: skill.statBonuses ?? {},
           tags: skill.tags ?? []

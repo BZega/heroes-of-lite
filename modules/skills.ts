@@ -122,7 +122,11 @@ export function parseAlternatives(raw: unknown): { kind: string; value: string }
 }
 
 /** @returns True when the clause is satisfied, otherwise a human readable reason. */
-function checkClause({ kind, value }: { kind: string; value: string }, context: SkillContext): true | string {
+function checkClause(
+  { kind, value }: { kind: string; value: string },
+  context: SkillContext,
+  movementOverrides: ReadonlySet<string>
+): true | string {
   // Armored units gain access to all skills 5 levels earlier (rules p.12).
   const armorBonus = context.movementType === 'armor' ? 5 : 0;
   const effectiveLevel = context.level + armorBonus;
@@ -137,7 +141,7 @@ function checkClause({ kind, value }: { kind: string; value: string }, context: 
         : `level ${need} (you are level ${context.level})`;
     }
     case 'movement':
-      return context.movementType === value || `movement type ${value}`;
+      return context.movementType === value || movementOverrides.has(value) || `movement type ${value}`;
     case 'skill':
       return context.knownSlugs.has(value) || `the skill ${value.replace(/-/g, ' ')}`;
     case 'weapon':
@@ -158,10 +162,11 @@ function checkClause({ kind, value }: { kind: string; value: string }, context: 
 }
 
 /** Does the unit's movement type or proficiency open this skill's group? */
-function checkTypeGroup(typeGroup: string, context: SkillContext, levelRequirement: number, slug: string): true | string {
+function checkTypeGroup(typeGroup: string, context: SkillContext, prerequisite: string[], slug: string): true | string {
   if (!typeGroup || typeGroup === 'all-access' || typeGroup === 'combat') return true;
 
   if (typeGroup === 'fiend') {
+    if (slug === 'monstrous') return true;
     // Fiend skills need the Monstrous skill or a Curse proficiency (rules p.37).
     const ok = context.trait.toLowerCase().includes('fiend')
       || context.weaponProficiencies.has('curse')
@@ -170,17 +175,19 @@ function checkTypeGroup(typeGroup: string, context: SkillContext, levelRequireme
   }
 
   if (MOVE_GROUPS.includes(typeGroup)) {
+    if (prerequisite.some(entry => parseAlternatives(entry).some(clause => clause.kind === 'movement'))) return true;
     if (context.movementType === typeGroup) return true;
     const heritor = HERITOR_SKILLS[typeGroup];
     const viaHeritor = !!heritor
       && context.knownSlugs.has(heritor)
       && slug !== 'canter'
-      && levelRequirement <= 10;
+      && levelRequirementOf(prerequisite) <= 10;
     return viaHeritor || `${typeGroup} movement type`;
   }
 
   const allowed = WEAPON_GROUP_MAP[typeGroup];
   if (allowed) {
+    if (prerequisite.some(entry => parseAlternatives(entry).some(clause => clause.kind === 'weapon'))) return true;
     return allowed.some(group => context.weaponProficiencies.has(group))
       || `weapon proficiency: ${allowed.join(' / ')}`;
   }
@@ -197,12 +204,14 @@ function levelRequirementOf(prerequisite: string[]): number {
  * Check every prerequisite clause, ignoring the skill's group restriction.
  * @returns null when all are satisfied, otherwise why the first failure failed.
  */
-export function checkPrerequisites(prerequisite: string[], context: SkillContext): string | null {
+export function checkPrerequisites(
+  prerequisite: string[], context: SkillContext, movementOverrides: ReadonlySet<string> = new Set()
+): string | null {
   for (const raw of prerequisite) {
     const reasons: string[] = [];
     let satisfied = false;
     for (const clause of parseAlternatives(raw)) {
-      const outcome = checkClause(clause, context);
+      const outcome = checkClause(clause, context, movementOverrides);
       if (outcome === true) { satisfied = true; break; }
       reasons.push(outcome);
     }
@@ -226,9 +235,15 @@ export function checkSkillEligibility(skill: SkillCandidate, context: SkillConte
   const fields = readSkillFields(skill.system);
   const slug = slugForSkill(skill);
 
-  const group = checkTypeGroup(fields.typeGroup, context, levelRequirementOf(fields.prerequisite), slug);
+  const group = checkTypeGroup(fields.typeGroup, context, fields.prerequisite, slug);
   if (group !== true) return { ok: false, reason: `requires ${group}` };
 
-  const failure = checkPrerequisites(fields.prerequisite, context);
+  const movementOverrides = new Set<string>();
+  if (slug !== 'canter' && levelRequirementOf(fields.prerequisite) <= 10) {
+    for (const [movement, heritor] of Object.entries(HERITOR_SKILLS)) {
+      if (context.knownSlugs.has(heritor)) movementOverrides.add(movement);
+    }
+  }
+  const failure = checkPrerequisites(fields.prerequisite, context, movementOverrides);
   return failure ? { ok: false, reason: `requires ${failure}` } : { ok: true };
 }

@@ -173,7 +173,7 @@ export const consumableContext = {
     range: 'Self',
     uses: 3,
     costG: 2000,
-    effect: 'Restores all HP to the user and removes one negative status effect.',
+    effect: 'User regains all missing HP',
     temporaryStatBonuses: {
       hp: 0, atk: 0, spd: 0, dex: 0, def: 0, res: 0,
       luck: 0, hit: 0, avoid: 0, crit: 0, mov: 0
@@ -187,8 +187,8 @@ export const skillContext = {
   system: {
     type: 'technique',
     typeGroup: 'combat',
-    requiredCharge: 2,
-    prerequisite: ['level:10', 'weapon:sword|lance|axe'],
+    requiredCharge: 3,
+    prerequisite: ['level:20', 'weapon:lance|strike'],
     effect: 'Halve the target\'s Def or Res (whichever applies) for this attack.'
   }
 };

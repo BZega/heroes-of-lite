@@ -108,6 +108,39 @@ const tests = {
     assert.match(checkSkillEligibility(candidate(['unknown:10']), context).reason, /supported prerequisite/);
   },
 
+  'Explicit movement and weapon alternatives are not narrowed by section headings': () => {
+    const candidate = id => {
+      const skill = byId.get(id);
+      return { name: skill.name, flags: { 'heroes-of-lite': { sourceId: id } },
+        system: { typeGroup: skill.typeGroup, prerequisite: skill.prereq } };
+    };
+    const ctx = (movementType, weapon) => ({
+      level: 20, movementType, weaponProficiencies: new Set([weapon]), trait: '',
+      knownSlugs: new Set(), hasCombatArt: false, isGM: false
+    });
+    assert.equal(checkSkillEligibility(candidate('skill.canter'), ctx('flier', 'sword')).ok, true);
+    assert.equal(checkSkillEligibility(candidate('skill.shove'), ctx('armor', 'sword')).ok, true);
+    assert.equal(checkSkillEligibility(candidate('skill.mountain-climber'), ctx('armor', 'sword')).ok, true);
+    assert.equal(checkSkillEligibility(candidate('skill.drag-back'), ctx('infantry', 'shiftingStone')).ok, true);
+    assert.equal(checkSkillEligibility(candidate('skill.drag-back'), ctx('infantry', 'bow')).ok, false);
+    assert.equal(checkSkillEligibility(candidate('skill.monstrous'), ctx('infantry', 'sword')).ok, true);
+  },
+
+  'Heritor skills grant qualifying movement skills but not Canter or higher-level skills': () => {
+    const context = {
+      level: 20, movementType: 'infantry', weaponProficiencies: new Set(['sword']),
+      trait: '', knownSlugs: new Set(['heritor-of-furs']), hasCombatArt: false, isGM: false
+    };
+    const candidate = id => {
+      const skill = byId.get(id);
+      return { name: skill.name, flags: { 'heroes-of-lite': { sourceId: id } },
+        system: { typeGroup: skill.typeGroup, prerequisite: skill.prereq } };
+    };
+    assert.equal(checkSkillEligibility(candidate('skill.savior'), context).ok, true);
+    assert.equal(checkSkillEligibility(candidate('skill.death-blow'), context).ok, false);
+    assert.equal(checkSkillEligibility(candidate('skill.canter'), context).ok, false);
+  },
+
   'Exclusive prerequisites block conflicting skills': () => {
     const exclusives = skills.filter(entry =>
       (entry.prereq ?? []).some(prereq => prereq.startsWith('exclusive:')));

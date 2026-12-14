@@ -3,7 +3,9 @@ Installation from a local copy
 Run `npm install` and `npm run build` in the repository, then copy the system into
 Foundry's systems directory, including the generated `dist` directory. Rebuild and
 recopy it after changing TypeScript. Source archives do not include `dist`; they
-must be built before use.
+must be built before use. When updating an existing installation, stop Foundry
+first and preserve its `packs` directory: overwriting pack databases can destroy
+custom entries and change document IDs.
 
 Compendium refresh
 
@@ -21,6 +23,14 @@ notifications and console. Compendium banners use Foundry's built-in icons.
 The top-level Heroes of Lite pack folder is applied by Foundry when the system
 is first added to a world; existing worlds may need their packs moved into a
 folder manually. The category folders inside seeded packs are created on refresh.
+
+To pick up new seed data, install the updated system files (including `dist`,
+`data`, `templates`, `hol.css`, and `system.json`), restart Foundry, and load the
+world as the active GM. The refresh runs automatically; there is no separate
+button. Existing world items and items already on characters are independent
+copies, so replace those manually from the refreshed compendiums if desired.
+Back up the world and packs before replacing any character items or seeded edits.
+Blank weapon or refine costs mean the rules do not specify a price.
 
 One-time scene setup
 Tag terrain. Open the scene, go to the Regions layer, draw a region over the forest/water/wall/etc., select it, then click the Tag Terrain tool (mountain-sun icon, GM only). Pick a terrain type from the dialog. Terrain is read from regions — untagged map art does nothing.

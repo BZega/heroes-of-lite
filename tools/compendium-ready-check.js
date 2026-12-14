@@ -56,6 +56,11 @@ class MockActor {
     return docs;
   }
 }
+const legacyHeavy = new MockItem({
+  name: 'Heavy', type: 'refine', flags: { [system]: { sourceId: 'refine.heavy' } },
+  system: { category: 'basic' }
+});
+packs.get(`${system}.hol-player-refines`).documents.push(legacyHeavy);
 globalThis.Item = MockItem;
 globalThis.Actor = MockActor;
 globalThis.Hooks = { once(name, fn) { hooks[name] = fn; } };
@@ -91,6 +96,32 @@ await import('../hol.ts');
 await hooks.ready();
 assert.deepEqual(errors, []);
 assert.equal(messages, 1);
+assert.equal(legacyHeavy.system.category, 'gmOnly');
+assert.equal(legacyHeavy.system.costG, null);
+assert.equal(packs.get(`${system}.hol-gm-refines`).documents.some(item => item.flags?.[system]?.sourceId === 'refine.heavy'), false);
+const findSeed = (pack, id) => packs.get(`${system}.${pack}`).documents.find(item => item.flags?.[system]?.sourceId === id);
+assert.equal(findSeed('hol-weapons', 'weapon.siege.magicorb').system.range.min, 3);
+assert.equal(findSeed('hol-weapons', 'weapon.siege.magicorb').system.costG, null);
+for (const id of ['incapacitating', 'enraging', 'enfeebling', 'recover']) {
+  assert.equal(findSeed('hol-player-refines', `refine.${id}`).system.costG, 600);
+}
+assert.equal(findSeed('hol-player-refines', 'refine.evenbrighter').system.category, 'advanced');
+assert.equal(findSeed('hol-player-refines', 'refine.oddlyglowing').system.category, 'advanced');
+for (const [file, name] of [['skills', 'hol-skills'], ['consumables', 'hol-consumables']]) {
+  const seeds = JSON.parse(await readFile(new URL(`../data/seed/${file}.json`, import.meta.url), 'utf8'));
+  const docs = packs.get(`${system}.${name}`).documents;
+  for (const seed of seeds) {
+    const doc = docs.find(item => item.flags?.[system]?.sourceId === seed.id);
+    assert.ok(doc, `missing ${seed.id}`);
+    assert.equal(doc.system.effect, seed.effect, `effect for ${seed.id}`);
+    if (file === 'skills') {
+      assert.deepEqual(doc.system.prerequisite, seed.prereq ?? [], `prerequisites for ${seed.id}`);
+      assert.equal(doc.system.requiredCharge, Number.parseInt(seed.requiredCharge ?? '0', 10), `charge for ${seed.id}`);
+    } else {
+      for (const field of ['range', 'uses', 'costG']) assert.equal(doc.system[field], seed[field], `${field} for ${seed.id}`);
+    }
+  }
+}
 const actors = packs.get(`${system}.hol-templates-actors`).documents;
 assert.equal(actors.length, 4);
 const actor = actors[0];

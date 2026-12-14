@@ -13,6 +13,7 @@ import type { StatBlock, StatKey, StatusKey, SupportRank } from '../../types/hol
 export default class HolActorSheet extends foundry.applications.api.HandlebarsApplicationMixin(foundry.applications.sheets.ActorSheetV2) {
     private _inventoryCleaned = false;
     private _battleModeActive = false;
+    private _attackListeners?: AbortController;
     _activeTabId?: string;
 
     static override DEFAULT_OPTIONS: Record<string, any> = {
@@ -38,7 +39,6 @@ export default class HolActorSheet extends foundry.applications.api.HandlebarsAp
             removeItem: this._onRemoveItem,
             toggleBattleMode: this._onToggleBattleMode,
             openEmbeddedItem: this._onOpenEmbeddedItem,
-            attackTarget: this._onAttackTarget,
             toggleStatus: this._onToggleStatus,
             setActiveSupport: this._onSetActiveSupport
         }
@@ -224,11 +224,23 @@ export default class HolActorSheet extends foundry.applications.api.HandlebarsAp
 
     override _onRender(context: Record<string, any>, options: Record<string, unknown>): void {
         super._onRender(context, options);
+        this._activateAttackButtons();
         activateSheetTabs(this);
         this._activateDragDrop();
         this._updateBattleHPBar();
         this._restoreBattleMode();
         this._cleanupDuplicateInventory().catch(error => console.error('HoL | Inventory cleanup failed:', error));
+    }
+
+    _activateAttackButtons(): void {
+        this._attackListeners?.abort();
+        this._attackListeners = new AbortController();
+        this.element.querySelectorAll<HTMLButtonElement>('.hol-attack-button').forEach(button => {
+            button.addEventListener('click', event => {
+                event.preventDefault();
+                void HolActorSheet._onAttackTarget.call(this);
+            }, { signal: this._attackListeners!.signal });
+        });
     }
 
     /**
@@ -482,7 +494,7 @@ export default class HolActorSheet extends foundry.applications.api.HandlebarsAp
             if (!skill) continue;
             known.push(skill);
             knownSlugs.add(slugForSkill(skill));
-            if (skill.system?.requiredCharge) hasCombatArt = true;
+            if (skill.system?.tags?.includes('combatArt') || Number(skill.system?.requiredCharge) > 0) hasCombatArt = true;
         }
 
         return {

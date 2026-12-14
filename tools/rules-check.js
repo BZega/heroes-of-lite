@@ -7,6 +7,8 @@
  */
 
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import Handlebars from 'handlebars';
 
 // Minimal globals the sheet module touches at import/definition time.
 globalThis.foundry = {
@@ -21,13 +23,19 @@ globalThis.foundry = {
         }
       }
     },
-    sheets: { ActorSheetV2: class { async _prepareContext() { return {}; } } }
+    sheets: {
+      ActorSheetV2: class { async _prepareContext() { return {}; } },
+      ItemSheetV2: class { async _prepareContext() { return { system: {}, editable: false }; } }
+    }
   },
   utils: { deepClone: value => structuredClone(value) }
 };
 globalThis.game = { actors: new Map(), user: { isGM: true } };
 
 const { default: HolActorSheet } = await import('../modules/sheets/holActorSheet.ts');
+const { default: HolSkillSheet } = await import('../modules/sheets/holSkillSheet.ts');
+const { default: HolConsumableSheet } = await import('../modules/sheets/holConsumableSheet.ts');
+const { default: HolWeaponSheet } = await import('../modules/sheets/holWeaponSheet.ts');
 const { statusEffectData } = await import('../modules/effects/statuses.ts');
 
 /** Build a sheet bound to a stub actor with the given system data. */
@@ -71,6 +79,38 @@ const weapon = (id, might, weaponGroup = 'sword') => ({
 });
 
 const tests = {
+  'Item sheets render prepared model descriptions and skill prerequisites': async () => {
+    Handlebars.registerHelper('eq', (a, b) => a === b);
+    Handlebars.registerHelper('join', (array, separator) => (array ?? []).join(separator));
+    for (const [Sheet, file, system] of [
+      [HolSkillSheet, 'skill-sheet.html', { type: 'strategy', effect: 'Test skill effect',
+        prerequisite: ['level:5', 'weapon:bow'], tags: ['variable:X'], requiredCharge: 1 }],
+      [HolConsumableSheet, 'consumable-sheet.html', { effect: 'User regains 10HP', range: 'Self', uses: 6 }]
+    ]) {
+      const sheet = Object.create(Sheet.prototype);
+      Object.defineProperty(sheet, 'document', { value: {
+        name: 'Test', img: '', type: 'skill', pack: 'pack',
+        system: { toObject: source => { assert.equal(source, false); return structuredClone(system); } }
+      } });
+      const context = await sheet._prepareContext({});
+      const template = await readFile(new URL(`../templates/sheets/${file}`, import.meta.url), 'utf8');
+      const html = Handlebars.compile(template)(context);
+      assert.ok(html.includes(system.effect));
+      assert.equal(context.isReadonly, true);
+      if (system.prerequisite) {
+        assert.ok(html.includes('level:5'));
+        assert.ok(html.includes('weapon:bow'));
+        assert.ok(html.includes('+ X'));
+      }
+    }
+  },
+
+  'Zero-cost Combat Arts count toward skill prerequisites': () => {
+    const art = { id: 'art', name: 'Triangle Attack', system: { tags: ['combatArt'], requiredCharge: 0 } };
+    const sheet = sheetFor({ skills: ['art'] }, [art]);
+    assert.equal(sheet._skillContext().hasCombatArt, true);
+  },
+
   'Equipped weapon action opens the forecast for a controlled unlinked token': async () => {
     const sheet = sheetFor({});
     const actor = sheet.document;
@@ -90,7 +130,7 @@ const tests = {
     const errors = [];
     globalThis.ui = { notifications: { warn: message => errors.push(message), error: message => errors.push(message) } };
     globalThis.renderedForecast = null;
-    await HolActorSheet.DEFAULT_OPTIONS.actions.attackTarget.call(sheet);
+    await HolActorSheet._onAttackTarget.call(sheet);
     assert.deepEqual(errors, []);
     assert.equal(globalThis.renderedForecast.app.attackerToken, attacker);
     assert.equal(globalThis.renderedForecast.app.defenderToken, defender);
@@ -111,12 +151,29 @@ const tests = {
     const originalError = console.error;
     console.error = () => {};
     try {
-      await HolActorSheet.DEFAULT_OPTIONS.actions.attackTarget.call(sheet);
+      await HolActorSheet._onAttackTarget.call(sheet);
     } finally {
       globalThis.failForecastRender = false;
       console.error = originalError;
     }
     assert.match(errors[0], /Could not open the combat forecast/);
+  },
+
+  'Clicking a sheet attack button invokes the attack handler once after rerenders': () => {
+    const sheet = sheetFor({});
+    const button = new EventTarget();
+    sheet.element = { querySelectorAll: selector => selector === '.hol-attack-button' ? [button] : [] };
+    const original = HolActorSheet._onAttackTarget;
+    let calls = 0;
+    HolActorSheet._onAttackTarget = function () { assert.equal(this, sheet); calls++; };
+    try {
+      sheet._activateAttackButtons();
+      sheet._activateAttackButtons();
+      button.dispatchEvent(new Event('click', { cancelable: true }));
+      assert.equal(calls, 1);
+    } finally {
+      HolActorSheet._onAttackTarget = original;
+    }
   },
 
   'Dropping a level-gated skill below its required level warns and does not assign it': async () => {
@@ -133,6 +190,105 @@ const tests = {
     }, 0);
     assert.equal(updated, false);
     assert.match(warnings[0], /level 10/);
+  },
+
+  'Seeded healing consumables restore HP and spend a use': async () => {
+    const { useConsumable } = await import('../modules/combat/actions.ts');
+    const herb = {
+      id: 'herb', name: 'Herb', type: 'consumable',
+      system: { range: 'Self', uses: 6, effect: 'User regains 10HP', temporaryStatBonuses: {} },
+      async update(data) { this.system.uses = data['system.uses']; }
+    };
+    const actor = sheetFor({ resources: { hp: { value: 3 } } }, [herb]).document;
+    actor.update = async data => { actor.system.resources.hp.value = data['system.resources.hp.value']; };
+    globalThis.ChatMessage = { create: async () => ({}), getSpeaker: () => ({}) };
+    await useConsumable({ name: 'Hero', actor, document: {} }, herb.id);
+    assert.equal(actor.system.resources.hp.value, 13);
+    assert.equal(herb.system.uses, 5);
+  },
+
+  'Staff healing refines increase healing without changing weapon Might': async () => {
+    const { buildRefineIndex } = await import('../modules/refineIndex.ts');
+    const { useStaffEffect } = await import('../modules/combat/actions.ts');
+    const refine = { id: 'mend', name: 'Mend', type: 'refine', flags: {}, system: { tags: ['healBonus:5'] } };
+    const packs = [{ collection: 'heroes-of-lite.hol-player-refines', documentName: 'Item', getDocuments: async () => [refine] }];
+    packs.get = id => packs.find(pack => pack.collection === id);
+    game.packs = packs;
+    game.items = [];
+    await buildRefineIndex();
+    const staff = { id: 'staff', name: 'Staff', type: 'weapon',
+      system: { weaponGroup: 'staff', might: 5, range: { min: 1, max: 1 }, refines: [{ id: 'mend' }] } };
+    const caster = sheetFor({ inventory: { weapons: ['staff'], items: [], equipped: 'staff' } }, [staff]).document;
+    caster.update = async () => {};
+    const target = sheetFor({ resources: { hp: { value: 2 } }, stats: { hp: 30, atk: 3, spd: 3, dex: 3, def: 3, res: 3, luck: 3 } }).document;
+    target.update = async data => { target.system.resources.hp.value = data['system.resources.hp.value']; };
+    globalThis.ChatMessage = { create: async () => ({}), getSpeaker: () => ({}) };
+    const token = (actor, x) => ({ actor, name: 'Unit', document: { x, y: 0 } });
+    await useStaffEffect(token(caster, 0), token(target, 100));
+    assert.equal(target.system.resources.hp.value, 15);
+    assert.equal(staff.system.might, 5);
+  },
+
+  'Refining an unpriced weapon preserves its unknown cost': async () => {
+    const sheet = Object.create(HolWeaponSheet.prototype);
+    const updates = [];
+    Object.defineProperty(sheet, 'document', { value: {
+      pack: null,
+      system: { weaponGroup: 'siege', might: 10, costG: null, range: { min: 3, max: 10 }, refines: [{}, {}] },
+      async update(data) { updates.push(data); }
+    } });
+    sheet._generateWeaponName = () => 'Refined weapon';
+    sheet._refreshWielderBonuses = async () => {};
+    foundry.applications.ux = { TextEditor: { implementation: { getDragEventData: () => ({ type: 'Item' }) } } };
+    globalThis.Item = { implementation: { fromDropData: async () => ({
+      id: 'heavy', name: 'Heavy', type: 'refine',
+      system: { appliesToWeaponGroups: ['siege'], category: 'gmOnly', costG: null, statBonuses: { might: 3 } }
+    }) } };
+    const target = { dataset: { slot: '0' }, classList: { remove() {} } };
+    await sheet._onDropRefine({ preventDefault() {}, stopPropagation() {}, currentTarget: target });
+    assert.equal(updates[0]['system.might'], 13);
+    assert.equal(updates[0]['system.costG'], null);
+  },
+
+  'Close fixes range at one and cannot be replaced or removed': async () => {
+    const seeds = JSON.parse(await readFile(new URL('../data/seed/refines.json', import.meta.url), 'utf8'));
+    const close = { id: 'close', type: 'refine', name: 'Close', system: seeds.find(r => r.id === 'refine.close') };
+    const reach = { id: 'reach', type: 'refine', name: 'Reach',
+      system: { category: 'basic', appliesToWeaponGroups: ['dagger'], costG: 100, statBonuses: { maxRange: 1 }, tags: [] } };
+    game.items = [close, reach];
+    game.items.get = id => game.items.find(item => item.id === id);
+    await (await import('../modules/refineIndex.ts')).buildRefineIndex();
+    const warnings = [];
+    globalThis.ui = { notifications: { warn: message => warnings.push(message) } };
+    let dropped = close;
+    globalThis.Item = { implementation: { fromDropData: async () => dropped } };
+    const sheet = Object.create(HolWeaponSheet.prototype);
+    const system = { weaponGroup: 'dagger', might: 4, costG: 500, range: { min: 2, max: 2 }, refines: [{}, {}] };
+    Object.defineProperty(sheet, 'document', { value: {
+      pack: null, system,
+      async update(data) {
+        for (const [key, value] of Object.entries(data)) {
+          if (key.startsWith('system.')) system[key.slice(7)] = value;
+        }
+      }
+    } });
+    sheet._generateWeaponName = () => 'Weapon';
+    sheet._refreshWielderBonuses = async () => {};
+    const event = slot => ({ preventDefault() {}, stopPropagation() {},
+      currentTarget: { dataset: { slot: String(slot) }, classList: { remove() {} } } });
+    await sheet._onDropRefine(event(0));
+    assert.deepEqual(system.range, { min: 1, max: 1 });
+    dropped = reach;
+    await sheet._onDropRefine(event(0));
+    assert.match(warnings.pop(), /Remove the existing refine/);
+    assert.equal(system.refines[0].id, 'close');
+    await sheet._onDropRefine(event(1));
+    assert.deepEqual(system.range, { min: 1, max: 1 });
+    await sheet._onRemoveRefine(event(1));
+    assert.deepEqual(system.range, { min: 1, max: 1 });
+    await sheet._onRemoveRefine(event(0));
+    assert.match(warnings.pop(), /cannot be removed or changed/);
+    assert.equal(system.refines[0].id, 'close');
   },
 
   'Hit is floor(Dex / 4)': async () => {

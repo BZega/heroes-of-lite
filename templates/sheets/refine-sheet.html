@@ -1,5 +1,6 @@
 <div class="hol-sheet-inner refine-sheet" autocomplete="off">
     <header class="sheet-header">
+        {{#if isReadonly}}<button type="button" class="hol-close-readonly" aria-label="Close sheet">Close &times;</button>{{/if}}
         <img class="sheet-portrait" src="{{img}}" alt="{{name}}" />
         <div class="header-info">
             <div class="sheet-eyebrow">Heroes of Lite <span> / </span> Refine</div>
@@ -15,7 +16,7 @@
                 </div>
                 <div class="inline-field">
                     <label>Cost (G)</label>
-                    <input type="number" name="system.costG" value="{{system.costG}}" />
+                    <input type="number" name="system.costG" value="{{system.costG}}" placeholder="Unspecified" />
                 </div>
             </div>
         </div>

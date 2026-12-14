@@ -84,6 +84,17 @@ export const WINDOWS = [
     height: 620
   },
   {
+    slug: 'refine-compendium',
+    title: 'HoL Refine Sheet (Compendium)',
+    icon: 'gem',
+    template: 'refine-sheet.html',
+    classes: 'item-sheet refine-sheet compendium-item-readonly',
+    context: refineContext,
+    width: 720,
+    height: 620,
+    disabled: true
+  },
+  {
     slug: 'consumable',
     title: 'HoL Consumable Sheet',
     icon: 'flask',
@@ -102,6 +113,28 @@ export const WINDOWS = [
     context: skillContext,
     width: 720,
     height: 620
+  },
+  {
+    slug: 'consumable-compendium',
+    title: 'HoL Consumable Sheet (Compendium)',
+    icon: 'flask',
+    template: 'consumable-sheet.html',
+    classes: 'item-sheet consumable-sheet compendium-item-readonly',
+    context: consumableContext,
+    width: 720,
+    height: 620,
+    disabled: true
+  },
+  {
+    slug: 'skill-compendium',
+    title: 'HoL Skill Sheet (Compendium)',
+    icon: 'bolt',
+    template: 'skill-sheet.html',
+    classes: 'item-sheet skill-sheet compendium-item-readonly',
+    context: skillContext,
+    width: 720,
+    height: 620,
+    disabled: true
   },
   {
     slug: 'combat-forecast',
@@ -213,12 +246,15 @@ ${body}
   if (${win.classes.includes('item-sheet')}) {
     globalThis.foundry = { applications: {
       api: { HandlebarsApplicationMixin: base => base },
-      sheets: { ItemSheetV2: class {} }
+      sheets: { ItemSheetV2: class { _onRender() {} } }
     } };
     const { default: HolItemSheetBase } = await import('/dist/modules/sheets/holItemSheetBase.js');
-    HolItemSheetBase.prototype._applyCompendiumLock.call({
-      element: root, document: { pack: ${win.disabled ? "'heroes-of-lite.hol-weapons'" : 'null'} }
-    });
+    const sheet = {
+      element: root, document: { pack: ${win.disabled ? "'heroes-of-lite.hol-weapons'" : 'null'} },
+      _applyCompendiumLock: HolItemSheetBase.prototype._applyCompendiumLock,
+      close: async () => root.remove()
+    };
+    HolItemSheetBase.prototype._onRender.call(sheet, {}, {});
   }
   root.querySelector('[data-action="close"]').addEventListener('click', () => root.remove());
 
@@ -243,7 +279,7 @@ export async function renderPreviews() {
 
   for (const win of WINDOWS) {
     const source = await readFile(path.join(repoRoot, 'templates', win.dir ?? 'sheets', win.template), 'utf8');
-    const body = Handlebars.compile(source)(win.context);
+    const body = Handlebars.compile(source)({ ...win.context, isReadonly: Boolean(win.disabled) });
     await writeFile(path.join(outDir, `${win.slug}.html`), page(win, body), 'utf8');
   }
   await writeFile(path.join(outDir, 'index.html'), indexPage, 'utf8');

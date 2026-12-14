@@ -275,7 +275,7 @@
       "max": 10
     },
     "might": 10,
-    "costG": 500,
+    "costG": null,
     "innateAttributes": [],
     "attributes": [],
     "attributeRules": {
@@ -290,11 +290,11 @@
     "weaponGroup": "siege",
     "damageType": "magical",
     "range": {
-      "min": 2,
+      "min": 3,
       "max": 10
     },
     "might": 10,
-    "costG": 500,
+    "costG": null,
     "innateAttributes": [],
     "attributes": [],
     "attributeRules": {

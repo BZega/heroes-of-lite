@@ -24,6 +24,7 @@ export default class HolSkillSheet extends HolItemSheetBase {
   override async _prepareContext(options: Record<string, unknown>): Promise<Record<string, any>> {
     const context = await super._prepareContext(options);
     context['system'].prerequisite = parsePrerequisites(context['system'].prerequisite);
+    context['variableCharge'] = context['system'].tags?.includes('variable:X') ?? false;
     return context;
   }
 

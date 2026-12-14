@@ -739,6 +739,23 @@
   opacity: 0.5;
 }
 
+.heroes-of-lite.hol-sheet .hol-close-readonly {
+  order: 2;
+  align-self: flex-start;
+  flex: 0 0 auto;
+  width: auto;
+  padding: 0.25rem 0.55rem;
+  color: #fff;
+  background: #4a2208;
+  border: 1px solid #d9a441;
+  border-radius: 3px;
+  cursor: pointer;
+}
+
+.heroes-of-lite.hol-sheet .window-header button {
+  cursor: pointer;
+}
+
 /* ==========================================================================
    Actor sheet
    ========================================================================== */

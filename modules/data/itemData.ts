@@ -17,7 +17,7 @@ export class WeaponData extends foundry.abstract.TypeDataModel {
   declare weaponGroup: string;
   declare damageType: DamageType;
   declare might: number;
-  declare costG: number;
+  declare costG: number | null;
   declare range: { min: number; max: number };
   declare innateAttributes: string[];
   declare refines: RefineSlot[];
@@ -28,7 +28,7 @@ export class WeaponData extends foundry.abstract.TypeDataModel {
       weaponGroup: new StringField({ required: true, blank: true, initial: '', choices: ['', ...WEAPON_GROUPS] }),
       damageType: choice(DAMAGE_TYPES, 'physical'),
       might: integer(0),
-      costG: integer(500, { min: 0 }),
+      costG: new NumberField({ required: true, nullable: true, integer: true, min: 0, initial: 500 }),
       range: new SchemaField({
         min: integer(1, { min: 1 }),
         max: integer(1, { min: 1 })
@@ -81,7 +81,7 @@ export class SkillData extends foundry.abstract.TypeDataModel {
 /** A weapon attribute. Refines are data definitions, never code. */
 export class RefineData extends foundry.abstract.TypeDataModel {
   declare category: string;
-  declare costG: number;
+  declare costG: number | null;
   declare appliesToWeaponGroups: string[];
   declare description: string;
   declare statBonuses: NullableBonuses<StatKey | ModifierKey | 'might' | 'minRange' | 'maxRange' | 'critAvoid'>;
@@ -90,7 +90,7 @@ export class RefineData extends foundry.abstract.TypeDataModel {
   static override defineSchema(): Record<string, DataField> {
     return {
       category: choice(REFINE_CATEGORIES, 'basic'),
-      costG: integer(0, { min: 0 }),
+      costG: new NumberField({ required: true, nullable: true, integer: true, initial: 0 }),
       appliesToWeaponGroups: stringList(),
       description: richText(),
       statBonuses: new SchemaField({

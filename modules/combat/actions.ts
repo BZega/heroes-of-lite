@@ -37,7 +37,7 @@ export async function useConsumable(token: Token, itemId: string, targetToken?: 
   const update: Record<string, unknown> = {};
   const effects: string[] = [];
 
-  const healMatch = /restores? (?:all )?(\d+)?\s*(?:missing )?HP/i.exec(details.effect ?? '');
+  const healMatch = /(?:restores?|regains?) (?:all )?(\d+)?\s*(?:missing )?HP/i.exec(details.effect ?? '');
   const healsAll = /all (?:missing )?HP/i.test(details.effect ?? '');
   if (healsAll) {
     update['system.resources.hp.value'] = profile.totals.hp;
@@ -101,7 +101,11 @@ export async function useStaffEffect(token: Token, targetToken?: Token | null): 
   const targetActor = targetToken.actor;
   if (!targetActor) return;
   const targetProfile = buildUnitProfile(targetActor, { weaponTags });
-  const amount = profile.totals.atk + weapon.might;
+  const healingBonus = Array.from(weapon.tags).reduce((total, tag) => {
+    const match = /^healBonus:(\d+)$/.exec(tag);
+    return total + (match ? Number(match[1]) : 0);
+  }, 0);
+  const amount = profile.totals.atk + weapon.might + healingBonus;
   const healed = Math.min(targetProfile.totals.hp, targetProfile.currentHP + amount);
 
   const update = { 'system.resources.hp.value': healed };

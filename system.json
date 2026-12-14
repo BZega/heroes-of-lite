@@ -31,9 +31,9 @@
     },
     "Item": {
       "weapon": {},
-      "skill": {},
-      "refine": {},
-      "consumable": {}
+      "skill": { "htmlFields": ["effect"] },
+      "refine": { "htmlFields": ["description"] },
+      "consumable": { "htmlFields": ["effect"] }
     }
   },
 

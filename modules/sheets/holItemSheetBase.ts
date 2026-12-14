@@ -7,6 +7,8 @@ import { activateSheetTabs } from '../helpers.ts';
 export default class HolItemSheetBase extends foundry.applications.api.HandlebarsApplicationMixin(
   foundry.applications.sheets.ItemSheetV2
 ) {
+  private _closeListener?: AbortController;
+
   static override DEFAULT_OPTIONS: Record<string, any> = {
     classes: ['heroes-of-lite', 'hol-sheet', 'item-sheet'],
     window: {
@@ -31,8 +33,9 @@ export default class HolItemSheetBase extends foundry.applications.api.Handlebar
     context['name'] = item.name;
     context['img'] = item.img;
     context['type'] = item.type;
-    context['system'] ??= item.system;
+    context['system'] = item.system.toObject(false);
     context['isFromCompendium'] = !!item.pack;
+    context['isReadonly'] = !!item.pack || context['editable'] === false;
 
     return context;
   }
@@ -40,6 +43,11 @@ export default class HolItemSheetBase extends foundry.applications.api.Handlebar
   override _onRender(context: Record<string, any>, options: Record<string, unknown>): void {
     super._onRender(context, options);
     this._applyCompendiumLock();
+    this._closeListener?.abort();
+    this._closeListener = new AbortController();
+    this.element.querySelector<HTMLButtonElement>('.hol-close-readonly')?.addEventListener('click', () => {
+      void this.close();
+    }, { signal: this._closeListener.signal });
     activateSheetTabs(this);
   }
 

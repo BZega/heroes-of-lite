@@ -1,5 +1,6 @@
 <div class="hol-sheet-inner consumable-sheet" autocomplete="off">
     <header class="sheet-header">
+        {{#if isReadonly}}<button type="button" class="hol-close-readonly" aria-label="Close sheet">Close &times;</button>{{/if}}
         <img class="sheet-portrait" src="{{img}}" alt="{{name}}" />
         <div class="header-info">
             <div class="sheet-eyebrow">Heroes of Lite <span> / </span> Consumable</div>
