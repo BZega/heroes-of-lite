@@ -4,7 +4,7 @@ import { weaponTags, weaponRefines } from '../refineIndex.ts';
 import { syncRefineEffects } from '../effects/buffs.ts';
 import { applyCombatResult, diceNeeded, rollDicePool, tokenDistance } from './apply.ts';
 import { buildForecast, resolveCombat } from './engine.ts';
-import { halfActionsUsed, spendHalfAction, spendWholeAction } from './actionState.ts';
+import { activeUnit, availableWholeAction, halfActionsUsed, spendHalfAction, spendWholeAction } from './actionState.ts';
 import { toggleTransform, useConsumable, validateAutomatedConsumable, validateTransform, waitAction } from './actions.ts';
 import { onBeforeAction } from './skillLifecycle.ts';
 import { withTurnLock } from './turnLock.ts';
@@ -23,6 +23,10 @@ interface CombatRequest {
 interface TokenRequest {
   sceneId: string;
   attackerId: string;
+}
+
+interface ActivationRequest extends TokenRequest {
+  combatId: string;
 }
 
 interface ConsumableRequest extends TokenRequest {
@@ -64,6 +68,13 @@ function readConsumableRequest(value: unknown): ConsumableRequest | null {
   if (!token || !value || typeof value !== 'object') return null;
   const itemId = (value as Record<string, unknown>).itemId;
   return typeof itemId === 'string' && itemId ? { ...token, itemId } : null;
+}
+
+function readActivationRequest(value: unknown): ActivationRequest | null {
+  const token = readTokenRequest(value);
+  if (!token || !value || typeof value !== 'object') return null;
+  const combatId = (value as Record<string, unknown>).combatId;
+  return typeof combatId === 'string' && combatId ? { ...token, combatId } : null;
 }
 
 function readEquipmentRequest(value: unknown): EquipmentRequest | null {
@@ -139,6 +150,26 @@ export async function resolveAuthoritativeWait(token: Token, requester: GameUser
   });
 }
 
+export async function resolveAuthoritativeActivation(token: Token, requester: GameUser): Promise<void> {
+  return withTurnLock(async () => {
+    if (!game.users.activeGM?.isSelf) throw new Error('Only the active GM can activate units.');
+    const combat = game.combat;
+    const actor = token.actor;
+    if (!combat || !actor || actor.type !== 'unit') throw new Error('The acting token must be an encounter unit.');
+    if (!actor.testUserPermission(requester, 'OWNER')) throw new Error('You do not control this unit.');
+    if (buildUnitProfile(actor, { weaponTags }).currentHP <= 0) throw new Error('A defeated unit cannot act.');
+    const state = phaseState(combat);
+    if (!state?.activationRequired) throw new Error('Advance the encounter to enable unit activation.');
+    const combatant = availableWholeAction(token, true, false)!;
+    const active = activeUnit(combat);
+    if (active?.id === combatant.id) return;
+    if (active) throw new Error('Another unit is active; it must finish its actions first.');
+    await combat.setFlag(SYSTEM_ID, 'activeUnit', {
+      id: combatant.id, round: state.round, type: state.types[state.index]
+    });
+  });
+}
+
 export async function resolveAuthoritativeTransform(token: Token, requester: GameUser): Promise<void> {
   return withTurnLock(async () => {
     onBeforeAction(token, requester, true);
@@ -194,7 +225,7 @@ async function processRequest(userId: string, request: CombatRequest): Promise<v
   await resolveAuthoritativeCombat(attacker, defender, user, request.strategies);
 }
 
-async function processTokenAction(userId: string, request: TokenRequest, action: 'Wait' | 'Transform'): Promise<void> {
+async function processTokenAction(userId: string, request: TokenRequest, action: 'Wait' | 'Transform' | 'Activate'): Promise<void> {
   const user = game.users.get(userId);
   if (!user) throw new Error('The requesting user was not found.');
   if (!canvas?.scene || canvas.scene.id !== request.sceneId || !canvas.tokens) {
@@ -203,7 +234,8 @@ async function processTokenAction(userId: string, request: TokenRequest, action:
   const token = canvas.tokens.placeables.find(entry => entry.id === request.attackerId);
   if (!token) throw new Error('The unit is no longer on the scene.');
   if (action === 'Wait') await resolveAuthoritativeWait(token, user);
-  else await resolveAuthoritativeTransform(token, user);
+  else if (action === 'Transform') await resolveAuthoritativeTransform(token, user);
+  else await resolveAuthoritativeActivation(token, user);
 }
 
 async function processConsumable(userId: string, request: ConsumableRequest): Promise<void> {
@@ -251,8 +283,9 @@ export function registerCombatAuthority(): void {
     const consumable = readConsumableRequest(message.flags?.[SYSTEM_ID]?.['consumableRequest']);
     const skill = readActionSkillRequest(message.flags?.[SYSTEM_ID]?.['actionSkillRequest']);
     const equipment = readEquipmentRequest(message.flags?.[SYSTEM_ID]?.['equipmentRequest']);
-    if (!request && !wait && !transform && !consumable && !skill && !equipment) return;
-    const label = request ? 'Combat' : wait ? 'Wait' : transform ? 'Transform' : consumable ? 'Consumable' : skill ? 'Action skill' : 'Equipment';
+    const activate = readActivationRequest(message.flags?.[SYSTEM_ID]?.['activateRequest']);
+    if (!request && !wait && !transform && !consumable && !skill && !equipment && !activate) return;
+    const label = request ? 'Combat' : wait ? 'Wait' : transform ? 'Transform' : consumable ? 'Consumable' : skill ? 'Action skill' : equipment ? 'Equipment' : 'Activation';
     pendingRequests = pendingRequests.then(async () => {
       try {
         if (request) await processRequest(userId, request);
@@ -261,6 +294,10 @@ export function registerCombatAuthority(): void {
         else if (consumable) await processConsumable(userId, consumable);
         else if (skill) await processActionSkill(userId, skill);
         else if (equipment) await processEquipment(userId, equipment);
+        else if (activate) {
+          if (game.combat?.id !== activate.combatId) throw new Error('The active GM must view the requested encounter.');
+          await processTokenAction(userId, activate, 'Activate');
+        }
       } catch (error) {
         console.error(`HoL | ${label} request failed:`, error);
         const reason = error instanceof Error ? error.message : 'Unexpected error. See the GM console.';
@@ -280,21 +317,30 @@ export function registerCombatAuthority(): void {
   });
 }
 
-async function requestTokenAction(token: Token, action: 'Wait' | 'Transform'): Promise<void> {
+async function requestTokenAction(token: Token, action: 'Wait' | 'Transform' | 'Activate'): Promise<void> {
   const gm = game.users.activeGM;
   if (!gm) throw new Error('An active GM is required to resolve actions.');
   if (!token.actor?.isOwner) throw new Error('You do not control that unit.');
   const scene = token.document.parent;
   if (!scene) throw new Error('The unit must be on a scene.');
+  if (action === 'Activate' && !game.combat) throw new Error('Select the encounter before activating a unit.');
+  const request = {
+    sceneId: scene.id, attackerId: token.id,
+    ...(action === 'Activate' ? { combatId: game.combat!.id } : {})
+  };
   await ChatMessage.create({
     content: `<p>${action} requested; awaiting the active GM.</p>`,
     whisper: [gm.id, game.user.id],
-    flags: { [SYSTEM_ID]: { [`${action.toLowerCase()}Request`]: { sceneId: scene.id, attackerId: token.id } } }
+    flags: { [SYSTEM_ID]: { [`${action.toLowerCase()}Request`]: request } }
   });
 }
 
 export async function requestWait(token: Token): Promise<void> {
   return requestTokenAction(token, 'Wait');
+}
+
+export async function requestActivation(token: Token): Promise<void> {
+  return requestTokenAction(token, 'Activate');
 }
 
 export async function requestEquipment(token: Token, itemId: string): Promise<void> {

@@ -218,6 +218,87 @@ async function run() {
 
       await page.close();
     }
+
+    const trackerPage = await browser.newPage({ viewport: { width: 900, height: 700 } });
+    try {
+      await trackerPage.goto(`http://127.0.0.1:${port}/tools/preview/out/action-menu.html`);
+      await trackerPage.waitForSelector('html[data-ready="true"]');
+      await trackerPage.evaluate(async () => {
+        document.body.innerHTML = `<section id="test-tracker">
+          <header><button data-action="rollAll">Roll All</button></header>
+          <div id="tracker"><ol>
+            <li class="combatant" data-combatant-id="c1"><span>Enemy</span><span class="token-initiative">Roll</span></li>
+            <li class="combatant" data-combatant-id="c0"><span>Hero</span><span class="token-initiative">Roll</span></li>
+          </ol></div><footer>Native turns</footer></section>`;
+        const scene = { id: 'map' };
+        const actor = { type: 'unit', isOwner: true };
+        const tokens = ['c0', 'c1'].map(id => ({
+          id, actor, document: { uuid: `Token.${id}`, parent: scene }
+        }));
+        const entries = tokens.map(token => ({
+          id: token.id, actor, token: token.document, flags: {}
+        }));
+        entries.push({ id: 'hidden', actor, token: { uuid: 'Token.hidden' }, flags: {} });
+        const combatants = entries;
+        combatants.get = id => combatants.find(entry => entry.id === id);
+        Object.defineProperty(combatants, 'size', { value: entries.length });
+        const phases = { types: ['Player', 'Enemy'], assignments: { c0: 'Player', c1: 'Enemy', hidden: 'Enemy' },
+          index: 0, round: 1, activationRequired: true };
+        const combat = { id: 'combat', combatants, flags: { 'heroes-of-lite': { phases } },
+          async setFlag(scope, key, value) { this.flags[scope][key] = structuredClone(value); } };
+        globalThis.game = { combat, user: { id: 'player', isGM: false },
+          users: { activeGM: { id: 'gm', isSelf: true } } };
+        globalThis.canvas = { scene, tokens: { placeables: tokens } };
+        globalThis.ui = { notifications: { error: message => { throw new Error(message); } } };
+        globalThis.ChatMessage = { create: async data => { globalThis.activationMessage = data; } };
+        const app = { viewed: combat, element: document.querySelector('#test-tracker'),
+          parts: { tracker: document.querySelector('#tracker'), footer: document.querySelector('footer') } };
+        const { renderPhaseTracker } = await import('/dist/modules/combat/tracker.js');
+        renderPhaseTracker(app);
+        globalThis.testPhaseTracker = { app, combat, renderPhaseTracker };
+      });
+      const headings = await trackerPage.locator('.hol-phase-heading').allTextContents();
+      if (headings.join(',') !== 'Player,Enemy') failures.push('phase tracker: phases are not grouped in order');
+      if (await trackerPage.locator('.combatant').first().getAttribute('data-combatant-id') !== 'c0') {
+        failures.push('phase tracker: unit is not grouped under its phase');
+      }
+      if (await trackerPage.locator('[data-action="rollAll"]').isVisible()
+        || await trackerPage.locator('.token-initiative').first().isVisible()
+        || await trackerPage.locator('footer').isVisible()) {
+        failures.push('phase tracker: native initiative controls remain visible');
+      }
+      await trackerPage.getByRole('button', { name: 'Activate' }).click();
+      const request = await trackerPage.evaluate(() => globalThis.activationMessage?.flags?.['heroes-of-lite']?.activateRequest);
+      if (request?.sceneId !== 'map' || request?.attackerId !== 'c0' || request?.combatId !== 'combat') {
+        failures.push('phase tracker: activation request is incorrect');
+      }
+      await trackerPage.evaluate(() => {
+        const { app, combat, renderPhaseTracker } = globalThis.testPhaseTracker;
+        combat.flags['heroes-of-lite'].activeUnit = { id: 'c0', round: 1, type: 'Player' };
+        renderPhaseTracker(app);
+      });
+      if (await trackerPage.getByText('Active', { exact: true }).count() !== 1
+        || await trackerPage.locator('.combatant.hol-active').count() !== 1
+        || await trackerPage.locator('.hol-phase-controls').count() !== 1
+        || await trackerPage.getByText('Token.hidden', { exact: true }).count()) {
+        failures.push('phase tracker: active state, rerender, or hidden combatants are incorrect');
+      }
+      await trackerPage.evaluate(() => {
+        const { app, combat, renderPhaseTracker } = globalThis.testPhaseTracker;
+        game.user.isGM = true;
+        combat.flags['heroes-of-lite'].phases.index = -1;
+        combat.flags['heroes-of-lite'].phases.round = 0;
+        renderPhaseTracker(app);
+      });
+      await trackerPage.locator('[data-combatant-id="c1"] select').selectOption('Player');
+      await trackerPage.waitForFunction(() =>
+        globalThis.testPhaseTracker.combat.flags['heroes-of-lite'].phases.assignments.c1 === 'Player');
+      if (await trackerPage.getByRole('button', { name: 'Start phases' }).count() !== 1) {
+        failures.push('phase tracker: GM phase setup controls are missing');
+      }
+    } finally {
+      await trackerPage.close();
+    }
   } finally {
     await browser.close();
     server.close();

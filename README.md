@@ -100,17 +100,25 @@ Still manual: moving tokens (movement cost is reported as a notification, and th
 combat, unsupported action skills, rescue positioning, and anything narrative.
 
 Phase bookkeeping
-The active GM can opt into encounter-specific unit types and phases:
+Create an encounter and add its units, then use the combat tracker:
 
-1. Create an encounter and add its units. Enter `/hol phases` and list the unit
-   types in phase order, one per line (for example Player, Enemy, and Bandits).
-2. Select tokens in the encounter and enter `/hol assign` to assign them to a
-   type. Repeat until every unit is assigned.
-3. Enter `/hol next` to start and advance phases. The system announces the
-   phase, applies terrain and status bookkeeping to its units, and counts down
-   statuses inflicted by that unit type. Attacks outside the attacker's phase
-   are rejected. The normal initiative turn-change automation is suppressed.
-   Assigned units cannot change type once phases have begun.
+1. The GM selects **Configure** and enters phase names in their desired order.
+   The suggested phases are Player, Partner, Enemy, and Other (neutral).
+2. The GM assigns each unit to a phase using its tracker dropdown, then selects
+   **Start phases**. No initiative rolls are needed.
+3. During a phase, a player selects **Activate** on an owned unit; the GM can
+   activate any unit. Only one unit may act at a time. Spending a whole action
+   or two half actions marks it Done and frees the next unit to activate.
+4. The GM selects **Next phase** when ready. The system announces the phase,
+   applies phase-start effects, and counts down statuses inflicted by that
+   phase. Assigned units cannot change phase after phases begin.
+
+The active GM must be connected and viewing the encounter's scene to process
+activation and actions. Phases use the system's own turn counter, not Foundry's
+initiative order. In an existing configured encounter, unit activation starts
+when the GM next advances the phase. The commands `/hol phases`, `/hol assign`,
+and `/hol next` remain available. Token movement is not yet locked to the
+active unit or tracked against its movement allowance; enforce it manually.
 
 Existing phase-owned statuses must be cleared before starting custom phases
 and reapplied after the first phase starts. If a phase is interrupted, check

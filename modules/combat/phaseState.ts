@@ -6,6 +6,7 @@ export interface PhaseState {
   index: number;
   round: number;
   blocked?: boolean;
+  activationRequired?: boolean;
 }
 
 export function phaseState(combat: Combat | null | undefined): PhaseState | null {
@@ -17,7 +18,8 @@ export function phaseState(combat: Combat | null | undefined): PhaseState | null
     || !Object.values(state.assignments).every(type => typeof type === 'string')
     || !Number.isInteger(state.index) || !Number.isInteger(state.round)
     || (state.index ?? -2) < -1 || (state.index ?? -1) >= state.types.length
-    || (state.round ?? -1) < 0 || ((state.index ?? -1) >= 0 && (state.round ?? 0) < 1)) {
+    || (state.round ?? -1) < 0 || ((state.index ?? -1) >= 0 && (state.round ?? 0) < 1)
+    || (state.activationRequired !== undefined && typeof state.activationRequired !== 'boolean')) {
     throw new Error('Invalid encounter phase configuration.');
   }
   return state as PhaseState;

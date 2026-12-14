@@ -745,7 +745,7 @@ const tests = {
   },
 
   'Action skills use GM authority and expire on the correct phase': async () => {
-    const { registerCombatAuthority, resolveAuthoritativeActionSkill } = await import('../modules/combat/authority.ts');
+    const { registerCombatAuthority, resolveAuthoritativeActionSkill, resolveAuthoritativeActivation } = await import('../modules/combat/authority.ts');
     const { advanceUnitPhase } = await import('../modules/combat/phases.ts');
     const { buildUnitProfile } = await import('../modules/rules.ts');
     const { default: HolActionMenu } = await import('../modules/combat/actionMenu.ts');
@@ -844,6 +844,7 @@ const tests = {
       await advanceUnitPhase(combat);
       assert.equal(ally.effects.length, 0);
 
+      await resolveAuthoritativeActivation(tokens[0], owner);
       await resolveAuthoritativeActionSkill(tokens[0], tokens[1], ['bliss'], owner);
       assert.equal(hero.system.charge, 0);
       assert.equal(ally.system.charge, 5);
@@ -851,6 +852,7 @@ const tests = {
       await advanceUnitPhase(combat);
       await advanceUnitPhase(combat);
       hero.system.charge = 1;
+      await resolveAuthoritativeActivation(tokens[0], owner);
       await assert.rejects(resolveAuthoritativeActionSkill(tokens[0], null, ['alert-stance'], owner), /Not enough Charge/);
       hero.system.charge = 2;
       await resolveAuthoritativeActionSkill(tokens[0], null, ['alert-stance'], owner);
@@ -863,6 +865,7 @@ const tests = {
       assert.equal(hero.effects.length, 0);
 
       hero.system.charge = 3;
+      await resolveAuthoritativeActivation(tokens[0], owner);
       const unassigned = { actor: sheetFor({}).document, uuid: 'Scene.map.Token.unassigned' };
       scene.tokens.push(unassigned);
       await assert.rejects(resolveAuthoritativeActionSkill(tokens[0], null, ['dark-spikes'], owner), /Assign every unit/);
@@ -876,6 +879,7 @@ const tests = {
       await advanceUnitPhase(combat);
       await advanceUnitPhase(combat);
       hero.system.charge = 3;
+      await resolveAuthoritativeActivation(tokens[0], owner);
       enemy.effects.push({ id: 'poison', disabled: false, ...statusEffectData('poisoned') });
       await assert.rejects(resolveAuthoritativeActionSkill(tokens[0], null, ['gm.upheaval'], owner), /GM-only/);
       owner.isGM = true;
@@ -889,6 +893,7 @@ const tests = {
       await advanceUnitPhase(combat);
       await advanceUnitPhase(combat);
       owner.isGM = false;
+      await resolveAuthoritativeActivation(tokens[0], owner);
       await assert.rejects(resolveAuthoritativeActionSkill(tokens[0], null, ['gm.self-destruct'], owner), /GM-only/);
       assert.equal(removed, false);
       owner.isGM = true;
@@ -1107,6 +1112,104 @@ const tests = {
       game.user = previous.user;
       globalThis.canvas = previous.canvas;
       foundry.applications.api.DialogV2 = previous.dialog;
+    }
+  },
+
+  'Unit activation is authoritative, exclusive, and released when actions are spent': async () => {
+    const { registerCombatAuthority, requestActivation, resolveAuthoritativeActivation,
+      resolveAuthoritativeWait, resolveAuthoritativeEquipment } =
+      await import('../modules/combat/authority.ts');
+    const { activeUnit, availableWholeAction } = await import('../modules/combat/actionState.ts');
+    const actors = ['alice', 'bob'].map(owner => {
+      const actor = sheetFor({ weaponProficiency: 'sword',
+        inventory: { weapons: ['w'], items: [], equipped: '' } }, [weapon('w', 3)]).document;
+      actor.isOwner = true;
+      actor.testUserPermission = user => user.isGM || user.id === owner;
+      actor.update = async data => { if ('system.inventory.equipped' in data) actor.system.inventory.equipped = data['system.inventory.equipped']; };
+      return actor;
+    });
+    const tokens = actors.map((actor, index) => ({
+      id: `t${index}`, name: `Unit ${index}`, actor, document: { uuid: `Scene.map.Token.${index}` }
+    }));
+    const entries = tokens.map((token, index) => ({
+      id: `c${index}`, actor: token.actor, token: token.document, flags: {},
+      async setFlag(scope, key, value) { this.flags[scope] ??= {}; this.flags[scope][key] = structuredClone(value); },
+      async update(data) {
+        this.flags['heroes-of-lite'] ??= {};
+        for (const [key, value] of Object.entries(data)) {
+          this.flags['heroes-of-lite'][key.split('.').at(-1)] = structuredClone(value);
+        }
+      }
+    }));
+    const phases = { types: ['Player', 'Enemy'], assignments: { c0: 'Player', c1: 'Player' },
+      index: 0, round: 1, activationRequired: true };
+    const combat = { id: 'encounter', combatants: entries, flags: { 'heroes-of-lite': { phases } },
+      async setFlag(scope, key, value) { this.flags[scope][key] = structuredClone(value); } };
+    const alice = { id: 'alice', isGM: false };
+    const bob = { id: 'bob', isGM: false };
+    const gm = { id: 'gm', isGM: true };
+    const previous = { combat: game.combat, users: game.users, user: game.user,
+      canvas: globalThis.canvas, hooks: globalThis.Hooks, chat: globalThis.ChatMessage };
+    game.combat = combat;
+    game.users = { activeGM: { isSelf: true } };
+    globalThis.ChatMessage = { create: async () => ({}), getSpeaker: () => ({}) };
+    try {
+      assert.throws(() => availableWholeAction(tokens[0], true), /Activate/);
+      await assert.rejects(resolveAuthoritativeActivation(tokens[1], alice), /do not control/);
+      const results = await Promise.allSettled([
+        resolveAuthoritativeActivation(tokens[0], alice), resolveAuthoritativeActivation(tokens[1], bob)
+      ]);
+      assert.equal(results.filter(result => result.status === 'fulfilled').length, 1);
+      assert.match(results.find(result => result.status === 'rejected').reason.message, /Another unit/);
+      assert.equal(activeUnit(combat).id, 'c0');
+      await assert.rejects(resolveAuthoritativeWait(tokens[1], bob), /Activate/);
+      await resolveAuthoritativeEquipment(tokens[0], 'w', alice);
+      assert.equal(activeUnit(combat).id, 'c0');
+      await resolveAuthoritativeEquipment(tokens[0], '', alice);
+      assert.equal(activeUnit(combat), null);
+      await assert.rejects(resolveAuthoritativeActivation(tokens[0], alice), /already spent/);
+      await resolveAuthoritativeActivation(tokens[1], gm);
+      await resolveAuthoritativeWait(tokens[1], bob);
+      assert.equal(activeUnit(combat), null);
+      phases.index = 1;
+      await assert.rejects(resolveAuthoritativeActivation(tokens[0], alice), /outside its unit type phase/);
+      phases.index = 0;
+      phases.round = 2;
+      await resolveAuthoritativeActivation(tokens[0], alice);
+      assert.equal(activeUnit(combat).id, 'c0');
+      phases.index = 1;
+      assert.equal(activeUnit(combat), null);
+      phases.index = 0;
+      phases.round = 3;
+      const scene = { id: 'map' };
+      tokens.forEach(token => { token.document.parent = scene; });
+      globalThis.canvas = { scene, tokens: { placeables: tokens } };
+      game.user = alice;
+      game.users = { activeGM: { id: 'gm', isSelf: true }, get: id => id === alice.id ? alice : bob };
+      let handler;
+      globalThis.Hooks = { on: (name, callback) => { if (name === 'createChatMessage') handler = callback; } };
+      const messages = [];
+      globalThis.ChatMessage = { create: async data => { messages.push(data); return {}; }, getSpeaker: () => ({}) };
+      registerCombatAuthority();
+      await requestActivation(tokens[0]);
+      assert.deepEqual(messages[0].flags['heroes-of-lite'].activateRequest,
+        { sceneId: 'map', attackerId: 't0', combatId: 'encounter' });
+      const completed = new Promise(resolve => handler({
+        flags: messages[0].flags, async update(data) { resolve(data); }
+      }, {}, alice.id));
+      assert.match((await completed).content, /Activation resolved/);
+      assert.equal(activeUnit(combat).id, 'c0');
+      actors[0].system.resources.hp.value = 0;
+      assert.equal(activeUnit(combat), null);
+      await resolveAuthoritativeActivation(tokens[1], bob);
+      assert.equal(activeUnit(combat).id, 'c1');
+    } finally {
+      game.combat = previous.combat;
+      game.users = previous.users;
+      game.user = previous.user;
+      globalThis.canvas = previous.canvas;
+      globalThis.Hooks = previous.hooks;
+      globalThis.ChatMessage = previous.chat;
     }
   },
 

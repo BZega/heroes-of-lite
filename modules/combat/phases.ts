@@ -40,7 +40,9 @@ async function configureUnitTypesLocked(combat: Combat, types: string[]): Promis
   if (Object.values(assignments).some(type => !cleaned.includes(type))) {
     throw new Error('Reassign units before removing or renaming their unit type.');
   }
-  await combat.setFlag(SYSTEM_ID, 'phases', { types: cleaned, assignments, index: -1, round: 0 });
+  await combat.setFlag(SYSTEM_ID, 'phases', {
+    types: cleaned, assignments, index: -1, round: 0, activationRequired: true
+  });
 }
 
 /** Assign combatants to a configured type without changing their disposition. */
@@ -96,7 +98,7 @@ async function advanceUnitPhaseLocked(combat: Combat): Promise<void> {
 
   const index = (state.index + 1) % state.types.length;
   const round = state.index < 0 ? 1 : state.round + (index === 0 ? 1 : 0);
-  const next: PhaseState = { ...state, index, round };
+  const next: PhaseState = { ...state, index, round, activationRequired: true };
   const type = state.types[index]!;
   const members = Array.from(actors.entries())
     .filter(([id]) => actorTypes.get(id) === type).map(([, actor]) => actor);
@@ -125,10 +127,9 @@ async function resumeUnitPhasesLocked(combat: Combat): Promise<void> {
   await combat.setFlag(SYSTEM_ID, 'phases', { ...state, blocked: false });
 }
 
-export async function promptUnitTypes(): Promise<void> {
-  const combat = game.combat;
+export async function promptUnitTypes(combat: Combat | null = game.combat): Promise<void> {
   requireGM(combat);
-  const initial = phaseState(combat)?.types.join('\n') ?? 'Player\nEnemy';
+  const initial = phaseState(combat)?.types.join('\n') ?? 'Player\nPartner\nEnemy\nOther';
   const value = await foundry.applications.api.DialogV2.prompt({
     window: { title: 'Encounter Unit Types' },
     content: `<p>Enter one unit type per line, in phase order.</p><textarea name="types" rows="6">${escapeHtml(initial)}</textarea>`,

@@ -157,11 +157,13 @@ declare global {
   class Combatant extends FoundryDocument {
     readonly actor: Actor | null;
     readonly token: TokenDocument | null;
+    readonly visible: boolean;
   }
 
   class Combat extends FoundryDocument {
     readonly combatants: EmbeddedCollection<Combatant>;
     readonly round: number;
+    endCombat(): Promise<unknown>;
   }
 
   /* -------------------------------------------- */

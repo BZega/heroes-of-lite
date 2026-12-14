@@ -1413,6 +1413,58 @@
    Combat forecast
    ========================================================================== */
 
+.hol-phase-tracker [data-action^="roll"],
+.hol-phase-tracker [hidden],
+.hol-phase-tracker .combatant .token-initiative,
+.hol-phase-tracker .combatant .initiative {
+  display: none !important;
+}
+
+.hol-phase-tracker .hol-phase-controls {
+  display: grid;
+  gap: 0.4rem;
+  padding: 0.5rem;
+}
+
+.hol-phase-tracker .hol-phase-buttons,
+.hol-phase-tracker .hol-phase-unit-controls {
+  display: flex;
+  gap: 0.3rem;
+  align-items: center;
+}
+
+.hol-phase-tracker .hol-phase-buttons button,
+.hol-phase-tracker .hol-phase-unit-controls button,
+.hol-phase-tracker .hol-phase-unit-controls select {
+  min-width: 0;
+  font-size: 0.75rem;
+}
+
+.hol-phase-tracker .hol-phase-heading {
+  padding: 0.3rem 0.5rem;
+  font-weight: bold;
+  opacity: 0.7;
+}
+
+.hol-phase-tracker .hol-phase-heading.is-current {
+  opacity: 1;
+  border-left: 3px solid #c9a452;
+}
+
+.hol-phase-tracker .combatant:has(.hol-phase-unit-controls) {
+  flex-wrap: wrap;
+  height: auto;
+}
+
+.hol-phase-tracker .combatant.hol-active {
+  box-shadow: inset 3px 0 #c9a452;
+}
+
+.hol-phase-tracker .hol-phase-unit-controls {
+  flex-basis: 100%;
+  padding: 0.2rem 0.4rem;
+}
+
 .heroes-of-lite.hol-sheet .forecast-inner,
 .heroes-of-lite.hol-sheet .action-menu-inner {
   padding: 0.9rem;

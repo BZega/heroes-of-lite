@@ -1,11 +1,49 @@
 import { SYSTEM_ID } from '../constants.ts';
+import { buildUnitProfile } from '../rules.ts';
 import { phaseState, unitPhase } from './phaseState.ts';
 
+export function spentWholeAction(combatant: Combatant, round: number, type: string): boolean {
+  const previous = combatant.flags?.[SYSTEM_ID]?.['wholeAction'];
+  if (previous === undefined) return false;
+  if (!previous || typeof previous !== 'object'
+    || !Number.isInteger((previous as Record<string, unknown>).round)
+    || typeof (previous as Record<string, unknown>).type !== 'string') {
+    throw new Error('Invalid whole action state; the GM must correct it.');
+  }
+  return (previous as Record<string, unknown>).round === round
+    && (previous as Record<string, unknown>).type === type;
+}
+
+/** A spent or previous-phase activation is no longer active. */
+export function activeUnit(combat: Combat): Combatant | null {
+  const state = phaseState(combat);
+  if (!state || state.index < 0) return null;
+  const value = combat.flags?.[SYSTEM_ID]?.['activeUnit'];
+  if (value === undefined || value === null) return null;
+  if (typeof value !== 'object'
+    || typeof (value as Record<string, unknown>).id !== 'string'
+    || !Number.isInteger((value as Record<string, unknown>).round)
+    || typeof (value as Record<string, unknown>).type !== 'string') {
+    throw new Error('Invalid active unit state; the GM must correct it.');
+  }
+  const data = value as { id: string; round: number; type: string };
+  const type = state.types[state.index]!;
+  if (data.round !== state.round || data.type !== type) return null;
+  const combatant = combat.combatants.find(entry => entry.id === data.id);
+  if (!combatant || !combatant.actor || buildUnitProfile(combatant.actor).currentHP <= 0
+    || state.assignments[combatant.id] !== type
+    || spentWholeAction(combatant, state.round, type)) return null;
+  return combatant;
+}
+
 /** Check a whole action in a configured encounter, or leave legacy combat unchanged. */
-export function availableWholeAction(token: Token, requirePhase = false): Combatant | null {
+export function availableWholeAction(token: Token, requirePhase = false, requireActive = true): Combatant | null {
   const combat = game.combat;
   const state = phaseState(combat);
   if (!combat || !state || state.index < 0) {
+    if (state?.activationRequired && state.index < 0) {
+      throw new Error('Start encounter phases before acting.');
+    }
     if (requirePhase) throw new Error('Start configured encounter phases before using Wait.');
     return null;
   }
@@ -16,17 +54,11 @@ export function availableWholeAction(token: Token, requirePhase = false): Combat
   }
   const combatant = combat.combatants.find(entry => entry.token?.uuid === token.document.uuid);
   if (!combatant) throw new Error('The unit is not in this encounter.');
-  const previous = combatant.flags?.[SYSTEM_ID]?.['wholeAction'];
-  if (previous !== undefined) {
-    if (!previous || typeof previous !== 'object'
-      || !Number.isInteger((previous as Record<string, unknown>).round)
-      || typeof (previous as Record<string, unknown>).type !== 'string') {
-      throw new Error('Invalid whole action state; the GM must correct it.');
-    }
-    if ((previous as Record<string, unknown>).round === state.round
-      && (previous as Record<string, unknown>).type === type) {
-      throw new Error('This unit has already spent its whole action this phase.');
-    }
+  if (spentWholeAction(combatant, state.round, type)) {
+    throw new Error('This unit has already spent its whole action this phase.');
+  }
+  if (requireActive && state.activationRequired && activeUnit(combat)?.id !== combatant.id) {
+    throw new Error('Activate this unit in the combat tracker before acting.');
   }
   return combatant;
 }
