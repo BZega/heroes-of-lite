@@ -15,6 +15,11 @@ import { supportedActionSkills } from './actionSkills.ts';
 import { phaseState } from './phaseState.ts';
 import { availableWholeAction } from './actionState.ts';
 
+interface MenuPosition {
+  left: number;
+  top: number;
+}
+
 export default class HolActionMenu extends foundry.applications.api.HandlebarsApplicationMixin(
   foundry.applications.api.ApplicationV2
 ) {
@@ -26,7 +31,10 @@ export default class HolActionMenu extends foundry.applications.api.HandlebarsAp
   private _itemHook: number | null = null;
   private _tokenHook: number | null = null;
   private _folder = '';
+  private _positionListeners: AbortController | null = null;
   private static _active: HolActionMenu | null = null;
+  private static _savedPosition: { userId: string; position: MenuPosition } | null = null;
+  private static _positionWrite = Promise.resolve();
 
   static override DEFAULT_OPTIONS = {
     id: 'hol-action-menu',
@@ -58,6 +66,58 @@ export default class HolActionMenu extends foundry.applications.api.HandlebarsAp
     this.token = token;
   }
 
+  private static _initialPosition(): MenuPosition {
+    const stored: unknown = this._savedPosition?.userId === game.user.id
+      ? this._savedPosition.position : game.settings.get(SYSTEM_ID, 'actionMenuPosition');
+    let position: MenuPosition;
+    if (stored && typeof stored === 'object'
+      && typeof (stored as MenuPosition).left === 'number' && Number.isFinite((stored as MenuPosition).left)
+      && typeof (stored as MenuPosition).top === 'number' && Number.isFinite((stored as MenuPosition).top)) {
+      position = { left: (stored as MenuPosition).left, top: (stored as MenuPosition).top };
+    } else {
+      const controls = ui.controls?.element?.getBoundingClientRect();
+      const navigation = ui.nav?.element?.getBoundingClientRect();
+      position = {
+        left: controls && controls.width > 0 ? controls.right + 8 : 100,
+        top: navigation && navigation.height > 0 ? navigation.bottom + 8 : 80
+      };
+    }
+    return {
+      left: Math.max(0, Math.min(position.left, window.innerWidth - 320)),
+      top: Math.max(0, Math.min(position.top, window.innerHeight - 40))
+    };
+  }
+
+  private _trackPosition(): void {
+    if (this._positionListeners) return;
+    const controller = new AbortController();
+    this._positionListeners = controller;
+    let drag: { pointerId: number; start: MenuPosition } | null = null;
+    this.element.addEventListener('pointerdown', event => {
+      const target = event.target;
+      if (!(target instanceof Element) || !target.closest('.window-header')
+        || target.closest('button, a, input, select, textarea')) return;
+      drag = { pointerId: event.pointerId, start: { left: this.position.left, top: this.position.top } };
+    }, { capture: true, signal: controller.signal });
+    document.addEventListener('pointerup', event => {
+      if (!drag || drag.pointerId !== event.pointerId) return;
+      const start = drag.start;
+      drag = null;
+      const position = { left: this.position.left, top: this.position.top };
+      if (position.left === start.left && position.top === start.top) return;
+      HolActionMenu._savedPosition = { userId: game.user.id, position };
+      HolActionMenu._positionWrite = HolActionMenu._positionWrite.then(async () => {
+        await game.settings.set(SYSTEM_ID, 'actionMenuPosition', position);
+      }).catch(error => {
+        console.error('HoL | Could not save action menu position:', error);
+        ui.notifications?.error('Could not save the action menu position. See the console.');
+      });
+    }, { capture: true, signal: controller.signal });
+    document.addEventListener('pointercancel', event => {
+      if (drag?.pointerId === event.pointerId) drag = null;
+    }, { capture: true, signal: controller.signal });
+  }
+
   /** Open for the controlled token, or the user's own character. */
   static async open(token: Token | null = null): Promise<HolActionMenu | null> {
     const resolved = token
@@ -80,7 +140,7 @@ export default class HolActionMenu extends foundry.applications.api.HandlebarsAp
     if (this._active?.token === token) return;
     if (this._active) await this._active.close();
     if (!token || token.actor?.type !== 'unit' || !token.actor.isOwner) return;
-    const app = new this(token);
+    const app = new this(token, { position: this._initialPosition() });
     this._active = app;
     try {
       await app.render({ force: true });
@@ -346,6 +406,7 @@ export default class HolActionMenu extends foundry.applications.api.HandlebarsAp
   /** Keep the menu in step with the user's current target selection. */
   override _onRender(context: Record<string, any>, options: Record<string, unknown>): void {
     super._onRender(context, options);
+    this._trackPosition();
     if (this._targetHook !== null) return;
     this._targetHook = Hooks.on('targetToken', () => this.render());
     this._actorHook = Hooks.on('updateActor', (actor: Actor) => {
@@ -363,6 +424,8 @@ export default class HolActionMenu extends foundry.applications.api.HandlebarsAp
 
   override _onClose(options: Record<string, unknown>): void {
     if (HolActionMenu._active === this) HolActionMenu._active = null;
+    this._positionListeners?.abort();
+    this._positionListeners = null;
     if (this._targetHook !== null) Hooks.off('targetToken', this._targetHook);
     if (this._actorHook !== null) Hooks.off('updateActor', this._actorHook);
     if (this._combatantHook !== null) Hooks.off('updateCombatant', this._combatantHook);

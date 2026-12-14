@@ -258,7 +258,11 @@ declare global {
   }
 
   /** Always present by the time system code runs. */
-  const ui: { notifications: Notifications };
+  const ui: {
+    notifications: Notifications;
+    controls?: { element: HTMLElement };
+    nav?: { element: HTMLElement };
+  };
 
   interface HooksStatic {
     on(hook: string, callback: (...args: any[]) => unknown): number;
@@ -341,6 +345,7 @@ declare global {
     static DEFAULT_OPTIONS: Record<string, any>;
     static PARTS: Record<string, { template: string }>;
     readonly element: HTMLElement;
+    readonly position: { left: number; top: number };
     readonly document: any;
     options: Record<string, any>;
     render(options?: boolean | Record<string, unknown>): Promise<this>;

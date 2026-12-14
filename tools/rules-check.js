@@ -16,6 +16,7 @@ globalThis.foundry = {
     api: {
       HandlebarsApplicationMixin: Base => Base,
       ApplicationV2: class {
+        constructor(options) { this.options = options; }
         async render() {
           if (globalThis.failForecastRender) throw new Error('test render failure');
           globalThis.renderedForecast = { app: this, context: await this._prepareContext() };
@@ -626,6 +627,95 @@ const tests = {
       globalThis.canvas = original.canvas;
       HolActionMenu.select = original.select;
       foundry.data = previousData;
+    }
+  },
+
+  'Action panel remembers each user drag and keeps reopened positions on screen': async () => {
+    const { default: HolActionMenu } = await import('../modules/combat/actionMenu.ts');
+    const previous = { user: game.user, settings: game.settings, ui: globalThis.ui,
+      window: globalThis.window, document: globalThis.document, Element: globalThis.Element,
+      saved: HolActionMenu._savedPosition, write: HolActionMenu._positionWrite, active: HolActionMenu._active,
+      render: HolActionMenu.prototype.render, close: HolActionMenu.prototype.close };
+    class Header extends EventTarget {
+      closest(selector) { return selector === '.window-header' ? this : null; }
+    }
+    const storage = new Map();
+    const writes = [];
+    globalThis.Element = Header;
+    globalThis.document = new EventTarget();
+    globalThis.window = { innerWidth: 1200, innerHeight: 800 };
+    globalThis.ui = {
+      controls: { element: { getBoundingClientRect: () => ({ right: 132, width: 120 }) } },
+      nav: { element: { getBoundingClientRect: () => ({ bottom: 64, height: 48 }) } },
+      notifications: { error: message => { throw new Error(message); } }
+    };
+    game.user = { id: 'alice' };
+    game.settings = {
+      get: () => storage.get(game.user.id) ?? {},
+      set: async (_scope, _key, value) => {
+        writes.push(value);
+        storage.set(game.user.id, value);
+      }
+    };
+    HolActionMenu._savedPosition = null;
+    HolActionMenu._positionWrite = Promise.resolve();
+    const menu = new HolActionMenu({});
+    menu.element = new Header();
+    menu.position = { left: 140, top: 72 };
+    const event = (type, pointerId = 1) => {
+      const e = new Event(type);
+      Object.defineProperty(e, 'pointerId', { value: pointerId });
+      return e;
+    };
+    try {
+      assert.deepEqual(HolActionMenu._initialPosition(), { left: 140, top: 72 });
+      menu._trackPosition();
+      menu.element.dispatchEvent(event('pointerdown'));
+      document.dispatchEvent(event('pointerup'));
+      await HolActionMenu._positionWrite;
+      assert.equal(writes.length, 0);
+
+      menu.element.dispatchEvent(event('pointerdown'));
+      menu.position = { left: 430, top: 215 };
+      document.dispatchEvent(event('pointerup'));
+      assert.deepEqual(HolActionMenu._initialPosition(), { left: 430, top: 215 });
+      await HolActionMenu._positionWrite;
+      assert.deepEqual(storage.get('alice'), { left: 430, top: 215 });
+      const opened = [];
+      HolActionMenu._active = null;
+      HolActionMenu.prototype.render = async function () { opened.push(this); return this; };
+      HolActionMenu.prototype.close = async function () { return this; };
+      const actor = { type: 'unit', isOwner: true };
+      await HolActionMenu.select({ actor });
+      await HolActionMenu.select({ actor });
+      assert.equal(opened.length, 2);
+      assert.deepEqual(opened[1].options.position, { left: 430, top: 215 });
+
+      menu.element.dispatchEvent(event('pointerdown'));
+      menu.position = { left: 500, top: 250 };
+      document.dispatchEvent(event('pointercancel'));
+      document.dispatchEvent(event('pointerup'));
+      await HolActionMenu._positionWrite;
+      assert.equal(writes.length, 1);
+      game.user = { id: 'bob' };
+      assert.deepEqual(HolActionMenu._initialPosition(), { left: 140, top: 72 });
+      game.user = { id: 'alice' };
+      window.innerWidth = 500;
+      window.innerHeight = 200;
+      assert.deepEqual(HolActionMenu._initialPosition(), { left: 180, top: 160 });
+    } finally {
+      menu._positionListeners?.abort();
+      game.user = previous.user;
+      game.settings = previous.settings;
+      globalThis.ui = previous.ui;
+      globalThis.window = previous.window;
+      globalThis.document = previous.document;
+      globalThis.Element = previous.Element;
+      HolActionMenu._savedPosition = previous.saved;
+      HolActionMenu._positionWrite = previous.write;
+      HolActionMenu._active = previous.active;
+      HolActionMenu.prototype.render = previous.render;
+      HolActionMenu.prototype.close = previous.close;
     }
   },
 

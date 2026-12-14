@@ -49,6 +49,9 @@ Start a Combat Encounter with all those tokens in the tracker. Turn, status and 
 Per-turn use
 Select one owned unit token to open its compact action panel; deselect it to
 close the panel. Q or `/hol` can reopen it. The GM can select any unit.
+The panel starts beside the Foundry controls, below scene navigation. Drag its
+title bar to save a preferred position for your user; off-screen positions are
+adjusted to keep the panel accessible.
 Use Foundry's target control to select another unit for Attack or Rescue.
 Open a folder to see its contents; opening another folder closes the first.
 The Movement folder shows the allowance, but movement used is not yet tracked.

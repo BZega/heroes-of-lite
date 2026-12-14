@@ -95,6 +95,14 @@ Hooks.once('init', function () {
     default: 0
   });
 
+  game.settings.register(SYSTEM_ID, 'actionMenuPosition', {
+    name: 'Action Menu Position',
+    scope: 'user',
+    config: false,
+    type: Object,
+    default: {}
+  });
+
   registerKeybindings();
   registerActionSelection();
   registerChatCommands();
