@@ -360,6 +360,30 @@ const tests = {
     assert.deepEqual(vsAxe.attacker.activeSkills, []);
   },
 
+  'Specialists apply the matching conditional effect independently': () => {
+    for (const [name, favored, disfavored] of [
+      ['Physical Specialist', 'physical', 'magical'],
+      ['Magical Specialist', 'magical', 'physical']
+    ]) {
+      const specialist = skill(name, [
+        `condition:foeDamageType:${favored}:hit+1`,
+        `condition:foeDamageType:${disfavored}:avoid-1`
+      ]);
+      const attacker = profile({ skillList: [specialist] });
+      const mods = defender => buildForecast({ attacker, defender }).attacker.mods;
+      assert.equal(mods(profile({ damageType: favored })).hit, 1);
+      assert.equal(mods(profile({ damageType: favored })).avoid, 0);
+      assert.equal(mods(profile({ damageType: disfavored })).hit, 0);
+      assert.equal(mods(profile({ damageType: disfavored })).avoid, -1);
+      assert.equal(mods(profile({ group: null })).hit, 0);
+      assert.equal(mods(profile({ group: null })).avoid, 0);
+      const gated = profile({ currentHP: 10, hp: 30, skillList: [
+        skill(name, [...specialist.tags, 'condition:hp>=50%'])
+      ] });
+      assert.equal(buildForecast({ attacker: gated, defender: profile({ damageType: favored }) }).attacker.mods.hit, 0);
+    }
+  },
+
   'HP-threshold skills respect current HP': () => {
     const deathBlow = skill('Death Blow', ['condition:hp>=50%', 'requires:initiator', 'effect:bonusDamage:+3']);
     const healthy = buildForecast({

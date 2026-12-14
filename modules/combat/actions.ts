@@ -7,6 +7,7 @@ import { weaponTags } from '../refineIndex.ts';
 import { clearStatusesOnKO, cureStatuses } from '../effects/statuses.ts';
 import { applyTonic } from '../effects/buffs.ts';
 import { tokenDistance } from './apply.ts';
+import { phaseRound } from './phaseState.ts';
 
 const announce = (token: Token, flavor: string): Promise<ChatMessage> => ChatMessage.create({
   speaker: ChatMessage.getSpeaker({ token: token.document }),
@@ -123,7 +124,7 @@ export async function useStaffEffect(token: Token, targetToken?: Token | null): 
   await announce(token, `heals <strong>${targetToken.name}</strong> for ${healed - targetProfile.currentHP} HP with ${weapon.name}.`);
 }
 
-/** Transforming is a free action; the Gauge starts at 4 and ticks down each turn (p.11). */
+/** Untransforming retains Gauge until a phase is spent resting (rules p.11). */
 export async function toggleTransform(token: Token): Promise<void> {
   const actor = token.actor;
   if (!actor) return;
@@ -134,10 +135,30 @@ export async function toggleTransform(token: Token): Promise<void> {
     return;
   }
 
+  const combat = game.combat;
+  const round = phaseRound(combat);
+  const inCombat = !!combat && round > 0 && combat.combatants.some(combatant =>
+    combatant.token?.uuid === token.document.uuid
+  );
+  if (inCombat && actor.system.transformedThisPhase) {
+    ui.notifications?.warn('A unit can only transform or untransform once per phase.');
+    return;
+  }
+
   const transforming = !profile.isTransformed;
-  await actor.update({ 'system.gauge': transforming ? 4 : 0 });
+  const gauge = transforming
+    ? Math.max(1, Math.min(4, Number(actor.system.restingGauge ?? 4)))
+    : profile.derived.gauge;
+  await actor.update({
+    'system.gauge': transforming ? gauge : 0,
+    'system.restingGauge': gauge,
+    'system.gaugeRestPending': !transforming,
+    'system.gaugeRestEncounter': !transforming && inCombat ? combat.id : '',
+    'system.gaugeRestRound': !transforming && inCombat ? round : 0,
+    'system.transformedThisPhase': inCombat
+  });
   await announce(token, transforming
-    ? 'transforms. <strong>Gauge 4</strong>.'
+    ? `transforms. <strong>Gauge ${gauge}</strong>.`
     : 'returns to their untransformed state.');
 }
 
@@ -169,28 +190,35 @@ export async function waitAction(token: Token): Promise<void> {
   await announce(token, 'waits.');
 }
 
-/**
- * Start-of-phase bookkeeping (rules p.22): terrain and status HP changes, status
- * countdown, and the Gauge tick for transformed units.
- */
-/**
- * Start-of-phase bookkeeping for one unit (rules p.22): terrain and status HP
- * changes, and the Gauge tick for transformed units.
- *
- * Status *expiry* is not handled here. A status counts down on the phase of
- * whoever inflicted it, which is combat-wide rather than per-unit, so that runs
- * once per phase change in the turn automation.
- */
-export async function runPhaseStart(actor: Actor): Promise<string[]> {
+/** Apply positive terrain effects before statuses expire and negative effects run. */
+export async function runPositivePhaseStart(actor: Actor): Promise<string[]> {
+  const profile = buildUnitProfile(actor, { weaponTags });
+  const notes: string[] = [];
+  if (profile.terrainHpStart > 0) {
+    const hp = Math.min(profile.totals.hp, profile.currentHP + profile.terrainHpStart);
+    if (hp !== profile.currentHP) await actor.update({ 'system.resources.hp.value': hp });
+    notes.push(`${profile.terrain.label} +${profile.terrainHpStart} HP`);
+  }
+  if (profile.terrain.cureStatus) {
+    const cured = await cureStatuses(actor);
+    if (cured.length) notes.push(`${profile.terrain.label} cured ${cured.join(', ')}`);
+  }
+  return notes;
+}
+
+/** Apply negative terrain and status effects and update transformation Gauge. */
+export async function runNegativePhaseStart(actor: Actor, combat: Combat | null = game.combat ?? null): Promise<string[]> {
   const profile = buildUnitProfile(actor, { weaponTags });
   const update: Record<string, unknown> = {};
   const notes: string[] = [];
+  const round = phaseRound(combat);
 
   let hp = profile.currentHP;
+  if (actor.system.transformedThisPhase) update['system.transformedThisPhase'] = false;
 
-  if (profile.terrainHpStart) {
-    hp = Math.min(profile.totals.hp, Math.max(0, hp + profile.terrainHpStart));
-    notes.push(`${profile.terrain.label} ${profile.terrainHpStart > 0 ? '+' : ''}${profile.terrainHpStart} HP`);
+  if (profile.terrainHpStart < 0) {
+    hp = Math.max(0, hp + profile.terrainHpStart);
+    notes.push(`${profile.terrain.label} ${profile.terrainHpStart} HP`);
   }
 
   // Poison can take a unit all the way to 0 (rules p.29), unlike terrain damage.
@@ -205,15 +233,22 @@ export async function runPhaseStart(actor: Actor): Promise<string[]> {
       update['system.gauge'] = gauge;
       notes.push(`Gauge ${gauge}`);
     }
+  } else if (profile.derived.gauge === 0 && actor.system.gaugeRestPending && combat && round > 0) {
+    if (actor.system.gaugeRestEncounter === combat.id && actor.system.gaugeRestRound > 0
+      && round > actor.system.gaugeRestRound) {
+      update['system.restingGauge'] = 4;
+      update['system.gaugeRestPending'] = false;
+      update['system.gaugeRestEncounter'] = '';
+      update['system.gaugeRestRound'] = 0;
+      notes.push('Gauge rested');
+    } else if (actor.system.gaugeRestEncounter !== combat.id || !actor.system.gaugeRestRound) {
+      update['system.gaugeRestEncounter'] = combat.id;
+      update['system.gaugeRestRound'] = round;
+    }
   }
 
   if (hp !== profile.currentHP) update['system.resources.hp.value'] = hp;
   if (Object.keys(update).length) await actor.update(update);
-
-  if (profile.terrain.cureStatus) {
-    const cured = await cureStatuses(actor);
-    if (cured.length) notes.push(`${profile.terrain.label} cured ${cured.join(', ')}`);
-  }
 
   if (hp <= 0) {
     const shed = await clearStatusesOnKO(actor);
@@ -221,4 +256,9 @@ export async function runPhaseStart(actor: Actor): Promise<string[]> {
   }
 
   return notes;
+}
+
+/** Legacy per-combatant phase bookkeeping. */
+export async function runPhaseStart(actor: Actor, combat: Combat | null = game.combat ?? null): Promise<string[]> {
+  return [...await runPositivePhaseStart(actor), ...await runNegativePhaseStart(actor, combat)];
 }

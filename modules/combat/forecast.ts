@@ -7,8 +7,9 @@ import { appTemplate } from '../constants.ts';
 import { buildUnitProfile } from '../rules.ts';
 import { weaponTags, weaponRefines } from '../refineIndex.ts';
 import { syncRefineEffects } from '../effects/buffs.ts';
-import { buildForecast, resolveCombat } from './engine.ts';
-import { applyCombatResult, diceNeeded, rollDicePool, tokenDistance } from './apply.ts';
+import { buildForecast } from './engine.ts';
+import { tokenDistance } from './apply.ts';
+import { requestCombat } from './authority.ts';
 import type { CombatForecast, ForecastSide, UnitProfile } from '../../types/hol.ts';
 
 const percent = (value: number): string => `${Math.round(value * 100)}%`;
@@ -24,6 +25,7 @@ export default class HolCombatForecast extends foundry.applications.api.Handleba
 ) {
   declare attackerToken: Token;
   declare defenderToken: Token;
+  private _submittingCombat = false;
 
   static override DEFAULT_OPTIONS = {
     id: 'hol-combat-forecast',
@@ -149,34 +151,21 @@ export default class HolCombatForecast extends foundry.applications.api.Handleba
   }
 
   static async _onFight(this: HolCombatForecast): Promise<void> {
-    const { attacker, defender, forecast } = this.computeForecast();
+    if (this._submittingCombat) return;
+    const { forecast } = this.computeForecast();
     if (!forecast.attacker.canAct) {
       ui.notifications?.warn('This unit cannot attack with its current weapon at that range.');
       return;
     }
-    if (!this.attackerToken.actor?.isOwner || !this.defenderToken.actor?.isOwner) {
-      ui.notifications?.warn('Both combatants must be controlled by you to apply this exchange. Ask the GM to resolve it.');
-      return;
+    this._submittingCombat = true;
+    try {
+      await requestCombat(this.attackerToken, this.defenderToken);
+      await this.close();
+    } catch (error) {
+      console.error('HoL | Could not request combat:', error);
+      ui.notifications?.error(error instanceof Error ? error.message : 'Could not request combat. See the console.');
+    } finally {
+      this._submittingCombat = false;
     }
-
-    const state = {
-      attacker: { hp: attacker.currentHP, maxHp: attacker.totals.hp },
-      defender: { hp: defender.currentHP, maxHp: defender.totals.hp }
-    };
-
-    // Roll the whole exchange as one pool so the engine stays synchronous and the
-    // dice still land in the chat log.
-    const { next, roll } = await rollDicePool(diceNeeded(forecast));
-    const result = resolveCombat(forecast, state, next);
-
-    await applyCombatResult({
-      attackerToken: this.attackerToken,
-      defenderToken: this.defenderToken,
-      forecast,
-      profiles: { attacker, defender },
-      result,
-      roll
-    });
-    await this.close();
   }
 }

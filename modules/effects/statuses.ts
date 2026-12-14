@@ -85,8 +85,8 @@ export interface StatusEffectOptions {
   /** Who inflicted it. */
   sourceActorId?: string;
   sourceName?: string;
-  /** Token disposition whose phase counts it down. */
-  phaseOwner?: number | null;
+  /** Token disposition or configured phase whose turn counts it down. */
+  phaseOwner?: number | string | null;
   /** Turns to recover. */
   turns?: number;
   origin?: string;
@@ -171,11 +171,11 @@ export interface TickedStatus {
  * Statuses count down at the start of the phase of whoever inflicted them
  * (rules p.29), so only effects owned by this phase tick.
  *
- * @param phaseOwner Disposition of the phase that is starting.
+ * @param phaseOwner Disposition or configured phase that is starting.
  */
 export function tickStatusEffects(
   effects: ActiveEffect[],
-  phaseOwner: number
+  phaseOwner: number | string
 ): { expired: ExpiredStatus[]; ticked: TickedStatus[] } {
   const expired: ExpiredStatus[] = [];
   const ticked: TickedStatus[] = [];
@@ -185,7 +185,9 @@ export function tickStatusEffects(
     if (!status) continue;
     // A status with no recorded owner is never counted down automatically.
     if (status.phaseOwner === null || status.phaseOwner === undefined) continue;
-    if (Number(status.phaseOwner) !== Number(phaseOwner)) continue;
+    if (typeof phaseOwner === 'string'
+      ? status.phaseOwner !== phaseOwner
+      : Number(status.phaseOwner) !== phaseOwner) continue;
 
     const remaining = Math.max(0, Math.trunc(Number(status.remaining) || 0)) - 1;
     if (remaining <= 0) expired.push({ id: effect.id, key: status.key, label: STATUS_DEFS[status.key].label });
@@ -202,7 +204,7 @@ export function tickStatusEffects(
 export interface ApplyStatusOptions {
   source?: Actor | null;
   turns?: number;
-  phaseOwner?: number | null;
+  phaseOwner?: number | string | null;
   /** Supplies the skill tags that grant immunity or shorten duration. */
   profile?: { skillTags?: Set<string> } | null;
 }
@@ -301,7 +303,7 @@ export async function clearStatusesOnKO(actor: Actor): Promise<string[]> {
  * Count down every status owned by the phase that is starting.
  * @returns Labels of the statuses that wore off.
  */
-export async function advanceStatusPhase(actor: Actor, phaseOwner: number): Promise<string[]> {
+export async function advanceStatusPhase(actor: Actor, phaseOwner: number | string): Promise<string[]> {
   const effects = statusEffects(actor);
   if (!effects.length) return [];
 

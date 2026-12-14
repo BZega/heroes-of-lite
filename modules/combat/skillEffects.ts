@@ -83,9 +83,9 @@ function evaluateCondition(tag: string, ctx: SkillContext): boolean | { grant: G
   // `foeDamageType:physical:hit+1` grants only when the foe's weapon matches.
   if (body.startsWith('foeDamageType:')) {
     const [, type, tail] = body.split(':');
-    if ((foe.equipped?.damageType ?? 'physical') !== type) return false;
+    if (foe.equipped?.damageType !== type) return false;
     const grant = tail ? parseInlineGrant(tail) : null;
-    return grant ? { grant } : true;
+    return tail ? (grant ? { grant } : false) : true;
   }
 
   if (body.startsWith('foeRange:')) {
@@ -175,7 +175,12 @@ export function evaluateSkills(profile: UnitProfile, ctx: SkillContext): SkillMo
     for (const tag of tags) {
       if (!tag.startsWith('condition:')) continue;
       const outcome = evaluateCondition(tag, ctx);
-      if (outcome === false) { conditionsMet = false; break; }
+      const inline = /^condition:foeDamageType:[^:]+:[a-zA-Z]+[+-]\d+$/.test(tag);
+      if (outcome === false) {
+        if (inline) continue;
+        conditionsMet = false;
+        break;
+      }
       if (outcome !== true && outcome.grant) inlineGrants.push(outcome.grant);
     }
     if (!conditionsMet) continue;

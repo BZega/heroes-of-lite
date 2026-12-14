@@ -74,7 +74,7 @@ export interface StatusFlagData {
   key: StatusKey;
   sourceActorId: string;
   sourceName: string;
-  phaseOwner: number | null;
+  phaseOwner: number | string | null;
   remaining: number;
   unhealable: boolean;
 }

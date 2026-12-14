@@ -9,6 +9,7 @@ import { SYSTEM_ID } from '../constants.ts';
 import { TERRAIN, terrainChoices, terrainMoveCost, buildUnitProfile, movementReport } from '../rules.ts';
 import { weaponTags } from '../refineIndex.ts';
 import { applyStatus } from '../effects/statuses.ts';
+import { unitPhase } from '../combat/phaseState.ts';
 
 const FLAG = 'terrain';
 
@@ -72,7 +73,7 @@ export async function syncTokenTerrain(tokenDocument: TokenDocument): Promise<vo
   if (terrain?.inflicts) {
     const profile = buildUnitProfile(actor, { weaponTags });
     const applied = await applyStatus(actor, terrain.inflicts, {
-      phaseOwner: tokenDocument.disposition ?? null,
+      phaseOwner: unitPhase(game.combat, tokenDocument) ?? tokenDocument.disposition ?? null,
       profile
     });
     if (applied) ui.notifications?.info(`${tokenDocument.name} is ${terrain.inflicts} from the ${terrain.label}.`);

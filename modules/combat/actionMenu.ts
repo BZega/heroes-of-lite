@@ -8,7 +8,8 @@ import { buildUnitProfile, terrainMoveCost } from '../rules.ts';
 import { weaponTags } from '../refineIndex.ts';
 import HolCombatForecast from './forecast.ts';
 import { tokenDistance } from './apply.ts';
-import { useConsumable, useStaffEffect, toggleTransform, rescueTarget, waitAction } from './actions.ts';
+import { useConsumable, useStaffEffect, toggleTransform, rescueTarget } from './actions.ts';
+import { requestWait } from './authority.ts';
 
 export default class HolActionMenu extends foundry.applications.api.HandlebarsApplicationMixin(
   foundry.applications.api.ApplicationV2
@@ -152,8 +153,13 @@ export default class HolActionMenu extends foundry.applications.api.HandlebarsAp
   }
 
   static async _onWait(this: HolActionMenu): Promise<void> {
-    await waitAction(this.token);
-    await this.close();
+    try {
+      await requestWait(this.token);
+      await this.close();
+    } catch (error) {
+      console.error('HoL | Could not request Wait:', error);
+      ui.notifications?.error(error instanceof Error ? error.message : 'Could not request Wait. See the console.');
+    }
   }
 
   static _onOpenSheet(this: HolActionMenu): void {

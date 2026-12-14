@@ -4,6 +4,7 @@
 
 import { SYSTEM_ID, chatTemplate } from '../constants.ts';
 import { STATUS_DEFS, applyStatus, clearStatusesOnKO } from '../effects/statuses.ts';
+import { unitPhase } from './phaseState.ts';
 import type { CombatForecast, CombatResult, CombatSide, UnitProfile } from '../../types/hol.ts';
 
 /** Grid distance between two tokens, measured in tiles. */
@@ -62,7 +63,8 @@ export async function applyCombatResult(
       const sourceSide: CombatSide = side === 'attacker' ? 'defender' : 'attacker';
       await applyStatus(actor, inflicted.status, {
         source: tokens[sourceSide].actor,
-        phaseOwner: tokens[sourceSide].document?.disposition ?? null,
+        phaseOwner: unitPhase(game.combat, tokens[sourceSide].document)
+          ?? tokens[sourceSide].document?.disposition ?? null,
         profile: profiles[side] ?? null
       });
     }

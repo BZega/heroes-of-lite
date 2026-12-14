@@ -73,6 +73,7 @@ declare global {
     /** Present only on a token's synthetic actor. */
     readonly token: TokenDocument | null;
     readonly prototypeToken: TokenDocument;
+    testUserPermission(user: GameUser, permission: string): boolean;
     getActiveTokens(linked?: boolean, document?: false): Token[];
     getActiveTokens(linked: boolean, document: true): TokenDocument[];
     createEmbeddedDocuments(name: 'ActiveEffect', data: object[]): Promise<ActiveEffect[]>;
@@ -200,6 +201,7 @@ declare global {
   }
 
   interface GameUser {
+    readonly id: string;
     readonly isGM: boolean;
     readonly isSelf: boolean;
     readonly targets: Set<Token>;
@@ -211,7 +213,8 @@ declare global {
     items: WorldCollection<Item>;
     scenes: WorldCollection<Scene>;
     packs: WorldCollection<CompendiumCollection> & { get(id: string): CompendiumCollection | undefined };
-    users: { activeGM: GameUser | null };
+    combat: Combat | null;
+    users: { activeGM: GameUser | null; get(id: string): GameUser | undefined };
     user: GameUser;
     settings: GameSettings;
     socket: {

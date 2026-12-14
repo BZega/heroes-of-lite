@@ -1,5 +1,5 @@
 import {
-  statBlock, modifierBlock, integer, text, choice, stringList, freeObject,
+  statBlock, modifierBlock, integer, text, choice, stringList, freeObject, flag,
   MOVEMENT_TYPES, SIZES, WEAPON_GROUPS, STATUS_KEYS
 } from './common.ts';
 import { TERRAIN, buildUnitProfile } from '../rules.ts';
@@ -39,6 +39,11 @@ export default class UnitData extends foundry.abstract.TypeDataModel {
   declare nonCombat: Pick<NonCombatStats, 'strength' | 'intellect' | 'perception' | 'charisma'>;
   declare charge: number;
   declare gauge: number;
+  declare restingGauge: number;
+  declare gaugeRestPending: boolean;
+  declare gaugeRestEncounter: string;
+  declare gaugeRestRound: number;
+  declare transformedThisPhase: boolean;
   declare skills: (string | null)[];
   declare inventory: { weapons: string[]; items: string[]; equipped: string };
   declare supports: Record<string, SupportRank>;
@@ -94,6 +99,11 @@ export default class UnitData extends foundry.abstract.TypeDataModel {
 
       charge: integer(0, { min: 0 }),
       gauge: integer(0, { min: 0, max: 4 }),
+      restingGauge: integer(4, { min: 1, max: 4 }),
+      gaugeRestPending: flag(),
+      gaugeRestEncounter: text(),
+      gaugeRestRound: integer(0, { min: 0 }),
+      transformedThisPhase: flag(),
 
       skills: new ArrayField(new StringField({ required: true, blank: true, nullable: true }), { initial: [] }),
 

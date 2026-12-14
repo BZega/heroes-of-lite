@@ -19,6 +19,7 @@ import { SCHEMA_VERSION, migrateIfNeeded } from './modules/migration.ts';
 import { statusEffectConfig } from './modules/effects/statuses.ts';
 import { registerTerrainAutomation } from './modules/automation/terrain.ts';
 import { registerSupportAutomation } from './modules/automation/supports.ts';
+import { registerCombatAuthority } from './modules/combat/authority.ts';
 import {
   registerApi,
   registerChatCommands,
@@ -101,6 +102,7 @@ Hooks.once('init', function () {
   registerTerrainAutomation();
   registerTurnAutomation();
   registerSupportAutomation();
+  registerCombatAuthority();
 });
 
 Hooks.once('ready', async function () {

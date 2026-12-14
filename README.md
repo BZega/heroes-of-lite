@@ -34,7 +34,7 @@ Blank weapon or refine costs mean the rules do not specify a price.
 
 One-time scene setup
 Tag terrain. Open the scene, go to the Regions layer, draw a region over the forest/water/wall/etc., select it, then click the Tag Terrain tool (mountain-sun icon, GM only). Pick a terrain type from the dialog. Terrain is read from regions — untagged map art does nothing.
-Drop tokens for your units. Set each token's Disposition (Friendly/Hostile/Neutral) correctly; the phase system keys status countdown off disposition, not off who owns the token.
+Drop tokens for your units. Set each token's Disposition (Friendly/Hostile/Neutral) correctly; legacy phase bookkeeping uses disposition, while configured unit types use the assignments below.
 Start a Combat Encounter with all those tokens in the tracker. Turn, status and charge automation only runs while a combat exists.
 Per-turn use
 Select your token, then open the action menu any of these ways:
@@ -58,7 +58,12 @@ Attacking
 Target an enemy (press T over their token), then use the dice button beside the equipped weapon on the character sheet, Attack in the menu, press E, or type /attack. That opens the Combat Forecast (forecast.ts) — a Fire Emblem style side-by-side showing damage, number of strikes, hit %, crit %, advantage/disadvantage, weapon triangle, effectiveness, the strike order, and the speed difference. There's a weapon dropdown that re-equips
 and recomputes on the fly.
 
-Click Attack and the system rolls the whole exchange as one dice pool, applies HP, statuses and Charge to both actors, and posts a combat card to chat. Currently, resolving the exchange requires ownership of both actors; otherwise a GM must resolve it. Per-owner chat damage application is not yet available.
+Click Attack to request the exchange. The active GM must be connected and viewing
+the combat scene; their client checks the attacking unit's ownership, recomputes
+the forecast, rolls the exchange, applies the results, and posts a combat card.
+The private request message reports failures. Combat Arts remain manual.
+In configured phases, initiating combat spends the unit's whole action and
+prevents another attack or Wait until its next phase.
 
 What it does for you vs. what you still do
 Automated: hit rolls vs Avoid (ties to defender), advantage/disadvantage thresholds, crits vs Critical Avoid, follow-ups at 4+ Speed, Vantage/Desperation ordering, weapon triangle Hit and Tri, effective-damage tripling (and the Shield skills that negate it), post-combat damage, status infliction from refines, Charge gain, terrain Avoid/Def, and support bonuses when partners are within 2 tiles.
@@ -67,4 +72,30 @@ Still manual: moving tokens (movement cost is reported as a notification, and th
 spend Charge on, rescue positioning, and anything narrative.
 
 Phase bookkeeping
-On each turn change the system runs runPhaseStart (actions.ts:180): terrain HP gain/loss, poison damage, Gauge decay for transformed units, status cures from Magic Veins, and KO handling — then posts a summary line to chat. When the disposition changes between combatants, statuses inflicted by that side tick down. Deleting the combat clears tonics and resets Charge, per the end-of-map rules.
+The active GM can opt into encounter-specific unit types and phases:
+
+1. Create an encounter and add its units. Enter `/hol phases` and list the unit
+   types in phase order, one per line (for example Player, Enemy, and Bandits).
+2. Select tokens in the encounter and enter `/hol assign` to assign them to a
+   type. Repeat until every unit is assigned.
+3. Enter `/hol next` to start and advance phases. The system announces the
+   phase, applies terrain and status bookkeeping to its units, and counts down
+   statuses inflicted by that unit type. Attacks outside the attacker's phase
+   are rejected. The normal initiative turn-change automation is suppressed.
+   Assigned units cannot change type once phases have begun.
+
+Existing phase-owned statuses must be cleared before starting custom phases
+and reapplied after the first phase starts. If a phase is interrupted, check
+and correct any partially applied effects, then use `/hol resume` before
+advancing. Wait also spends the whole action through the active GM. Attack and
+Wait are the only actions currently tracked; other actions, half actions,
+movement budgets, and phase-start skills are not yet automated. A failed
+combat or Wait after spending may require the GM to correct the combatant's
+`heroes-of-lite.wholeAction` flag before retrying.
+
+Without custom phases, turn changes run the existing per-combatant bookkeeping,
+attacks are not action-limited, and Wait requires configured phases.
+A shifter who untransforms during an encounter retains their prior Gauge until
+their next turn. If they untransform outside an encounter, their first encounter
+turn must be spent resting before the Gauge resets. Deleting the combat clears
+tonics and resets Charge.

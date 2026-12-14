@@ -11,6 +11,16 @@ import { advanceStatusPhase } from '../effects/statuses.ts';
 import { clearTonics } from '../effects/buffs.ts';
 import { inferWeaponGroup, MAGICAL_WEAPON_GROUPS } from '../data/common.ts';
 import { promptRegionTerrain, reportMovement, syncSceneTerrain } from './terrain.ts';
+import { phaseState } from '../combat/phaseState.ts';
+import {
+  advanceUnitPhase, assignUnitType, configureUnitTypes, promptAssignUnitType,
+  promptUnitTypes, resumeUnitPhases
+} from '../combat/phases.ts';
+
+function reportPhaseError(error: unknown): void {
+  console.error('HoL | Phase management failed:', error);
+  ui.notifications?.error(error instanceof Error ? error.message : 'Phase management failed. See the console.');
+}
 
 /**
  * Backfill the weapon group on world weapons that were created without one,
@@ -66,6 +76,10 @@ export function registerApi(): void {
     syncTerrain: syncSceneTerrain,
     movementReport: reportMovement,
     runPhaseStart,
+    configureUnitTypes,
+    assignUnitType,
+    advanceUnitPhase,
+    resumeUnitPhases,
     repairWeaponGroups
   };
 }
@@ -118,6 +132,30 @@ export function registerChatCommands() {
     }
     if (command === '/attack') {
       quickAttack();
+      return false;
+    }
+    if (command === '/hol phases') {
+      void promptUnitTypes().catch(reportPhaseError);
+      return false;
+    }
+    if (command === '/hol assign') {
+      void promptAssignUnitType().catch(reportPhaseError);
+      return false;
+    }
+    if (command === '/hol next') {
+      if (!game.combat) ui.notifications?.warn('Create an encounter first.');
+      else void advanceUnitPhase(game.combat).catch(reportPhaseError);
+      return false;
+    }
+    if (command === '/hol resume') {
+      if (!game.combat) ui.notifications?.warn('Create an encounter first.');
+      else {
+        const combat = game.combat;
+        void foundry.applications.api.DialogV2.confirm({
+          window: { title: 'Resume Interrupted Phase' },
+          content: '<p>Resolve any partially applied phase effects manually before continuing. Resume phase advancement?</p>'
+        }).then(confirmed => confirmed ? resumeUnitPhases(combat) : undefined).catch(reportPhaseError);
+      }
       return false;
     }
     return true;
@@ -192,6 +230,7 @@ async function endOfMapCleanup(combat: Combat): Promise<void> {
 export function registerTurnAutomation() {
   Hooks.on('combatTurnChange', async (combat, previous, current) => {
     if (!game.users.activeGM?.isSelf) return;
+    if ((phaseState(combat)?.index ?? -1) >= 0) return;
     const combatant = combat.combatants.get(current?.combatantId);
     const actor = combatant?.actor;
     if (actor?.type !== 'unit') return;
@@ -202,7 +241,7 @@ export function registerTurnAutomation() {
       await advancePhaseStatuses(combat, disposition);
     }
 
-    const notes = await runPhaseStart(actor);
+    const notes = await runPhaseStart(actor, combat);
     if (notes.length) {
       await ChatMessage.create({
         speaker: ChatMessage.getSpeaker({ actor }),

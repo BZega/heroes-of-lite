@@ -159,6 +159,104 @@ const tests = {
     assert.match(errors[0], /Could not open the combat forecast/);
   },
 
+  'The active GM validates and resolves player combat requests': async () => {
+    const { registerCombatAuthority, resolveAuthoritativeCombat, requestCombat, requestWait } = await import('../modules/combat/authority.ts');
+    const previousUser = game.user;
+    let handler;
+    globalThis.Hooks = { on: (name, callback) => { if (name === 'createChatMessage') handler = callback; } };
+    const attacker = sheetFor({ inventory: { weapons: ['w'], items: [], equipped: 'w' } }, [weapon('w', 6)]).document;
+    const defender = sheetFor({ inventory: { weapons: ['w'], items: [], equipped: 'w' } }, [weapon('w', 3)]).document;
+    const owner = { id: 'player', isGM: false, targets: new Set() };
+    const other = { id: 'other', isGM: false, targets: new Set() };
+    attacker.isOwner = true;
+    attacker.testUserPermission = user => user.id === owner.id;
+    for (const actor of [attacker, defender]) {
+      actor.update = async data => {
+        if ('system.resources.hp.value' in data) actor.system.resources.hp.value = data['system.resources.hp.value'];
+        if ('system.charge' in data) actor.system.charge = data['system.charge'];
+      };
+    }
+    const scene = { id: 'scene', grid: { size: 100, distance: 1 } };
+    const makeToken = (id, actor, x) => ({
+      id, name: id, actor, scene, document: { x, y: 0, width: 1, height: 1, parent: scene, texture: {} }
+    });
+    const hero = makeToken('hero', attacker, 0);
+    const enemy = makeToken('enemy', defender, 100);
+    owner.targets.add(enemy);
+    globalThis.canvas = { scene, grid: scene.grid, tokens: { placeables: [hero, enemy] } };
+    game.user = owner;
+    game.users = { activeGM: { id: 'gm', isSelf: true, isGM: true }, get: id => id === owner.id ? owner : other };
+    globalThis.CONFIG = { sounds: { dice: 'dice' } };
+    globalThis.Roll = class {
+      constructor(formula) { this.count = Number.parseInt(formula, 10); }
+      async evaluate() { this.dice = [{ results: Array.from({ length: this.count }, () => ({ result: 20 })) }]; return this; }
+    };
+    const created = [];
+    globalThis.ChatMessage = { create: async data => { created.push(data); return {}; }, getSpeaker: () => ({}) };
+    foundry.applications.handlebars = { renderTemplate: async () => 'combat result' };
+    globalThis.ui = { notifications: { error() {} } };
+    await assert.rejects(resolveAuthoritativeCombat(hero, enemy, other), /do not control/);
+    owner.targets.clear();
+    await assert.rejects(resolveAuthoritativeCombat(hero, enemy, owner), /Target the defending/);
+    owner.targets.add(enemy);
+    await requestCombat(hero, enemy);
+    assert.deepEqual(created[0].whisper, ['gm', 'player']);
+    registerCombatAuthority();
+    let finish;
+    const completed = new Promise(resolve => { finish = resolve; });
+    const request = { flags: created[0].flags, async update(data) { finish(data); } };
+    handler(request, {}, 'player');
+    assert.match((await completed).content, /Combat resolved/);
+    assert.ok(defender.system.resources.hp.value < 15);
+    assert.equal(attacker.system.charge, 1);
+    assert.equal(created[1].content, 'combat result');
+    globalThis.document = { createElement: () => ({
+      set textContent(value) { this.innerHTML = value; }, innerHTML: ''
+    }) };
+    const oldError = console.error;
+    console.error = () => {};
+    try {
+      const rejected = new Promise(resolve => {
+        handler({ flags: created[0].flags, async update(data) { resolve(data); } }, {}, 'other');
+      });
+      assert.match((await rejected).content, /do not control/);
+      assert.equal(attacker.system.charge, 1);
+    } finally {
+      console.error = oldError;
+    }
+    hero.document.uuid = 'Scene.scene.Token.hero';
+    enemy.document.uuid = 'Scene.scene.Token.enemy';
+    const heroEntry = {
+      id: 'hero-combatant', actor: attacker, token: hero.document, flags: {},
+      async setFlag(scope, key, value) { this.flags[scope] ??= {}; this.flags[scope][key] = structuredClone(value); }
+    };
+    const phases = { types: ['Player', 'Enemy'], assignments: { 'hero-combatant': 'Player' }, index: 0, round: 1 };
+    game.combat = { combatants: [heroEntry], flags: { 'heroes-of-lite': { phases } } };
+    enemy.document.x = 1000;
+    await assert.rejects(resolveAuthoritativeCombat(hero, enemy, owner), /current weapon at that range/);
+    assert.equal(heroEntry.flags['heroes-of-lite'], undefined);
+    enemy.document.x = 100;
+    await requestWait(hero);
+    const waitRequest = created.at(-1);
+    const waited = new Promise(resolve => {
+      handler({ flags: waitRequest.flags, async update(data) { resolve(data); } }, {}, 'player');
+    });
+    assert.match((await waited).content, /Wait resolved/);
+    await assert.rejects(resolveAuthoritativeCombat(hero, enemy, owner), /already spent/);
+    phases.round = 2;
+    defender.system.resources.hp.value = 15;
+    const results = await Promise.allSettled([
+      resolveAuthoritativeCombat(hero, enemy, owner),
+      resolveAuthoritativeCombat(hero, enemy, owner)
+    ]);
+    assert.equal(results.filter(result => result.status === 'fulfilled').length, 1);
+    assert.match(results.find(result => result.status === 'rejected').reason.message, /already spent/);
+    game.combat = null;
+    game.users.activeGM.isSelf = false;
+    await assert.rejects(resolveAuthoritativeCombat(hero, enemy, owner), /Only the active GM/);
+    game.user = previousUser;
+  },
+
   'Clicking a sheet attack button invokes the attack handler once after rerenders': () => {
     const sheet = sheetFor({});
     const button = new EventTarget();
@@ -205,6 +303,163 @@ const tests = {
     await useConsumable({ name: 'Hero', actor, document: {} }, herb.id);
     assert.equal(actor.system.resources.hp.value, 13);
     assert.equal(herb.system.uses, 5);
+  },
+
+  'Transformation retains its Gauge until the next resting phase': async () => {
+    const { toggleTransform, runPhaseStart } = await import('../modules/combat/actions.ts');
+    const shifter = sheetFor({
+      gauge: 2, inventory: { weapons: ['w'], items: [], equipped: 'w' }
+    }, [weapon('w', 3, 'strike')]).document;
+    shifter.update = async data => {
+      for (const [key, value] of Object.entries(data)) {
+        if (key.startsWith('system.') && !key.slice(7).includes('.')) shifter.system[key.slice(7)] = value;
+      }
+    };
+    const messages = [];
+    globalThis.ChatMessage = { create: async data => { messages.push(data); }, getSpeaker: () => ({}) };
+    const token = { name: 'Shifter', actor: shifter, document: {} };
+
+    await toggleTransform(token);
+    assert.equal(shifter.system.gauge, 0);
+    assert.equal(shifter.system.restingGauge, 2);
+    await toggleTransform(token);
+    assert.equal(shifter.system.gauge, 2);
+    assert.match(messages.at(-1).content, /Gauge 2/);
+
+    await runPhaseStart(shifter);
+    assert.equal(shifter.system.gauge, 1);
+    await toggleTransform(token);
+    assert.equal(shifter.system.restingGauge, 1);
+    await runPhaseStart(shifter);
+    assert.equal(shifter.system.restingGauge, 1);
+    const combat = { id: 'encounter', round: 1 };
+    await runPhaseStart(shifter, combat);
+    assert.equal(shifter.system.restingGauge, 1);
+    await runPhaseStart(shifter, combat);
+    assert.equal(shifter.system.restingGauge, 1);
+    combat.round = 2;
+    await runPhaseStart(shifter, combat);
+    assert.equal(shifter.system.gauge, 0);
+    assert.equal(shifter.system.restingGauge, 4);
+    assert.equal(shifter.system.gaugeRestPending, false);
+    await toggleTransform(token);
+    assert.equal(shifter.system.gauge, 4);
+  },
+
+  'Transformation is limited to once per combat phase': async () => {
+    const { toggleTransform, runPhaseStart } = await import('../modules/combat/actions.ts');
+    const shifter = sheetFor({
+      gauge: 2, inventory: { weapons: ['w'], items: [], equipped: 'w' }
+    }, [weapon('w', 3, 'strike')]).document;
+    shifter.update = async data => {
+      for (const [key, value] of Object.entries(data)) {
+        if (key.startsWith('system.') && !key.slice(7).includes('.')) shifter.system[key.slice(7)] = value;
+      }
+    };
+    const document = { uuid: 'Scene.map.Token.shifter' };
+    const token = { name: 'Shifter', actor: shifter, document };
+    const warnings = [];
+    globalThis.ui = { notifications: { warn: message => warnings.push(message) } };
+    globalThis.ChatMessage = { create: async () => ({}), getSpeaker: () => ({}) };
+    const oldCombat = game.combat;
+    game.combat = { id: 'encounter', round: 1, combatants: [{ token: document }] };
+    try {
+      await toggleTransform(token);
+      await toggleTransform(token);
+      assert.equal(shifter.system.gauge, 0);
+      assert.match(warnings[0], /once per phase/);
+      game.combat.round = 2;
+      await runPhaseStart(shifter);
+      await toggleTransform(token);
+      assert.equal(shifter.system.gauge, 4);
+    } finally {
+      game.combat = oldCombat;
+    }
+  },
+
+  'Configured unit types advance independently and expire their own statuses': async () => {
+    const { configureUnitTypes, assignUnitType, advanceUnitPhase } = await import('../modules/combat/phases.ts');
+    const { phaseState, unitPhase } = await import('../modules/combat/phaseState.ts');
+    const hero = sheetFor({ terrain: 'fort', resources: { hp: { value: 10 } } }).document;
+    const enemy = sheetFor({ terrain: 'miasma' }).document;
+    const rival = sheetFor({}).document;
+    const cured = sheetFor({ terrain: 'magicVein', resources: { hp: { value: 10 } } }, [], ['poisoned']).document;
+    [hero, enemy, rival, cured].forEach((actor, index) => {
+      actor.id = `actor${index}`;
+      actor.uuid = `Actor.actor${index}`;
+      actor.update = async data => {
+        if ('system.resources.hp.value' in data) actor.system.resources.hp.value = data['system.resources.hp.value'];
+      };
+      actor.deleteEmbeddedDocuments = async (_type, ids) => {
+        actor.effects = actor.effects.filter(effect => !ids.includes(effect.id));
+      };
+      actor.updateEmbeddedDocuments = async (_type, updates) => {
+        for (const update of updates) {
+          const effect = actor.effects.find(item => item.id === update._id);
+          effect.flags['heroes-of-lite'].status.remaining = update['flags.heroes-of-lite.status.remaining'];
+        }
+      };
+    });
+    const entries = [hero, enemy, rival, cured].map((actor, index) => ({
+      id: `c${index}`, actor, token: { uuid: `Scene.map.Token.${index}`, disposition: index ? -1 : 1 }
+    }));
+    const combat = { id: 'encounter', round: 0, combatants: entries, flags: {},
+      async setFlag(scope, key, value) {
+        this.flags[scope] ??= {};
+        this.flags[scope][key] = { ...this.flags[scope][key], ...structuredClone(value) };
+      } };
+    const oldUsers = game.users;
+    const oldDocument = globalThis.document;
+    const oldCombat = game.combat;
+    game.users = { activeGM: { isSelf: true } };
+    game.combat = combat;
+    globalThis.document = { createElement: () => ({ set textContent(value) { this.innerHTML = value; }, innerHTML: '' }) };
+    globalThis.ChatMessage = { create: async () => ({}) };
+    try {
+      await configureUnitTypes(combat, ['Player', 'Army', 'Bandits']);
+      await assignUnitType(combat, ['c0', 'c3'], 'Player');
+      await assignUnitType(combat, ['c1'], 'Army');
+      await assert.rejects(advanceUnitPhase(combat), /Assign every unit/);
+      await assignUnitType(combat, ['c2'], 'Bandits');
+      await advanceUnitPhase(combat);
+      assert.equal(phaseState(combat).blocked, false);
+      assert.equal(hero.system.resources.hp.value, 13);
+      assert.equal(enemy.system.resources.hp.value, 15);
+      assert.equal(cured.system.resources.hp.value, 10);
+      assert.equal(cured.effects.length, 0);
+      assert.equal(unitPhase(combat, entries[1].token), 'phase:Army');
+      hero.effects.push({ id: 'poison', disabled: false,
+        ...statusEffectData('poisoned', { phaseOwner: 'phase:Army', turns: 2 }) });
+      await advanceUnitPhase(combat);
+      assert.equal(enemy.system.resources.hp.value, 12);
+      assert.equal(hero.effects[0].flags['heroes-of-lite'].status.remaining, 1);
+      hero.testUserPermission = () => true;
+      const { resolveAuthoritativeCombat } = await import('../modules/combat/authority.ts');
+      await assert.rejects(resolveAuthoritativeCombat(
+        { id: 'hero', actor: hero, document: entries[0].token },
+        { id: 'enemy', actor: enemy, document: entries[1].token },
+        { isGM: true, targets: new Set() }
+      ), /outside its unit type phase/);
+      await assert.rejects(assignUnitType(combat, ['c0'], 'Army'), /cannot be changed/);
+      await advanceUnitPhase(combat);
+      assert.equal(hero.effects[0].flags['heroes-of-lite'].status.remaining, 1);
+      await advanceUnitPhase(combat);
+      assert.equal(phaseState(combat).round, 2);
+      assert.equal(hero.system.resources.hp.value, 11);
+      await advanceUnitPhase(combat);
+      assert.equal(hero.effects.length, 0);
+      const previousUpdate = rival.update;
+      rival.update = async () => { throw new Error('test phase failure'); };
+      rival.system.terrain = 'miasma';
+      await assert.rejects(advanceUnitPhase(combat), /test phase failure/);
+      assert.equal(phaseState(combat).blocked, true);
+      await assert.rejects(advanceUnitPhase(combat), /interrupted/);
+      rival.update = previousUpdate;
+    } finally {
+      game.users = oldUsers;
+      game.combat = oldCombat;
+      globalThis.document = oldDocument;
+    }
   },
 
   'Staff healing refines increase healing without changing weapon Might': async () => {
