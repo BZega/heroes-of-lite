@@ -6,12 +6,11 @@
  */
 
 import { triangleRelation, EFFECTIVE_TAGS } from '../rules.ts';
-import { isStatusKey } from '../effects/statuses.ts';
-import { evaluateSkills, applyMutualDisables } from './skillEffects.ts';
+import { onAfterCombat, onBeforeCombat, onBeforeStrike, onIncomingDamage } from './skillLifecycle.ts';
 import type {
   AccuracyMode, CombatContext, CombatForecast, CombatLogEntry, CombatResult,
-  CombatSide, CombatState, ForecastSide, PostCombatEntry, SkillModifiers,
-  StatBlock, StatKey, StatusKey, StrikeOrderEntry, TriangleRelation, UnitProfile
+  CombatSide, CombatState, ForecastSide, SkillModifiers,
+  StatBlock, StatKey, StrikeOrderEntry, TriangleRelation, UnitProfile
 } from '../../types/hol.ts';
 
 export type { AccuracyMode };
@@ -193,20 +192,6 @@ function buildSide(profile: UnitProfile, foeProfile: UnitProfile, { isInitiator,
   };
 }
 
-/** Status refines only land when the tagged conditions are met. */
-function statusFromTags(tags: Set<string>): { status: StatusKey; requiresInitiator: boolean; requiresHit: boolean } | null {
-  const aliases: Record<string, string> = { shock: 'shocked', break: 'broken' };
-  for (const tag of tags) {
-    if (!tag.startsWith('status:')) continue;
-    const raw = tag.slice(7);
-    const key = aliases[raw] ?? raw;
-    if (isStatusKey(key)) {
-      return { status: key, requiresInitiator: tags.has('requires:initiator'), requiresHit: tags.has('requires:hit') };
-    }
-  }
-  return null;
-}
-
 export interface ForecastArgs {
   attacker: UnitProfile;
   defender: UnitProfile;
@@ -219,26 +204,8 @@ export interface ForecastArgs {
 
 /** Produce the full combat preview between two units. */
 export function buildForecast({ attacker, defender, distance = 1, turn = 1, context = {} }: ForecastArgs): CombatForecast {
-  const shared = { distance, turn, ...context };
-
-  const attackerMods = evaluateSkills(attacker, {
-    ...shared,
-    self: attacker,
-    foe: defender,
-    role: 'attacker',
-    selfTerrainActive: context.attackerTerrainActive ?? hasTerrainEffect(attacker),
-    rescuing: context.attackerRescuing
-  });
-  const defenderMods = evaluateSkills(defender, {
-    ...shared,
-    self: defender,
-    foe: attacker,
-    role: 'defender',
-    selfTerrainActive: context.defenderTerrainActive ?? hasTerrainEffect(defender),
-    rescuing: context.defenderRescuing
-  });
-
-  applyMutualDisables(attackerMods, defenderMods);
+  const { attacker: attackerMods, defender: defenderMods } =
+    onBeforeCombat(attacker, defender, distance, turn, context);
 
   const a = buildSide(attacker, defender, { isInitiator: true, mods: attackerMods, foeMods: defenderMods });
   const d = buildSide(defender, attacker, { isInitiator: false, mods: defenderMods, foeMods: attackerMods });
@@ -308,13 +275,6 @@ export function buildForecast({ attacker, defender, distance = 1, turn = 1, cont
   };
 }
 
-/** A unit benefits from terrain unless it is a flier or standing on neutral ground. */
-function hasTerrainEffect(profile: UnitProfile): boolean {
-  if (profile.ignoresTerrain) return false;
-  const terrain = profile.terrain;
-  return !!(terrain?.avoid || terrain?.def || terrain?.hpStart);
-}
-
 /**
  * Roll out a forecast.
  * @param rng Injectable d20 source, used by the tests.
@@ -328,14 +288,6 @@ export function resolveCombat(
   const maxHp: Record<CombatSide, number> = { attacker: state.attacker.maxHp, defender: state.defender.maxHp };
   const log: CombatLogEntry[] = [];
 
-  const rollD20 = (mode: AccuracyMode): { value: number; dice: number[] } => {
-    const first = rng();
-    if (mode === 'normal') return { value: first, dice: [first] };
-    const second = rng();
-    const value = mode === 'advantage' ? Math.max(first, second) : Math.min(first, second);
-    return { value, dice: [first, second] };
-  };
-
   for (const entry of forecast.order) {
     if (hp.attacker <= 0 || hp.defender <= 0) break;
 
@@ -343,22 +295,11 @@ export function resolveCombat(
     const foe = side === 'attacker' ? 'defender' : 'attacker';
     const profile = forecast[side];
 
-    const { value, dice } = rollD20(profile.mode);
-    const total = value + profile.hit;
-    const hitLanded = total > profile.avoid;
-    const crit = hitLanded && profile.canCrit && total > profile.critAvoidTarget;
+    const { value, dice, total, hit: hitLanded, crit } = onBeforeStrike(profile, rng);
 
     let damage = 0;
     if (hitLanded) {
-      // Fortune strips the multiplier but the hit still lands (rules p.33).
-      const multiplier = crit && !profile.critNegatedByFoe ? profile.critMultiplier : 1;
-      damage = profile.halvesRemainingHP
-        ? Math.max(0, Math.floor(hp[foe] / 2))
-        : profile.damage * multiplier;
-
-      const floor = forecast[foe].mods?.minDamage ?? 0;
-      if (floor) damage = Math.max(floor, damage);
-      if (profile.tags.has('limit:noLethal')) damage = Math.min(damage, Math.max(0, hp[foe] - 1));
+      damage = onIncomingDamage(profile, forecast[foe], hp[foe], crit);
       hp[foe] = Math.max(0, hp[foe] - damage);
 
       if (profile.lifesteal) {
@@ -381,39 +322,13 @@ export function resolveCombat(
     });
   }
 
-  const postCombat: PostCombatEntry[] = [];
-  for (const side of ['attacker', 'defender'] as CombatSide[]) {
-    const foe: CombatSide = side === 'attacker' ? 'defender' : 'attacker';
-    const profile = forecast[side];
-    if (!profile.canAct) continue;
-
-    const landedAHit = log.some(entry => entry.side === side && entry.hit);
-
-    if (profile.postCombatDamage && hp[foe] > 0) {
-      hp[foe] = Math.max(0, hp[foe] - profile.postCombatDamage);
-      postCombat.push({ side, target: foe, type: 'damage', amount: profile.postCombatDamage });
-    }
-
-    const status = statusFromTags(profile.tags);
-    if (status && hp[foe] > 0) {
-      const initiatorOk = !status.requiresInitiator || side === 'attacker';
-      const hitOk = !status.requiresHit || landedAHit;
-      if (initiatorOk && hitOk) postCombat.push({ side, target: foe, type: 'status', status: status.status });
-    }
-  }
+  const { postCombat, chargeGained } = onAfterCombat(forecast, hp, log);
 
   return {
     log,
     hp,
     postCombat,
-    // Every participant that fought gains a point of Charge, plus any skill bonus,
-    // unless the foe denies it with Guard (rules p.24 / p.32).
-    chargeGained: {
-      attacker: forecast.attacker.canAct && !forecast.defender.mods.denyChargeToFoe
-        ? 1 + forecast.attacker.mods.bonusCharge : 0,
-      defender: forecast.defender.canAct && !forecast.attacker.mods.denyChargeToFoe
-        ? 1 + forecast.defender.mods.bonusCharge : 0
-    },
+    chargeGained,
     defeated: {
       attacker: hp.attacker <= 0,
       defender: hp.defender <= 0

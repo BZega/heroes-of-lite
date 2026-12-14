@@ -9,13 +9,15 @@ import { weaponTags } from '../refineIndex.ts';
 import HolCombatForecast from './forecast.ts';
 import { tokenDistance } from './apply.ts';
 import { useConsumable, useStaffEffect, toggleTransform, rescueTarget } from './actions.ts';
-import { requestWait } from './authority.ts';
+import { requestConsumable, requestTransform, requestWait } from './authority.ts';
+import { phaseState } from './phaseState.ts';
 
 export default class HolActionMenu extends foundry.applications.api.HandlebarsApplicationMixin(
   foundry.applications.api.ApplicationV2
 ) {
   declare token: Token;
   private _targetHook: number | null = null;
+  private _actorHook: number | null = null;
 
   static override DEFAULT_OPTIONS = {
     id: 'hol-action-menu',
@@ -133,8 +135,14 @@ export default class HolActionMenu extends foundry.applications.api.HandlebarsAp
 
   static async _onUseItem(this: HolActionMenu, event: Event, element: HTMLElement): Promise<void> {
     const itemId = element.dataset['itemId'] ?? '';
-    await useConsumable(this.token, itemId, this.target ?? this.token);
-    void this.render();
+    try {
+      if ((phaseState(game.combat)?.index ?? -1) >= 0) await requestConsumable(this.token, itemId);
+      else await useConsumable(this.token, itemId, this.target ?? this.token);
+      void this.render();
+    } catch (error) {
+      console.error('HoL | Could not use consumable:', error);
+      ui.notifications?.error(error instanceof Error ? error.message : 'Could not use consumable. See the console.');
+    }
   }
 
   static async _onStaffEffect(this: HolActionMenu): Promise<void> {
@@ -143,8 +151,14 @@ export default class HolActionMenu extends foundry.applications.api.HandlebarsAp
   }
 
   static async _onTransform(this: HolActionMenu): Promise<void> {
-    await toggleTransform(this.token);
-    void this.render();
+    try {
+      if ((phaseState(game.combat)?.index ?? -1) >= 0) await requestTransform(this.token);
+      else await toggleTransform(this.token);
+      void this.render();
+    } catch (error) {
+      console.error('HoL | Could not transform:', error);
+      ui.notifications?.error(error instanceof Error ? error.message : 'Could not transform. See the console.');
+    }
   }
 
   static async _onRescue(this: HolActionMenu): Promise<void> {
@@ -171,11 +185,16 @@ export default class HolActionMenu extends foundry.applications.api.HandlebarsAp
     super._onRender(context, options);
     if (this._targetHook) return;
     this._targetHook = Hooks.on('targetToken', () => this.render());
+    this._actorHook = Hooks.on('updateActor', (actor: Actor) => {
+      if (actor.uuid === this.token.actor?.uuid) void this.render();
+    });
   }
 
   override _onClose(options: Record<string, unknown>): void {
     if (this._targetHook) Hooks.off('targetToken', this._targetHook);
+    if (this._actorHook) Hooks.off('updateActor', this._actorHook);
     this._targetHook = null;
+    this._actorHook = null;
     super._onClose(options);
   }
 }

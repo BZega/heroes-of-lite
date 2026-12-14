@@ -102,6 +102,14 @@
       "path": "packs/hol-skills",
       "type": "Item",
       "ownership": { "PLAYER": "OBSERVER", "ASSISTANT": "OWNER" }
+    },
+    {
+      "name": "hol-gm-skills",
+      "label": "GM Skills",
+      "banner": "icons/magic/symbols/chevron-elipse-circle-blue.webp",
+      "path": "packs/hol-gm-skills",
+      "type": "Item",
+      "ownership": { "PLAYER": "NONE", "ASSISTANT": "OWNER" }
     }
   ],
   "packFolders": [
@@ -109,7 +117,7 @@
       "name": "Heroes of Lite",
       "sorting": "a",
       "color": "#315a62",
-      "packs": ["hol-templates-actors", "hol-weapons", "hol-skills", "hol-consumables", "hol-player-refines", "hol-gm-refines", "hol-statuses", "hol-terrain"]
+      "packs": ["hol-templates-actors", "hol-weapons", "hol-skills", "hol-gm-skills", "hol-consumables", "hol-player-refines", "hol-gm-refines", "hol-statuses", "hol-terrain"]
     }
   ],
   "readme": "README.md",

@@ -10,6 +10,95 @@ export interface SeededItem {
   flags?: Record<string, unknown>;
 }
 
+/**
+ * Move known seeded items between packs. Copy first, preserving their document
+ * IDs where possible, so a failed move never deletes the only copy.
+ */
+export async function moveSeededItems(
+  source: CompendiumCollection, destination: CompendiumCollection, seedIds: ReadonlySet<string>
+): Promise<void> {
+  const sourceDocs = await source.getDocuments();
+  const destinationDocs = await destination.getDocuments();
+  const bySourceId = new Map<string, FoundryDocument>();
+  const byId = new Map(destinationDocs.map(doc => [doc.id, doc]));
+  for (const doc of destinationDocs) {
+    const id = doc.flags?.[SYSTEM_ID]?.['sourceId'];
+    if (typeof id !== 'string' || !seedIds.has(id)) continue;
+    if (bySourceId.has(id)) throw new Error(`Duplicate seed ID ${id} in ${destination.collection}.`);
+    bySourceId.set(id, doc);
+  }
+  const moves = sourceDocs.filter(doc => {
+    const id = doc.flags?.[SYSTEM_ID]?.['sourceId'];
+    return typeof id === 'string' && seedIds.has(id);
+  });
+  const seen = new Set<string>();
+  const creates: Record<string, unknown>[] = [];
+  const updates: Record<string, unknown>[] = [];
+  for (const doc of moves) {
+    const sourceId = doc.flags[SYSTEM_ID]!['sourceId'] as string;
+    if (seen.has(sourceId)) throw new Error(`Duplicate seed ID ${sourceId} in ${source.collection}.`);
+    seen.add(sourceId);
+    const existing = bySourceId.get(sourceId);
+    const aliases = (item: FoundryDocument): string[] => {
+      const value = item.flags?.[SYSTEM_ID]?.['legacyItemIds'];
+      return Array.isArray(value) ? value.filter((id): id is string => typeof id === 'string' && !!id) : [];
+    };
+    const idsToPreserve = new Set([doc.id, ...aliases(doc), ...(existing ? aliases(existing) : [])]);
+    for (const other of [...sourceDocs, ...destinationDocs]) {
+      if (other === doc || other === existing) continue;
+      const otherSource = other.flags?.[SYSTEM_ID]?.['sourceId'];
+      if (otherSource === sourceId) continue;
+      if ([other.id, otherSource, ...aliases(other)].some(id => typeof id === 'string' && idsToPreserve.has(id))) {
+        throw new Error(`Cannot move ${sourceId}: a document ID or alias conflicts with ${other.id}.`);
+      }
+    }
+    const collision = byId.get(doc.id);
+    if (collision && collision !== existing) {
+      throw new Error(`Cannot move ${sourceId}: document ID ${doc.id} is already used in ${destination.collection}.`);
+    }
+    if (!existing) {
+      creates.push({ ...doc.toObject(), _id: doc.id, folder: null });
+      continue;
+    }
+    const oldIds = [...aliases(doc), ...aliases(existing)];
+    if (doc.id !== existing.id) oldIds.push(doc.id);
+    const flags = { ...doc.flags, ...existing.flags };
+    for (const namespace of Object.keys(doc.flags)) {
+      if (existing.flags[namespace]) flags[namespace] = { ...doc.flags[namespace], ...existing.flags[namespace] };
+    }
+    flags[SYSTEM_ID] = {
+      ...doc.flags[SYSTEM_ID], ...existing.flags[SYSTEM_ID],
+      ...(oldIds.length ? { legacyItemIds: [...new Set(oldIds)] } : {})
+    };
+    updates.push({ _id: existing.id, flags });
+  }
+  if (creates.length) {
+    const created = await Item.createDocuments(creates, { pack: destination.collection, keepId: true });
+    if (created.length !== creates.length || creates.some(data => {
+      const flags = data.flags as Record<string, Record<string, unknown>>;
+      return !created.some(doc => doc.id === data._id &&
+        doc.flags?.[SYSTEM_ID]?.['sourceId'] === flags[SYSTEM_ID]?.['sourceId']);
+    })) {
+      throw new Error(`Could not preserve document IDs while moving items to ${destination.collection}.`);
+    }
+  }
+  if (updates.length) {
+    const updated = await Item.updateDocuments(updates, { pack: destination.collection });
+    for (const data of updates) {
+      const doc = updated.find(item => item.id === data._id);
+      const expected = (data.flags as Record<string, Record<string, unknown>>)[SYSTEM_ID]?.['legacyItemIds'];
+      const actual = doc?.flags?.[SYSTEM_ID]?.['legacyItemIds'];
+      if (!doc || (Array.isArray(expected) && (!Array.isArray(actual) || expected.some(id => !actual.includes(id))))) {
+        throw new Error(`Could not preserve legacy IDs while moving items to ${destination.collection}.`);
+      }
+    }
+  }
+  if (moves.length) {
+    const deleted = await Item.deleteDocuments(moves.map(doc => doc.id), { pack: source.collection });
+    if (deleted.length !== moves.length) throw new Error(`Could not remove all moved items from ${source.collection}.`);
+  }
+}
+
 /** Run a callback with packs temporarily unlocked, restoring every original lock. */
 export async function withUnlockedPacks(packs: CompendiumCollection[], callback: () => Promise<void>): Promise<void> {
   const previouslyLocked = packs.map(pack => pack.locked);

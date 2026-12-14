@@ -8,7 +8,7 @@ import type { RefineRecord, RefineSlot } from '../types/hol.ts';
 const index = new Map<string, RefineRecord>();
 let built = false;
 
-function register(doc: Item, target: Map<string, RefineRecord>): void {
+function register(doc: Item, target: Map<string, RefineRecord>, aliases: Array<[string, RefineRecord]>): void {
   const entry: RefineRecord = {
     id: doc.id,
     name: doc.name,
@@ -20,29 +20,41 @@ function register(doc: Item, target: Map<string, RefineRecord>): void {
   const sourceId = doc.flags?.[SYSTEM_ID]?.['sourceId'] as string | undefined;
   if (sourceId && !target.has(sourceId)) target.set(sourceId, entry);
   if (doc.id && !target.has(doc.id)) target.set(doc.id, entry);
+  const legacyIds = doc.flags?.[SYSTEM_ID]?.['legacyItemIds'];
+  if (Array.isArray(legacyIds)) {
+    for (const id of legacyIds) {
+      if (typeof id === 'string' && id) aliases.push([id, entry]);
+    }
+  }
 }
 
 /** Populate the refine lookup from world items and every Item compendium. */
 export async function buildRefineIndex(): Promise<void> {
   const next = new Map<string, RefineRecord>();
+  const aliases: Array<[string, RefineRecord]> = [];
   const systemRefines = [`${SYSTEM_ID}.hol-player-refines`, `${SYSTEM_ID}.hol-gm-refines`];
   for (const id of systemRefines) {
     const pack = game.packs.get(id);
     if (!pack) continue;
     for (const doc of await pack.getDocuments()) {
       const item = doc as Item;
-      if (item.type === 'refine') register(item, next);
+      if (item.type === 'refine') register(item, next, aliases);
     }
   }
   for (const item of game.items) {
-    if (item.type === 'refine') register(item, next);
+    if (item.type === 'refine') register(item, next, aliases);
   }
   for (const pack of game.packs) {
     if (pack.documentName !== 'Item' || systemRefines.includes(pack.collection)) continue;
     for (const doc of await pack.getDocuments()) {
       const item = doc as Item;
-      if (item.type === 'refine') register(item, next);
+      if (item.type === 'refine') register(item, next, aliases);
     }
+  }
+  for (const [id, entry] of aliases) {
+    const existing = next.get(id);
+    if (existing && existing !== entry) throw new Error(`Conflicting legacy refine ID ${id}.`);
+    next.set(id, entry);
   }
   index.clear();
   for (const [id, entry] of next) index.set(id, entry);

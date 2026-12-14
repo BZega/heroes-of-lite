@@ -3,6 +3,7 @@ import { advanceStatusPhase, statusEffects, statusFlags } from '../effects/statu
 import { runNegativePhaseStart, runPositivePhaseStart } from './actions.ts';
 import { phaseState } from './phaseState.ts';
 import { withTurnLock } from './turnLock.ts';
+import { onPhaseStart } from './skillLifecycle.ts';
 import type { PhaseState } from './phaseState.ts';
 
 function requireGM(combat: Combat | null): asserts combat is Combat {
@@ -101,9 +102,11 @@ async function advanceUnitPhaseLocked(combat: Combat): Promise<void> {
 
   await combat.setFlag(SYSTEM_ID, 'phases', { ...next, blocked: true });
   for (const actor of members) await runPositivePhaseStart(actor);
+  const skillNotes = await onPhaseStart(combat, state.assignments, type);
   for (const actor of actors.values()) await advanceStatusPhase(actor, `phase:${type}`);
   for (const actor of members) await runNegativePhaseStart(actor, combat);
-  await ChatMessage.create({ content: `<p>Turn ${round}: <strong>${escapeHtml(type)}</strong> phase begins.</p>` });
+  const skills = skillNotes.length ? `<ul>${skillNotes.map(note => `<li>${escapeHtml(note)}</li>`).join('')}</ul>` : '';
+  await ChatMessage.create({ content: `<p>Turn ${round}: <strong>${escapeHtml(type)}</strong> phase begins.</p>${skills}` });
   await combat.setFlag(SYSTEM_ID, 'phases', { ...next, blocked: false });
 }
 

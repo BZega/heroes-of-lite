@@ -76,14 +76,12 @@ const buffEffectData = (
 /*  Tonics                                       */
 /* -------------------------------------------- */
 
-/** Re-drinking the same tonic must not stack, so it is keyed by its source item. */
 const tonicKey = (item: Item): string =>
   (item.flags?.[SYSTEM_ID]?.['sourceId'] as string | undefined) || item.name;
 
 /**
- * A tonic grants its bonus until the end of the map.
- * Each tonic is its own effect, so an Attack Tonic and a Speed Tonic stack,
- * while drinking the same tonic twice does not.
+ * A tonic grants its bonus until the end of the map, replacing the previous
+ * stat-boosting consumable.
  */
 export function tonicEffectData(item: Item): BuffEffectData | null {
   const changes = bonusChanges(item?.system?.temporaryStatBonuses, { statPath: 'system.temp' });
@@ -100,10 +98,9 @@ export async function applyTonic(actor: Actor, item: Item): Promise<boolean> {
   const data = tonicEffectData(item);
   if (!data) return false;
 
-  const key = tonicKey(item);
-  if (buffEffects(actor, BUFF_KINDS.tonic).some(effect => buffFlags(effect)?.key === key)) return false;
-
+  const previous = buffEffects(actor, BUFF_KINDS.tonic);
   await actor.createEmbeddedDocuments('ActiveEffect', [data]);
+  if (previous.length) await actor.deleteEmbeddedDocuments('ActiveEffect', previous.map(effect => effect.id));
   return true;
 }
 

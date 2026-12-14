@@ -89,6 +89,7 @@ declare global {
     readonly actor: Actor | null;
     static createDocuments(data: object[], operation?: Record<string, unknown>): Promise<Item[]>;
     static updateDocuments(data: object[], operation?: Record<string, unknown>): Promise<Item[]>;
+    static deleteDocuments(ids: string[], operation?: Record<string, unknown>): Promise<Item[]>;
     static implementation: {
       fromDropData(data: Record<string, any>): Promise<Item | null>;
     };

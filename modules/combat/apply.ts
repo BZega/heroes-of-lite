@@ -11,23 +11,40 @@ import type { CombatForecast, CombatResult, CombatSide, UnitProfile } from '../.
 export function tokenDistance(a: Token, b: Token): number {
   const grid = a?.scene?.grid ?? canvas?.grid;
   const size = grid?.size ?? 100;
-  const distancePerTile = grid?.distance ?? 1;
+  return measureTokenDistance(a.document, b.document, size);
+}
 
-  const ax = a.document.x / size;
-  const ay = a.document.y / size;
-  const bx = b.document.x / size;
-  const by = b.document.y / size;
+/** Distance on the tokens' scene, even when the GM is viewing a different scene. */
+export function tokenDocumentDistance(a: TokenDocument, b: TokenDocument): number {
+  if (!a.parent || !b.parent) throw new Error('Encounter tokens must belong to a scene to evaluate skill range.');
+  if (a.parent.id !== b.parent.id) return Number.POSITIVE_INFINITY;
+  const grid = a.parent.grid;
+  if (!grid || !Number.isFinite(grid.size) || grid.size <= 0) {
+    throw new Error('The scene grid is required to evaluate skill range.');
+  }
+  if ([a.x, a.y, a.width, a.height, b.x, b.y, b.width, b.height].some(value => !Number.isFinite(value))
+    || a.width <= 0 || a.height <= 0 || b.width <= 0 || b.height <= 0) {
+    throw new Error('Valid token positions and sizes are required to evaluate skill range.');
+  }
+  return measureTokenDistance(a, b, grid.size);
+}
+
+function measureTokenDistance(a: TokenDocument, b: TokenDocument, size: number): number {
+  const ax = a.x / size;
+  const ay = a.y / size;
+  const bx = b.x / size;
+  const by = b.y / size;
 
   // Fire Emblem measures in orthogonal steps, so use Manhattan distance between
   // the nearest occupied squares rather than Euclidean range.
-  const aw = a.document.width ?? 1;
-  const ah = a.document.height ?? 1;
-  const bw = b.document.width ?? 1;
-  const bh = b.document.height ?? 1;
+  const aw = a.width ?? 1;
+  const ah = a.height ?? 1;
+  const bw = b.width ?? 1;
+  const bh = b.height ?? 1;
 
   const dx = Math.max(0, Math.max(ax - (bx + bw - 1), bx - (ax + aw - 1)));
   const dy = Math.max(0, Math.max(ay - (by + bh - 1), by - (ay + ah - 1)));
-  return Math.round((dx + dy) * (distancePerTile / (grid?.distance ?? 1)));
+  return Math.round(dx + dy);
 }
 
 export interface ApplyCombatArgs {

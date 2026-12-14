@@ -18,7 +18,7 @@ const {
 const { aggregateStatuses } = await import('../modules/rules.ts');
 
 const {
-  bonusChanges, tonicEffectData, refineEffectData,
+  bonusChanges, tonicEffectData, applyTonic, refineEffectData,
   supportBonusFrom, supportEffectData, SUPPORT_BONUSES, MODE_ADD
 } = await import('../modules/effects/buffs.ts');
 
@@ -304,10 +304,18 @@ const tests = {
     assert.deepEqual(data.changes, [{ key: 'system.temp.atk', mode: MODE_ADD, value: 2 }]);
   },
 
-  'Two different tonics are separate effects, so they stack': () => {
-    const atk = tonicEffectData({ name: 'Attack Tonic', img: '', system: { temporaryStatBonuses: { atk: 2 } }, flags: {} });
-    const spd = tonicEffectData({ name: 'Speed Tonic', img: '', system: { temporaryStatBonuses: { spd: 2 } }, flags: {} });
-    assert.notEqual(atk.flags[SYSTEM_ID].buff.key, spd.flags[SYSTEM_ID].buff.key);
+  'A new stat-boosting consumable replaces the previous tonic': async () => {
+    const actor = new FakeActor();
+    const atk = { name: 'Attack Tonic', img: '', system: { temporaryStatBonuses: { atk: 2 } }, flags: {} };
+    const spd = { name: 'Speed Tonic', img: '', system: { temporaryStatBonuses: { spd: 2 } }, flags: {} };
+    await applyTonic(actor, atk);
+    await applyTonic(actor, spd);
+    assert.equal(actor.effects.length, 1);
+    assert.equal(actor.effects[0].name, 'Speed Tonic');
+    assert.deepEqual(actor.effects[0].changes, [{ key: 'system.temp.spd', mode: MODE_ADD, value: 2 }]);
+    await applyTonic(actor, spd);
+    assert.equal(actor.effects.length, 1);
+    assert.equal(actor.effects[0].name, 'Speed Tonic');
   },
 
   'A consumable with no stat bonuses makes no tonic effect': () => {

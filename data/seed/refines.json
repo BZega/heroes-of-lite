@@ -57,7 +57,7 @@
     "name": "Scalerending",
     "category": "basic",
     "costG": 400,
-    "appliesToWeaponGroups": ["sword", "lance", "axe", "dagger", "anima", "shiftingStone", "siege"],
+    "appliesToWeaponGroups": ["sword", "lance", "axe", "dagger", "anima", "shiftingStone"],
     "description": "Deals effective damage against units with the Scaled trait.",
     "tags": ["effective:scaled"]
   },
@@ -66,7 +66,7 @@
     "name": "Furflaying",
     "category": "basic",
     "costG": 400,
-    "appliesToWeaponGroups": ["sword", "lance", "axe", "dagger", "bow", "anima", "shiftingStone", "siege"],
+    "appliesToWeaponGroups": ["sword", "lance", "axe", "dagger", "bow", "anima", "shiftingStone"],
     "description": "Deals effective damage against units with the Furred trait.",
     "tags": ["effective:furred"]
   },
@@ -75,7 +75,7 @@
     "name": "Wingclipping",
     "category": "basic",
     "costG": 400,
-    "appliesToWeaponGroups": ["bow", "anima", "siege"],
+    "appliesToWeaponGroups": ["bow", "anima"],
     "description": "Deals effective damage against units with the Winged trait.",
     "tags": ["effective:winged"]
   },
@@ -84,7 +84,7 @@
     "name": "Fiendslaying",
     "category": "basic",
     "costG": 400,
-    "appliesToWeaponGroups": ["sword", "lance", "axe", "bow", "light", "siege"],
+    "appliesToWeaponGroups": ["sword", "lance", "axe", "bow", "light"],
     "description": "Deals effective damage against units with the Fiendish trait.",
     "tags": ["effective:fiendish"]
   },
@@ -503,6 +503,42 @@
     "appliesToWeaponGroups": ["shiftingStone"],
     "description": "User heals 7 HP when equipped with this weapon at the start of odd turns.",
     "tags": ["timing:turnStart", "effect:heal:7", "target:self", "condition:turnParity:odd", "requires:equipped"]
+  },
+  {
+    "id": "refine.siege.scalerending",
+    "name": "Scalerending",
+    "category": "gmOnly",
+    "costG": null,
+    "appliesToWeaponGroups": ["siege"],
+    "description": "Deals effective damage against units with the Scaled trait.",
+    "tags": ["effective:scaled"]
+  },
+  {
+    "id": "refine.siege.furflaying",
+    "name": "Furflaying",
+    "category": "gmOnly",
+    "costG": null,
+    "appliesToWeaponGroups": ["siege"],
+    "description": "Deals effective damage against units with the Furred trait.",
+    "tags": ["effective:furred"]
+  },
+  {
+    "id": "refine.siege.wingclipping",
+    "name": "Wingclipping",
+    "category": "gmOnly",
+    "costG": null,
+    "appliesToWeaponGroups": ["siege"],
+    "description": "Deals effective damage against units with the Winged trait.",
+    "tags": ["effective:winged"]
+  },
+  {
+    "id": "refine.siege.fiendslaying",
+    "name": "Fiendslaying",
+    "category": "gmOnly",
+    "costG": null,
+    "appliesToWeaponGroups": ["siege"],
+    "description": "Deals effective damage against units with the Fiendish trait.",
+    "tags": ["effective:fiendish"]
   },
   {
     "id": "refine.harmful",

@@ -5,18 +5,28 @@ Foundry's systems directory, including the generated `dist` directory. Rebuild a
 recopy it after changing TypeScript. Source archives do not include `dist`; they
 must be built before use. When updating an existing installation, stop Foundry
 first and preserve its `packs` directory: overwriting pack databases can destroy
-custom entries and change document IDs.
+custom entries and change document IDs. Add any new pack directories from the
+updated system without replacing existing pack databases.
 
 Compendium refresh
 
 When the active GM connects, the system refreshes its seeded weapons, skills,
 refines, consumables, and preset units from the bundled data. Existing seeded
-entries and their embedded items keep their IDs; their seeded data, names,
+entries and their embedded items normally keep their IDs; their seeded data, names,
 artwork, and category folders are reset. Custom compendium entries are not
 deleted, and custom items on preset units remain attached. World actors and
 items are not refreshed. Entries no longer present in the seed files are left
 in place. Back up any changes made directly to seeded entries before loading.
 Statuses and terrain have no bundled entries and are not changed.
+
+GM-only seeded skills and refines are moved from player packs into the restricted
+GM Skills and GM Refines packs. The migration preserves document IDs when
+possible and keeps older refine IDs working when a GM copy already exists.
+Compendium UUIDs change when items move, so links and macros using the old
+UUIDs may need repair. Back up the world and packs before the first refresh.
+Custom entries are not moved; relocate any custom GM-only entries manually.
+Siege-only slaying refines are in GM Refines; their player-legal equivalents
+remain in Player Refines for other weapon groups.
 
 The active GM must be connected for refresh to run. Errors appear in the GM's
 notifications and console. Compendium banners use Foundry's built-in icons.
@@ -87,11 +97,30 @@ The active GM can opt into encounter-specific unit types and phases:
 Existing phase-owned statuses must be cleared before starting custom phases
 and reapplied after the first phase starts. If a phase is interrupted, check
 and correct any partially applied effects, then use `/hol resume` before
-advancing. Wait also spends the whole action through the active GM. Attack and
-Wait are the only actions currently tracked; other actions, half actions,
-movement budgets, and phase-start skills are not yet automated. A failed
-combat or Wait after spending may require the GM to correct the combatant's
+advancing. Wait and supported self-use consumables also spend the whole action
+through the active GM. Attack, Wait, and these consumables are the only actions
+currently tracked; other actions, half actions, movement budgets, and
+most skills are not yet automated. A failed action after spending may
+require the GM to correct the combatant's
 `heroes-of-lite.wholeAction` flag before retrying.
+
+In configured phases, Transform/Untransform is processed by the active GM,
+only during the unit's phase, once per phase, and before Attack, Wait, or a
+supported consumable. It does not spend an action. Other action types are not
+tracked yet, so their ordering relative to transformation must still be
+enforced manually.
+
+Automated self-use consumables include healing, status cures, and stat-boosting
+tonics. A new tonic replaces any previous stat-boosting consumable. Utility
+items and non-self effects require manual resolution in configured phases;
+the system rejects those requests without spending the item or action. The GM
+can use Wait to spend the action and manually apply the item's use and effect.
+
+Configured phases automate Boon, Vigor, and Camaraderie before negative
+phase-start effects. For these skills, units of the same type are allies, as
+are units assigned to types named Player and Partner (case-insensitive). Only
+units in the encounter are considered. Combat Arts and the remaining skill
+lifecycle effects, including interactive strike choices, are not yet automated.
 
 Without custom phases, turn changes run the existing per-combatant bookkeeping,
 attacks are not action-limited, and Wait requires configured phases.

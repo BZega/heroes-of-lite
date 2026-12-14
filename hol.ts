@@ -10,7 +10,7 @@ import HolSkillSheet from './modules/sheets/holSkillSheet.ts';
 import HolActorSheet from './modules/sheets/holActorSheet.ts';
 import { SYSTEM_ID } from './modules/constants.ts';
 import { buildRefineIndex } from './modules/refineIndex.ts';
-import { refreshSeededItems, withUnlockedPacks } from './modules/compendium.ts';
+import { moveSeededItems, refreshSeededItems, withUnlockedPacks } from './modules/compendium.ts';
 import UnitData from './modules/data/unitData.ts';
 import { WeaponData, SkillData, RefineData, ConsumableData } from './modules/data/itemData.ts';
 import HeroesOfLiteActor from './modules/documents/holActor.ts';
@@ -161,7 +161,7 @@ async function loadSeedFile(fileName: string): Promise<Record<string, any>[]> {
 }
 
 async function loadAndValidateSeeds() {
-  for (const name of ['hol-weapons', 'hol-player-refines', 'hol-gm-refines', 'hol-consumables', 'hol-skills', 'hol-templates-actors']) {
+  for (const name of ['hol-weapons', 'hol-player-refines', 'hol-gm-refines', 'hol-consumables', 'hol-skills', 'hol-gm-skills', 'hol-templates-actors']) {
     getPack(name);
   }
   const [weapons, refines, consumables, skills, actors] = await Promise.all([
@@ -263,8 +263,6 @@ async function seedRefines(refines: Record<string, any>[]) {
   const gmPack = getPack('hol-gm-refines');
 
   await withUnlockedPacks([playerPack, gmPack], async () => {
-    const existingPlayerIds = new Set((await playerPack.getDocuments())
-      .map(doc => doc.flags?.[SYSTEM_ID]?.sourceId).filter(id => typeof id === 'string'));
     const toItemData = (refine: Record<string, any>) => ({
       id: refine.id,
       name: refine.name,
@@ -281,13 +279,10 @@ async function seedRefines(refines: Record<string, any>[]) {
       }
     });
 
-    const playerData = refines
-      .filter(refine => refine.category !== 'gmOnly' || existingPlayerIds.has(refine.id))
-      .map(toItemData);
-    const gmData = refines
-      .filter(refine => refine.category === 'gmOnly' && !existingPlayerIds.has(refine.id))
-      .map(toItemData);
+    const playerData = refines.filter(refine => refine.category !== 'gmOnly').map(toItemData);
+    const gmData = refines.filter(refine => refine.category === 'gmOnly').map(toItemData);
 
+    await moveSeededItems(playerPack, gmPack, new Set(gmData.map(refine => refine.id)));
     await refreshSeededItems(playerPack, playerData);
     await refreshSeededItems(gmPack, gmData);
     console.log(`HoL | Refreshed ${playerData.length} player and ${gmData.length} GM refines`);
@@ -321,10 +316,11 @@ async function seedConsumables(consumables: Record<string, any>[]) {
 }
 
 async function seedSkills(skills: Record<string, any>[]) {
-  const pack = getPack('hol-skills');
+  const playerPack = getPack('hol-skills');
+  const gmPack = getPack('hol-gm-skills');
 
-  await withUnlockedPacks([pack], async () => {
-    const itemData = skills.map(skill => ({
+  await withUnlockedPacks([playerPack, gmPack], async () => {
+    const toItemData = (skill: Record<string, any>) => ({
         id: skill.id,
         name: skill.name,
         type: 'skill',
@@ -341,9 +337,15 @@ async function seedSkills(skills: Record<string, any>[]) {
         },
         // `skillKey` is what prerequisite strings reference, so store it alongside the source id.
         flags: { skillKey: skill.id }
-      }));
-    await refreshSeededItems(pack, itemData);
-    console.log(`HoL | Refreshed ${itemData.length} skills`);
+      });
+    const isGMOnly = (skill: Record<string, any>): boolean =>
+      skill.prereq?.includes('gmOnly') || skill.tags?.includes('gmOnly');
+    const playerData = skills.filter(skill => !isGMOnly(skill)).map(toItemData);
+    const gmData = skills.filter(isGMOnly).map(toItemData);
+    await moveSeededItems(playerPack, gmPack, new Set(gmData.map(skill => skill.id)));
+    await refreshSeededItems(playerPack, playerData);
+    await refreshSeededItems(gmPack, gmData);
+    console.log(`HoL | Refreshed ${playerData.length} player and ${gmData.length} GM skills`);
   });
 }
 

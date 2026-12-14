@@ -5,7 +5,7 @@
 import { buildUnitProfile } from '../rules.ts';
 import { weaponTags } from '../refineIndex.ts';
 import { clearStatusesOnKO, cureStatuses } from '../effects/statuses.ts';
-import { applyTonic } from '../effects/buffs.ts';
+import { applyTonic, tonicEffectData } from '../effects/buffs.ts';
 import { tokenDistance } from './apply.ts';
 import { phaseRound } from './phaseState.ts';
 
@@ -13,6 +13,35 @@ const announce = (token: Token, flavor: string): Promise<ChatMessage> => ChatMes
   speaker: ChatMessage.getSpeaker({ token: token.document }),
   content: `<p class="hol-chat-line">${flavor}</p>`
 });
+
+const escapeText = (value: string): string => value
+  .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+  .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+
+const healingAmount = /(?:restores?|regains?) (?:all )?(\d+)?\s*(?:missing )?HP/i;
+const healingAll = /all (?:missing )?HP/i;
+const cureAll = /removes all statuses/i;
+const curePoison = /removes poisoned/i;
+
+/** Validate the self-use effects currently implemented before spending an action. */
+export function validateAutomatedConsumable(token: Token, itemId: string): void {
+  const actor = token.actor;
+  const item = actor?.items.get(itemId);
+  if (!actor || !item || item.type !== 'consumable'
+    || !Array.isArray(actor.system.inventory?.items) || !actor.system.inventory.items.includes(itemId)) {
+    throw new Error('That consumable is not in this unit\'s inventory.');
+  }
+  const uses = Number(item.system?.uses);
+  if (!Number.isInteger(uses) || uses <= 0) throw new Error(`${item.name} has no valid uses remaining.`);
+  if (typeof item.system?.range !== 'string' || item.system.range.trim().toLowerCase() !== 'self') {
+    throw new Error('Only self-use consumables are automated; resolve this item manually.');
+  }
+  const effect = typeof item.system.effect === 'string' ? item.system.effect : '';
+  if (!healingAmount.exec(effect)?.[1] && !healingAll.test(effect)
+    && !cureAll.test(effect) && !curePoison.test(effect) && !tonicEffectData(item)) {
+    throw new Error('This consumable effect is not automated; resolve it manually.');
+  }
+}
 
 /**
  * Spend one use of a consumable, applying healing, status cures and temporary
@@ -38,8 +67,8 @@ export async function useConsumable(token: Token, itemId: string, targetToken?: 
   const update: Record<string, unknown> = {};
   const effects: string[] = [];
 
-  const healMatch = /(?:restores?|regains?) (?:all )?(\d+)?\s*(?:missing )?HP/i.exec(details.effect ?? '');
-  const healsAll = /all (?:missing )?HP/i.test(details.effect ?? '');
+  const healMatch = healingAmount.exec(details.effect ?? '');
+  const healsAll = healingAll.test(details.effect ?? '');
   if (healsAll) {
     update['system.resources.hp.value'] = profile.totals.hp;
     effects.push('fully healed');
@@ -49,10 +78,10 @@ export async function useConsumable(token: Token, itemId: string, targetToken?: 
     effects.push(`restored ${healed - profile.currentHP} HP`);
   }
 
-  if (/removes all statuses/i.test(details.effect ?? '')) {
+  if (cureAll.test(details.effect ?? '')) {
     const cured = await cureStatuses(targetActor);
     effects.push(cured.length ? `cured ${cured.join(', ')}` : 'no statuses to cure');
-  } else if (/removes poisoned/i.test(details.effect ?? '')) {
+  } else if (curePoison.test(details.effect ?? '')) {
     const cured = await cureStatuses(targetActor, { keys: ['poisoned'] });
     effects.push(cured.length ? 'cured poison' : 'no poison to cure');
   }
@@ -66,7 +95,7 @@ export async function useConsumable(token: Token, itemId: string, targetToken?: 
   if (Object.keys(update).length) await targetActor.update(update);
   await item.update({ 'system.uses': uses - 1 });
 
-  await announce(token, `uses <strong>${item.name}</strong> on ${target.name}: ${effects.join('; ') || 'no mechanical effect'}. (${uses - 1} use${uses - 1 === 1 ? '' : 's'} left)`);
+  await announce(token, `uses <strong>${escapeText(item.name)}</strong> on ${escapeText(target.name)}: ${effects.join('; ') || 'no mechanical effect'}. (${uses - 1} use${uses - 1 === 1 ? '' : 's'} left)`);
 }
 
 /**
@@ -127,12 +156,11 @@ export async function useStaffEffect(token: Token, targetToken?: Token | null): 
 /** Untransforming retains Gauge until a phase is spent resting (rules p.11). */
 export async function toggleTransform(token: Token): Promise<void> {
   const actor = token.actor;
-  if (!actor) return;
+  if (!actor) throw new Error('The acting token has no unit.');
   const profile = buildUnitProfile(actor, { weaponTags });
 
   if (!profile.isShifter) {
-    ui.notifications?.warn('Only Strike, Talon and Breath users can transform.');
-    return;
+    throw new Error('Only Strike, Talon and Breath users can transform.');
   }
 
   const combat = game.combat;
@@ -141,8 +169,7 @@ export async function toggleTransform(token: Token): Promise<void> {
     combatant.token?.uuid === token.document.uuid
   );
   if (inCombat && actor.system.transformedThisPhase) {
-    ui.notifications?.warn('A unit can only transform or untransform once per phase.');
-    return;
+    throw new Error('A unit can only transform or untransform once per phase.');
   }
 
   const transforming = !profile.isTransformed;
