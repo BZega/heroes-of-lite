@@ -12,7 +12,8 @@
     "verified": "14.368"
   },
 
-  "esmodules": ["hol.ts"],
+  "esmodules": ["dist/hol.js"],
+  "socket": true,
   "scripts": [],
   "styles": ["hol.css"],
 
@@ -40,6 +41,7 @@
     {
       "name": "hol-templates-actors",
       "label": "Preset Units",
+      "banner": "icons/weapons/polearms/glaive-simple.webp",
       "path": "packs/hol-templates-actors",
       "type": "Actor",
       "ownership": { "PLAYER": "NONE", "ASSISTANT": "OWNER" }
@@ -47,6 +49,7 @@
     {
       "name": "hol-weapons",
       "label": "Weapons",
+      "banner": "icons/weapons/swords/greatsword-blue.webp",
       "path": "packs/hol-weapons",
       "type": "Item",
       "ownership": { "PLAYER": "OBSERVER", "ASSISTANT": "OWNER" }
@@ -54,6 +57,7 @@
     {
       "name": "hol-statuses",
       "label": "Statuses",
+      "banner": "icons/magic/symbols/chevron-elipse-circle-blue.webp",
       "path": "packs/hol-statuses",
       "type": "Item",
       "ownership": { "PLAYER": "OBSERVER", "ASSISTANT": "OWNER" }
@@ -62,6 +66,7 @@
     {
       "name": "hol-terrain",
       "label": "Terrain",
+      "banner": "icons/weapons/bows/bow-ornamental-carved-brown.webp",
       "path": "packs/hol-terrain",
       "type": "Item",
       "ownership": { "PLAYER": "OBSERVER", "ASSISTANT": "OWNER" }
@@ -69,6 +74,7 @@
     {
       "name": "hol-player-refines",
       "label": "Player Refines",
+      "banner": "icons/commodities/gems/gem-cluster-blue-white.webp",
       "path": "packs/hol-player-refines",
       "type": "Item",
       "ownership": { "PLAYER": "OBSERVER", "ASSISTANT": "OWNER" }
@@ -76,6 +82,7 @@
     {
       "name": "hol-gm-refines",
       "label": "GM Refines",
+      "banner": "icons/commodities/gems/gem-cluster-blue-white.webp",
       "path": "packs/hol-gm-refines",
       "type": "Item",
       "ownership": { "PLAYER": "NONE", "ASSISTANT": "OWNER" }
@@ -83,6 +90,7 @@
     {
       "name": "hol-consumables",
       "label": "Consumables",
+      "banner": "icons/consumables/potions/bottle-bulb-corked-labeled-blue.webp",
       "path": "packs/hol-consumables",
       "type": "Item",
       "ownership": { "PLAYER": "OBSERVER", "ASSISTANT": "OWNER" }
@@ -90,9 +98,18 @@
     {
       "name": "hol-skills",
       "label": "Skills",
+      "banner": "icons/magic/symbols/chevron-elipse-circle-blue.webp",
       "path": "packs/hol-skills",
       "type": "Item",
       "ownership": { "PLAYER": "OBSERVER", "ASSISTANT": "OWNER" }
+    }
+  ],
+  "packFolders": [
+    {
+      "name": "Heroes of Lite",
+      "sorting": "a",
+      "color": "#315a62",
+      "packs": ["hol-templates-actors", "hol-weapons", "hol-skills", "hol-consumables", "hol-player-refines", "hol-gm-refines", "hol-statuses", "hol-terrain"]
     }
   ],
   "readme": "README.md",

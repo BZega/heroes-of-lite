@@ -608,8 +608,10 @@ export default class HolActorSheet extends foundry.applications.api.HandlebarsAp
 
     static async _onAttackTarget(this: HolActorSheet): Promise<void> {
         const actor = this.document as Actor;
-        const controlled = (canvas?.tokens?.controlled ?? []).filter(token => token.actor?.uuid === actor.uuid);
-        const active = controlled.length ? controlled : actor.getActiveTokens().filter(token => token.actor?.uuid === actor.uuid);
+        const matchesActor = (token: Token): boolean =>
+            token.actor?.uuid === actor.uuid || (!actor.token && token.document.actorId === actor.id);
+        const controlled = (canvas?.tokens?.controlled ?? []).filter(matchesActor);
+        const active = controlled.length ? controlled : actor.getActiveTokens().filter(matchesActor);
         if (active.length !== 1) {
             ui.notifications?.warn('Select exactly one token for this character before attacking.');
             return;
@@ -619,8 +621,13 @@ export default class HolActorSheet extends foundry.applications.api.HandlebarsAp
             ui.notifications?.warn('Target exactly one enemy to attack.');
             return;
         }
-        const { default: HolCombatForecast } = await import('../combat/forecast.ts');
-        await HolCombatForecast.open(active[0], targets[0]);
+        try {
+            const { default: HolCombatForecast } = await import('../combat/forecast.ts');
+            await HolCombatForecast.open(active[0], targets[0]);
+        } catch (error) {
+            console.error('HoL | Failed to open combat forecast:', error);
+            ui.notifications?.error('Could not open the combat forecast. See the console for details.');
+        }
     }
 
     /** Open the sheet for an embedded item (weapon, consumable, skill) on this actor. */

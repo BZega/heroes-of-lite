@@ -8,7 +8,7 @@ import type { RefineRecord, RefineSlot } from '../types/hol.ts';
 const index = new Map<string, RefineRecord>();
 let built = false;
 
-function register(doc: Item): void {
+function register(doc: Item, target: Map<string, RefineRecord>): void {
   const entry: RefineRecord = {
     id: doc.id,
     name: doc.name,
@@ -18,23 +18,34 @@ function register(doc: Item): void {
     description: doc.system?.description ?? ''
   };
   const sourceId = doc.flags?.[SYSTEM_ID]?.['sourceId'] as string | undefined;
-  if (sourceId && !index.has(sourceId)) index.set(sourceId, entry);
-  if (doc.id && !index.has(doc.id)) index.set(doc.id, entry);
+  if (sourceId && !target.has(sourceId)) target.set(sourceId, entry);
+  if (doc.id && !target.has(doc.id)) target.set(doc.id, entry);
 }
 
 /** Populate the refine lookup from world items and every Item compendium. */
 export async function buildRefineIndex(): Promise<void> {
-  index.clear();
-  for (const item of game.items) {
-    if (item.type === 'refine') register(item);
-  }
-  for (const pack of game.packs) {
-    if (pack.documentName !== 'Item') continue;
+  const next = new Map<string, RefineRecord>();
+  const systemRefines = [`${SYSTEM_ID}.hol-player-refines`, `${SYSTEM_ID}.hol-gm-refines`];
+  for (const id of systemRefines) {
+    const pack = game.packs.get(id);
+    if (!pack) continue;
     for (const doc of await pack.getDocuments()) {
       const item = doc as Item;
-      if (item.type === 'refine') register(item);
+      if (item.type === 'refine') register(item, next);
     }
   }
+  for (const item of game.items) {
+    if (item.type === 'refine') register(item, next);
+  }
+  for (const pack of game.packs) {
+    if (pack.documentName !== 'Item' || systemRefines.includes(pack.collection)) continue;
+    for (const doc of await pack.getDocuments()) {
+      const item = doc as Item;
+      if (item.type === 'refine') register(item, next);
+    }
+  }
+  index.clear();
+  for (const [id, entry] of next) index.set(id, entry);
   built = true;
   console.log(`HoL | Indexed ${index.size} refine references`);
 }

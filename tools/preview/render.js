@@ -163,6 +163,12 @@ const HARNESS_CSS = `
     font-weight: 600;
   }
   .window-title { flex: 1; }
+  .window-header button {
+    border: 0;
+    background: transparent;
+    color: inherit;
+    cursor: pointer;
+  }
   .window-content { flex: 1; min-height: 0; }
   .fa-placeholder {
     display: inline-block;
@@ -185,7 +191,7 @@ const page = (win, body) => `<!DOCTYPE html>
   <header class="window-header">
     <span class="fa-placeholder">&#9670;</span>
     <span class="window-title">${win.title}</span>
-    <span class="fa-placeholder">&times;</span>
+    <button type="button" data-action="close" aria-label="Close">&times;</button>
   </header>
   <div class="window-content standard-form">
 ${body}
@@ -204,9 +210,17 @@ ${body}
     hpFill.style.backgroundColor = percent > 50 ? '#27824f' : percent > 25 ? '#c98a27' : '#b3362c';
   }
 
-  if (${Boolean(win.disabled)}) {
-    root.querySelectorAll('input, select, textarea').forEach(el => { el.disabled = true; });
+  if (${win.classes.includes('item-sheet')}) {
+    globalThis.foundry = { applications: {
+      api: { HandlebarsApplicationMixin: base => base },
+      sheets: { ItemSheetV2: class {} }
+    } };
+    const { default: HolItemSheetBase } = await import('/dist/modules/sheets/holItemSheetBase.js');
+    HolItemSheetBase.prototype._applyCompendiumLock.call({
+      element: root, document: { pack: ${win.disabled ? "'heroes-of-lite.hol-weapons'" : 'null'} }
+    });
   }
+  root.querySelector('[data-action="close"]').addEventListener('click', () => root.remove());
 
   document.documentElement.dataset.ready = 'true';
 </script>

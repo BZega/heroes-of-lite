@@ -87,12 +87,14 @@ declare global {
     system: any;
     readonly actor: Actor | null;
     static createDocuments(data: object[], operation?: Record<string, unknown>): Promise<Item[]>;
+    static updateDocuments(data: object[], operation?: Record<string, unknown>): Promise<Item[]>;
     static implementation: {
       fromDropData(data: Record<string, any>): Promise<Item | null>;
     };
   }
 
   class TokenDocument extends FoundryDocument {
+    readonly actorId: string | null;
     x: number;
     y: number;
     width: number;
@@ -168,6 +170,7 @@ declare global {
     readonly documentName: string;
     readonly locked: boolean;
     readonly index: Iterable<{ _id: string; name: string }>;
+    readonly folders: Iterable<FoundryDocument>;
     metadata: { id: string; packageName: string; name: string };
     getDocuments(): Promise<T[]>;
     getIndex(options?: { fields?: string[] }): Promise<Iterable<Record<string, any>>>;
@@ -211,6 +214,10 @@ declare global {
     users: { activeGM: GameUser | null };
     user: GameUser;
     settings: GameSettings;
+    socket: {
+      on(event: string, callback: (message: unknown) => void): void;
+      emit(event: string, message: unknown): void;
+    };
     keybindings: GameKeybindings;
     i18n: { localize(key: string): string; format(key: string, data?: Record<string, unknown>): string };
     system: { id: string; version: string };
@@ -365,6 +372,9 @@ declare global {
     }
 
     namespace documents {
+      class Folder extends FoundryDocument {
+        static createDocuments(data: object[], operation?: Record<string, unknown>): Promise<Folder[]>;
+      }
       const collections: {
         Actors: { registerSheet(scope: string, sheet: unknown, options: Record<string, unknown>): void };
         Items: { registerSheet(scope: string, sheet: unknown, options: Record<string, unknown>): void };

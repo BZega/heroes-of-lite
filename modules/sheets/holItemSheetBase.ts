@@ -59,11 +59,13 @@ export default class HolItemSheetBase extends foundry.applications.api.Handlebar
     }
   }
 
-  /** Compendium documents are not editable in place, so disable every control. */
+  /** Disable item editing without disabling the application window controls. */
   _applyCompendiumLock(): void {
     if (!this.document.pack) return;
     const html = this.element;
-    html.querySelectorAll<HTMLInputElement>('input, select, textarea, button[data-action]').forEach(el => {
+    html.querySelectorAll<HTMLInputElement>(
+      '.hol-sheet-inner input, .hol-sheet-inner select, .hol-sheet-inner textarea, .hol-sheet-inner button[data-action]'
+    ).forEach(el => {
       el.disabled = true;
     });
     html.classList.add('compendium-item-readonly');

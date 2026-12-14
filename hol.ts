@@ -10,6 +10,7 @@ import HolSkillSheet from './modules/sheets/holSkillSheet.ts';
 import HolActorSheet from './modules/sheets/holActorSheet.ts';
 import { SYSTEM_ID } from './modules/constants.ts';
 import { buildRefineIndex } from './modules/refineIndex.ts';
+import { refreshSeededItems, withUnlockedPacks } from './modules/compendium.ts';
 import UnitData from './modules/data/unitData.ts';
 import { WeaponData, SkillData, RefineData, ConsumableData } from './modules/data/itemData.ts';
 import HeroesOfLiteActor from './modules/documents/holActor.ts';
@@ -27,12 +28,15 @@ import {
   registerTurnAutomation
 } from './modules/automation/register.ts';
 
-/** Bump when seed data changes so existing worlds re-run the import. */
-const SEED_VERSION = 1;
-
 /** The inventory slots an actor template can reference. */
 const SEED_SLOTS = ['skills', 'weapons', 'items'] as const;
 type SeedSlot = typeof SEED_SLOTS[number];
+let refineIndexRefresh = Promise.resolve();
+
+function refreshRefineIndex(): Promise<void> {
+  refineIndexRefresh = refineIndexRefresh.then(buildRefineIndex, buildRefineIndex);
+  return refineIndexRefresh;
+}
 
 Hooks.once('init', function () {
   console.log('Heroes of Lite | Initializing system...');
@@ -102,30 +106,41 @@ Hooks.once('init', function () {
 Hooks.once('ready', async function () {
   console.log('Heroes of Lite | System ready!');
   registerApi();
+  game.socket.on(`system.${SYSTEM_ID}`, message => {
+    if (message !== 'compendiums-refreshed') return;
+    void refreshRefineIndex().catch(error => {
+      console.error('HoL | Could not refresh refine index:', error);
+      ui.notifications?.error('Heroes of Lite: could not refresh the refine index. See the console for details.');
+    });
+  });
 
   if (!game.user.isGM) {
-    await buildRefineIndex();
+    await refreshRefineIndex();
     return;
   }
 
   // Refines must be indexed before migration so weapon tags resolve during derivation.
-  await buildRefineIndex();
+  await refreshRefineIndex();
   await migrateIfNeeded();
 
-  if (game.settings.get(SYSTEM_ID, 'seedVersion') >= SEED_VERSION) return;
+  if (!game.users.activeGM?.isSelf) return;
 
   try {
-    await seedWeapons();
-    await seedRefines();
-    await seedConsumables();
-    await seedSkills();
-    await seedActorTemplates();
-    await game.settings.set(SYSTEM_ID, 'seedVersion', SEED_VERSION);
+    const seeds = await loadAndValidateSeeds();
+    await seedWeapons(seeds.weapons);
+    await seedRefines(seeds.refines);
+    await seedConsumables(seeds.consumables);
+    await seedSkills(seeds.skills);
+    await seedActorTemplates(seeds.actors);
   } catch (error) {
     console.error('HoL | Compendium seeding aborted:', error);
     ui.notifications?.error('Heroes of Lite: compendium seeding failed. See the console for details.');
   } finally {
-    await buildRefineIndex();
+    try {
+      await refreshRefineIndex();
+    } finally {
+      game.socket.emit(`system.${SYSTEM_ID}`, 'compendiums-refreshed');
+    }
   }
 });
 
@@ -133,7 +148,6 @@ Hooks.once('ready', async function () {
 /*  Seeding helpers                              */
 /* -------------------------------------------- */
 
-/**
 /** Fetch a JSON seed file bundled with the system. */
 async function loadSeedFile(fileName: string): Promise<Record<string, any>[]> {
   const path = `systems/${SYSTEM_ID}/data/seed/${fileName}`;
@@ -144,54 +158,83 @@ async function loadSeedFile(fileName: string): Promise<Record<string, any>[]> {
   return data;
 }
 
-/** Run a callback with the given packs temporarily unlocked, always restoring lock state. */
-async function withUnlockedPacks(packs: CompendiumCollection[], callback: () => Promise<void>): Promise<void> {
-  const previouslyLocked = packs.map(pack => pack.locked);
-  try {
-    for (const [index, pack] of packs.entries()) {
-      if (previouslyLocked[index]) await pack.configure({ locked: false });
-    }
-    await callback();
-  } finally {
-    for (const [index, pack] of packs.entries()) {
-      if (previouslyLocked[index]) await pack.configure({ locked: true });
+async function loadAndValidateSeeds() {
+  for (const name of ['hol-weapons', 'hol-player-refines', 'hol-gm-refines', 'hol-consumables', 'hol-skills', 'hol-templates-actors']) {
+    getPack(name);
+  }
+  const [weapons, refines, consumables, skills, actors] = await Promise.all([
+    loadSeedFile('weapons.json'), loadSeedFile('refines.json'), loadSeedFile('consumables.json'),
+    loadSeedFile('skills.json'), loadSeedFile('actor-templates.json')
+  ]);
+  for (const [name, entries] of Object.entries({ weapons, refines, consumables, skills, actors })) {
+    const ids = new Set<string>();
+    for (const entry of entries) {
+      if (typeof entry.id !== 'string' || !entry.id || typeof entry.name !== 'string' || !entry.name || ids.has(entry.id)) {
+        throw new Error(`Invalid or duplicate seed in ${name}.json: ${entry.id}`);
+      }
+      ids.add(entry.id);
     }
   }
+  for (const [name, entries, field] of [
+    ['weapons', weapons, 'weaponGroup'], ['refines', refines, 'category'], ['skills', skills, 'type']
+  ] as const) {
+    for (const entry of entries) {
+      if (typeof entry[field] !== 'string' || !entry[field]) throw new Error(`Missing ${field} in ${name}: ${entry.id}`);
+    }
+  }
+  const available = {
+    weapons: new Set(weapons.map(entry => entry.id)),
+    skills: new Set(skills.map(entry => entry.id)),
+    items: new Set(consumables.map(entry => entry.id))
+  };
+  for (const actor of actors) {
+    const refs = actor._seedRefs ?? {};
+    for (const slot of SEED_SLOTS) {
+      if (refs[slot] !== undefined && !Array.isArray(refs[slot])) throw new Error(`Invalid ${slot} references on ${actor.id}.`);
+      for (const id of refs[slot] ?? []) {
+        if (typeof id !== 'string' || !available[slot].has(id)) throw new Error(`Missing ${slot} reference ${id} on ${actor.id}.`);
+      }
+    }
+    if (refs.equipped && !refs.weapons?.includes(refs.equipped)) throw new Error(`Invalid equipped weapon on ${actor.id}.`);
+  }
+  return { weapons, refines, consumables, skills, actors };
 }
 
-/** Collect the `sourceId` flags already present in a pack. */
-async function getSeededIds(pack: CompendiumCollection): Promise<Set<string>> {
-  const documents = await pack.getDocuments();
-  return new Set(
-    documents
-      .map(doc => doc.flags?.[SYSTEM_ID]?.['sourceId'] as string | undefined)
-      .filter((id): id is string => !!id)
-  );
-}
-
-/** Resolve a pack and log a warning if it is missing. */
-function getPack(name: string): CompendiumCollection | null {
+/** Resolve a required system pack. */
+function getPack(name: string): CompendiumCollection {
   const pack = game.packs.get(`${SYSTEM_ID}.${name}`);
-  if (!pack) console.warn(`HoL | ${name} compendium pack not found`);
-  return pack ?? null;
+  if (!pack) throw new Error(`Heroes of Lite compendium ${name} was not found.`);
+  return pack;
 }
+
+const titleCase = (value: string): string => value
+  .replace(/([a-z])([A-Z])/g, '$1 $2')
+  .replace(/^./, char => char.toUpperCase());
+
+const weaponArtwork: Record<string, string> = {
+  sword: 'icons/weapons/swords/greatsword-blue.webp',
+  lance: 'icons/weapons/polearms/glaive-simple.webp',
+  axe: 'icons/weapons/axes/axe-battle-black.webp',
+  bow: 'icons/weapons/bows/bow-ornamental-carved-brown.webp'
+};
+const magicArtwork = 'icons/magic/symbols/chevron-elipse-circle-blue.webp';
+const refineArtwork = 'icons/commodities/gems/gem-cluster-blue-white.webp';
+const consumableArtwork = 'icons/consumables/potions/bottle-bulb-corked-labeled-blue.webp';
 
 /* -------------------------------------------- */
 /*  Seeders                                      */
 /* -------------------------------------------- */
 
-async function seedWeapons() {
+async function seedWeapons(weapons: Record<string, any>[]) {
   const pack = getPack('hol-weapons');
-  if (!pack) return;
 
   await withUnlockedPacks([pack], async () => {
-    const weapons = await loadSeedFile('weapons.json');
-    const existingIds = await getSeededIds(pack);
-    const itemData = weapons
-      .filter(weapon => !existingIds.has(weapon.id))
-      .map(weapon => ({
+    const itemData = weapons.map(weapon => ({
+        id: weapon.id,
         name: weapon.name,
         type: 'weapon',
+        img: weaponArtwork[weapon.weaponGroup] ?? magicArtwork,
+        folderName: titleCase(weapon.weaponGroup),
         system: {
           weaponGroup: weapon.weaponGroup,
           damageType: weapon.damageType,
@@ -201,29 +244,24 @@ async function seedWeapons() {
           innateAttributes: weapon.innateAttributes ?? [],
           attributeRules: weapon.attributeRules,
           refines: [{ id: '', name: '' }, { id: '', name: '' }]
-        },
-        flags: { [SYSTEM_ID]: { sourceId: weapon.id } }
+        }
       }));
-
-    if (!itemData.length) return;
-    await Item.createDocuments(itemData, { pack: pack.collection });
-    console.log(`HoL | Seeded ${itemData.length} weapons`);
+    await refreshSeededItems(pack, itemData);
+    console.log(`HoL | Refreshed ${itemData.length} weapons`);
   });
 }
 
-async function seedRefines() {
+async function seedRefines(refines: Record<string, any>[]) {
   const playerPack = getPack('hol-player-refines');
   const gmPack = getPack('hol-gm-refines');
-  if (!playerPack || !gmPack) return;
 
   await withUnlockedPacks([playerPack, gmPack], async () => {
-    const refines = await loadSeedFile('refines.json');
-    const existingPlayerIds = await getSeededIds(playerPack);
-    const existingGMIds = await getSeededIds(gmPack);
-
     const toItemData = (refine: Record<string, any>) => ({
+      id: refine.id,
       name: refine.name,
       type: 'refine',
+      img: refineArtwork,
+      folderName: titleCase(refine.category),
       system: {
         category: refine.category,
         costG: refine.costG,
@@ -231,35 +269,34 @@ async function seedRefines() {
         description: refine.description,
         statBonuses: refine.statBonuses ?? {},
         tags: refine.tags ?? []
-      },
-      flags: { [SYSTEM_ID]: { sourceId: refine.id } }
+      }
     });
 
     const playerData = refines
-      .filter(refine => refine.category !== 'gmOnly' && !existingPlayerIds.has(refine.id))
+      .filter(refine => refine.category !== 'gmOnly')
       .map(toItemData);
     const gmData = refines
-      .filter(refine => refine.category === 'gmOnly' && !existingGMIds.has(refine.id))
+      .filter(refine => refine.category === 'gmOnly')
       .map(toItemData);
 
-    if (playerData.length) await Item.createDocuments(playerData, { pack: playerPack.collection });
-    if (gmData.length) await Item.createDocuments(gmData, { pack: gmPack.collection });
-    console.log(`HoL | Seeded ${playerData.length} player and ${gmData.length} GM refines`);
+    await refreshSeededItems(playerPack, playerData);
+    await refreshSeededItems(gmPack, gmData);
+    console.log(`HoL | Refreshed ${playerData.length} player and ${gmData.length} GM refines`);
   });
 }
 
-async function seedConsumables() {
+async function seedConsumables(consumables: Record<string, any>[]) {
   const pack = getPack('hol-consumables');
-  if (!pack) return;
 
   await withUnlockedPacks([pack], async () => {
-    const consumables = await loadSeedFile('consumables.json');
-    const existingIds = await getSeededIds(pack);
-    const itemData = consumables
-      .filter(consumable => !existingIds.has(consumable.id))
-      .map(consumable => ({
+    const itemData = consumables.map(consumable => ({
+        id: consumable.id,
         name: consumable.name,
         type: 'consumable',
+        img: consumableArtwork,
+        folderName: consumable.tags?.includes('healing') ? 'Healing'
+          : consumable.tags?.includes('status-cure') ? 'Status Cures'
+          : consumable.tags?.includes('stat-boost') ? 'Tonics' : 'Utility',
         system: {
           range: consumable.range,
           uses: consumable.uses,
@@ -267,28 +304,23 @@ async function seedConsumables() {
           effect: consumable.effect,
           temporaryStatBonuses: consumable.temporaryStatBonuses ?? {},
           tags: consumable.tags ?? []
-        },
-        flags: { [SYSTEM_ID]: { sourceId: consumable.id } }
+        }
       }));
-
-    if (!itemData.length) return;
-    await Item.createDocuments(itemData, { pack: pack.collection });
-    console.log(`HoL | Seeded ${itemData.length} consumables`);
+    await refreshSeededItems(pack, itemData);
+    console.log(`HoL | Refreshed ${itemData.length} consumables`);
   });
 }
 
-async function seedSkills() {
+async function seedSkills(skills: Record<string, any>[]) {
   const pack = getPack('hol-skills');
-  if (!pack) return;
 
   await withUnlockedPacks([pack], async () => {
-    const skills = await loadSeedFile('skills.json');
-    const existingIds = await getSeededIds(pack);
-    const itemData = skills
-      .filter(skill => !existingIds.has(skill.id))
-      .map(skill => ({
+    const itemData = skills.map(skill => ({
+        id: skill.id,
         name: skill.name,
         type: 'skill',
+        img: magicArtwork,
+        folderName: titleCase(skill.type),
         system: {
           type: skill.type,
           typeGroup: skill.typeGroup,
@@ -299,28 +331,21 @@ async function seedSkills() {
           tags: skill.tags ?? []
         },
         // `skillKey` is what prerequisite strings reference, so store it alongside the source id.
-        flags: { [SYSTEM_ID]: { sourceId: skill.id, skillKey: skill.id } }
+        flags: { skillKey: skill.id }
       }));
-
-    if (!itemData.length) return;
-    await Item.createDocuments(itemData, { pack: pack.collection });
-    console.log(`HoL | Seeded ${itemData.length} skills`);
+    await refreshSeededItems(pack, itemData);
+    console.log(`HoL | Refreshed ${itemData.length} skills`);
   });
 }
 
 /**
- * Build a one-time lookup of every Item reachable by its `sourceId` flag.
- * Scanning each pack once avoids re-reading every compendium per reference.
+ * Resolve template references from this system's freshly refreshed item packs.
  * @returns {Promise<Map<string, Item>>}
  */
 async function buildItemSourceIndex() {
   const index = new Map();
-  for (const item of game.items) {
-    const sourceId = item.flags?.[SYSTEM_ID]?.sourceId;
-    if (sourceId && !index.has(sourceId)) index.set(sourceId, item);
-  }
   for (const pack of game.packs) {
-    if (pack.documentName !== 'Item') continue;
+    if (pack.documentName !== 'Item' || !pack.collection.startsWith(`${SYSTEM_ID}.`)) continue;
     for (const doc of await pack.getDocuments()) {
       const sourceId = doc.flags?.[SYSTEM_ID]?.sourceId;
       if (sourceId && !index.has(sourceId)) index.set(sourceId, doc);
@@ -330,69 +355,87 @@ async function buildItemSourceIndex() {
 }
 
 /**
- * Seed actor templates. Compendium-id references in `_seedRefs` are resolved into
- * embedded items, then the actor's inventory/skills arrays are rewritten to point
- * at the generated embedded item ids.
+ * Refresh actor templates and their seeded embedded items while preserving their IDs.
  */
-async function seedActorTemplates() {
+async function seedActorTemplates(templates: Record<string, any>[]) {
   const pack = getPack('hol-templates-actors');
-  if (!pack) return;
 
   await withUnlockedPacks([pack], async () => {
-    const templates = await loadSeedFile('actor-templates.json');
     const existingActors = await pack.getDocuments();
-    const existingIds = new Set(existingActors.map(actor => actor.flags?.[SYSTEM_ID]?.sourceId));
-    const pending = templates.filter(template => !existingIds.has(template.id));
-    if (!pending.length) return;
-
     const itemIndex = await buildItemSourceIndex();
 
-    for (const template of pending) {
+    for (const template of templates) {
       const refs = template['_seedRefs'] ?? {};
       const equippedSourceId: string = refs.equipped ?? '';
-      const itemsToEmbed: Record<string, any>[] = [];
-      const refToSlot: { sourceId: string; slot: SeedSlot }[] = [];
-
+      const entries: { sourceId: string; slot: SeedSlot; source: Item }[] = [];
       for (const slot of SEED_SLOTS) {
         for (const sourceId of (refs[slot] ?? []) as string[]) {
           const source = itemIndex.get(sourceId);
-          if (!source) {
-            console.warn(`HoL | Actor template ${template.id}: ${slot} reference not found - ${sourceId}`);
-            continue;
-          }
-          itemsToEmbed.push(source.toObject());
-          refToSlot.push({ sourceId, slot });
+          if (!source) throw new Error(`Actor template ${template.id}: missing ${slot} reference ${sourceId}.`);
+          entries.push({ sourceId, slot, source });
         }
       }
 
-      const [created] = await Actor.createDocuments([{
-        name: template.name,
-        type: template.type ?? 'unit',
-        system: template.system,
-        items: itemsToEmbed,
-        flags: { [SYSTEM_ID]: { sourceId: template.id, notes: template['_notes'] ?? '' } }
-      }], { pack: pack.collection });
-      if (!created) continue;
+      const matches = existingActors.filter(actor => actor.flags?.[SYSTEM_ID]?.sourceId === template.id);
+      if (matches.length > 1) throw new Error(`Duplicate actor template ${template.id} in ${pack.collection}.`);
+      let actor = matches[0] as Actor | undefined;
+      if (!actor) {
+        [actor] = await Actor.createDocuments([{
+          name: template.name,
+          img: weaponArtwork.sword,
+          type: template.type ?? 'unit',
+          system: template.system,
+          flags: { [SYSTEM_ID]: { sourceId: template.id, notes: template['_notes'] ?? '' } }
+        }], { pack: pack.collection });
+        if (!actor) throw new Error(`Could not create actor template ${template.id}.`);
+      }
 
       const slots: Record<SeedSlot, string[]> = { skills: [], weapons: [], items: [] };
       let equipped = '';
-      const embedded = Array.from(created.items);
-
-      refToSlot.forEach((ref, index) => {
-        const embeddedItem = embedded[index];
-        if (!embeddedItem) return;
-        slots[ref.slot].push(embeddedItem.id);
-        if (ref.sourceId === equippedSourceId) equipped = embeddedItem.id;
-      });
-
-      await created.update({
-        'system.skills': slots.skills,
-        'system.inventory.weapons': slots.weapons,
-        'system.inventory.items': slots.items,
-        'system.inventory.equipped': equipped
-      });
+      for (const entry of entries) {
+        const matches = actor.items.filter(item => item.flags?.[SYSTEM_ID]?.sourceId === entry.sourceId);
+        if (matches.length > 1) throw new Error(`Duplicate embedded seed ${entry.sourceId} on ${template.name}.`);
+        let embedded = matches[0];
+        const source = entry.source.toObject();
+        if (embedded) {
+          await embedded.update({
+            name: source.name, img: source.img, system: source.system,
+            flags: { ...embedded.flags, [SYSTEM_ID]: { ...embedded.flags?.[SYSTEM_ID], ...source.flags?.[SYSTEM_ID] } }
+          }, { diff: false, recursive: false });
+        } else {
+          delete source._id;
+          source.folder = null;
+          [embedded] = await actor.createEmbeddedDocuments('Item', [source]);
+          if (!embedded) throw new Error(`Could not embed ${entry.sourceId} on ${template.name}.`);
+        }
+        slots[entry.slot].push(embedded.id);
+        if (entry.sourceId === equippedSourceId) equipped = embedded.id;
+      }
+      const expectedSources = new Set(entries.map(entry => entry.sourceId));
+      for (const slot of SEED_SLOTS) {
+        const previous: (string | null)[] = slot === 'skills' ? actor.system.skills ?? [] : actor.system.inventory?.[slot] ?? [];
+        for (const id of previous) {
+          if (!id) continue;
+          const item = actor.items.get(id);
+          const sourceId = item?.flags?.[SYSTEM_ID]?.sourceId;
+          if (item && !expectedSources.has(String(sourceId)) && !slots[slot].includes(id)) slots[slot].push(id);
+        }
+      }
+      await actor.update({
+        name: template.name,
+        img: weaponArtwork.sword,
+        system: {
+          ...template.system,
+          skills: slots.skills,
+          inventory: { weapons: slots.weapons, items: slots.items, equipped }
+        },
+        flags: {
+          ...actor.flags,
+          [SYSTEM_ID]: { ...actor.flags?.[SYSTEM_ID], sourceId: template.id, notes: template['_notes'] ?? '' }
+        }
+      }, { diff: false, recursive: false });
     }
 
-    console.log(`HoL | Seeded ${pending.length} actor templates`);
+    console.log(`HoL | Refreshed ${templates.length} actor templates`);
   });
 }

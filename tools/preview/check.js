@@ -171,6 +171,37 @@ async function run() {
         }
       }
 
+      if (win.disabled) {
+        const fields = page.locator('.hol-sheet-inner input, .hol-sheet-inner select, .hol-sheet-inner textarea');
+        if (!(await fields.count()) || await fields.evaluateAll(elements => elements.some(el => !el.disabled))) {
+          failures.push(`${win.slug}: compendium fields are not read-only`);
+        }
+        const actionDisabled = await page.evaluate(async () => {
+          const root = document.querySelector('.hol-sheet');
+          const action = document.createElement('button');
+          action.dataset.action = 'edit';
+          root.querySelector('.hol-sheet-inner').append(action);
+          const { default: HolItemSheetBase } = await import('/dist/modules/sheets/holItemSheetBase.js');
+          HolItemSheetBase.prototype._applyCompendiumLock.call({
+            element: root, document: { pack: 'heroes-of-lite.hol-weapons' }
+          });
+          const disabled = action.disabled;
+          action.remove();
+          return disabled;
+        });
+        if (!actionDisabled) failures.push(`${win.slug}: compendium edit action is enabled`);
+        const close = page.locator('.window-header button[data-action="close"]');
+        if (await close.isDisabled()) {
+          failures.push(`${win.slug}: close button is disabled`);
+        } else {
+          await close.click();
+          if (await page.locator('.hol-sheet').count()) failures.push(`${win.slug}: close button did not close the window`);
+        }
+      } else if (win.classes.includes('item-sheet')) {
+        const editableField = page.locator('.hol-sheet-inner input:not([disabled]), .hol-sheet-inner select:not([disabled]), .hol-sheet-inner textarea:not([disabled])');
+        if (!(await editableField.count())) failures.push(`${win.slug}: editable item fields are disabled`);
+      }
+
       await page.close();
     }
   } finally {

@@ -60,6 +60,7 @@ const manifest = JSON.parse(await readFile(path.join(root, 'system.json'), 'utf8
 const sourceOf = file => file.replace(/^dist\//, '').replace(/\.js$/, '.ts');
 
 for (const file of manifest.esmodules ?? []) {
+  if (!file.endsWith('.js')) failures.push(`system.json esmodule must be compiled JavaScript: ${file}`);
   if (!await exists(sourceOf(file))) failures.push(`system.json esmodule has no source: ${file} (expected ${sourceOf(file)})`);
 }
 for (const file of [...manifest.styles ?? [], ...manifest.scripts ?? []]) {

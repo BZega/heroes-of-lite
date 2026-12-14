@@ -1,3 +1,27 @@
+Installation from a local copy
+
+Run `npm install` and `npm run build` in the repository, then copy the system into
+Foundry's systems directory, including the generated `dist` directory. Rebuild and
+recopy it after changing TypeScript. Source archives do not include `dist`; they
+must be built before use.
+
+Compendium refresh
+
+When the active GM connects, the system refreshes its seeded weapons, skills,
+refines, consumables, and preset units from the bundled data. Existing seeded
+entries and their embedded items keep their IDs; their seeded data, names,
+artwork, and category folders are reset. Custom compendium entries are not
+deleted, and custom items on preset units remain attached. World actors and
+items are not refreshed. Entries no longer present in the seed files are left
+in place. Back up any changes made directly to seeded entries before loading.
+Statuses and terrain have no bundled entries and are not changed.
+
+The active GM must be connected for refresh to run. Errors appear in the GM's
+notifications and console. Compendium banners use Foundry's built-in icons.
+The top-level Heroes of Lite pack folder is applied by Foundry when the system
+is first added to a world; existing worlds may need their packs moved into a
+folder manually. The category folders inside seeded packs are created on refresh.
+
 One-time scene setup
 Tag terrain. Open the scene, go to the Regions layer, draw a region over the forest/water/wall/etc., select it, then click the Tag Terrain tool (mountain-sun icon, GM only). Pick a terrain type from the dialog. Terrain is read from regions — untagged map art does nothing.
 Drop tokens for your units. Set each token's Disposition (Friendly/Hostile/Neutral) correctly; the phase system keys status countdown off disposition, not off who owns the token.

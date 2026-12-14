@@ -11,7 +11,16 @@ import assert from 'node:assert/strict';
 // Minimal globals the sheet module touches at import/definition time.
 globalThis.foundry = {
   applications: {
-    api: { HandlebarsApplicationMixin: Base => Base },
+    api: {
+      HandlebarsApplicationMixin: Base => Base,
+      ApplicationV2: class {
+        async render() {
+          if (globalThis.failForecastRender) throw new Error('test render failure');
+          globalThis.renderedForecast = { app: this, context: await this._prepareContext() };
+          return this;
+        }
+      }
+    },
     sheets: { ActorSheetV2: class { async _prepareContext() { return {}; } } }
   },
   utils: { deepClone: value => structuredClone(value) }
@@ -62,6 +71,54 @@ const weapon = (id, might, weaponGroup = 'sword') => ({
 });
 
 const tests = {
+  'Equipped weapon action opens the forecast for a controlled unlinked token': async () => {
+    const sheet = sheetFor({});
+    const actor = sheet.document;
+    Object.assign(actor, { id: 'hero', uuid: 'Actor.hero', token: null, isOwner: true, getActiveTokens: () => [] });
+    const synthetic = sheetFor({}).document;
+    Object.assign(synthetic, { id: 'hero', uuid: 'Scene.scene.Token.hero.Actor.hero', isOwner: true });
+    const enemy = sheetFor({}).document;
+    Object.assign(enemy, { id: 'enemy', uuid: 'Actor.enemy' });
+    const token = (id, tokenActor, actorId, x) => ({
+      id, name: id, actor: tokenActor,
+      document: { actorId, x, y: 0, width: 1, height: 1, texture: {} }
+    });
+    const attacker = token('hero-token', synthetic, 'hero', 0);
+    const defender = token('enemy-token', enemy, 'enemy', 100);
+    globalThis.canvas = { tokens: { controlled: [attacker] }, grid: { size: 100, distance: 1 } };
+    game.user.targets = new Set([defender]);
+    const errors = [];
+    globalThis.ui = { notifications: { warn: message => errors.push(message), error: message => errors.push(message) } };
+    globalThis.renderedForecast = null;
+    await HolActorSheet.DEFAULT_OPTIONS.actions.attackTarget.call(sheet);
+    assert.deepEqual(errors, []);
+    assert.equal(globalThis.renderedForecast.app.attackerToken, attacker);
+    assert.equal(globalThis.renderedForecast.app.defenderToken, defender);
+    assert.equal(globalThis.renderedForecast.context.distance, 1);
+  },
+
+  'The attack action reports forecast rendering errors': async () => {
+    const sheet = sheetFor({});
+    const actor = sheet.document;
+    Object.assign(actor, { id: 'hero', uuid: 'Actor.hero', token: null, isOwner: true, getActiveTokens: () => [] });
+    const attacker = { id: 'a', actor, document: { actorId: 'hero' } };
+    const defender = { id: 'b', actor: {}, document: {} };
+    globalThis.canvas = { tokens: { controlled: [attacker] } };
+    game.user.targets = new Set([defender]);
+    const errors = [];
+    globalThis.ui = { notifications: { warn: message => errors.push(message), error: message => errors.push(message) } };
+    globalThis.failForecastRender = true;
+    const originalError = console.error;
+    console.error = () => {};
+    try {
+      await HolActorSheet.DEFAULT_OPTIONS.actions.attackTarget.call(sheet);
+    } finally {
+      globalThis.failForecastRender = false;
+      console.error = originalError;
+    }
+    assert.match(errors[0], /Could not open the combat forecast/);
+  },
+
   'Dropping a level-gated skill below its required level warns and does not assign it': async () => {
     const sheet = sheetFor({ level: 9 });
     const warnings = [];
