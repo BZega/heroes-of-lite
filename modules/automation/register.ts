@@ -8,7 +8,7 @@ import HolActionMenu from '../combat/actionMenu.ts';
 import HolCombatForecast from '../combat/forecast.ts';
 import { runPhaseStart } from '../combat/actions.ts';
 import { advanceStatusPhase } from '../effects/statuses.ts';
-import { clearTonics } from '../effects/buffs.ts';
+import { clearPhaseSkillBuffs, clearTonics } from '../effects/buffs.ts';
 import { inferWeaponGroup, MAGICAL_WEAPON_GROUPS } from '../data/common.ts';
 import { promptRegionTerrain, reportMovement, syncSceneTerrain } from './terrain.ts';
 import { phaseState } from '../combat/phaseState.ts';
@@ -222,6 +222,7 @@ async function endOfMapCleanup(combat: Combat): Promise<void> {
     seen.add(actor.id);
 
     await clearTonics(actor);
+    await clearPhaseSkillBuffs(actor, combat.id);
     if (actor.system.charge) await actor.update({ 'system.charge': 0 });
   }
 }

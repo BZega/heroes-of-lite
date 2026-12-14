@@ -55,7 +55,7 @@
                 <span>{{defender.hp}} / {{defender.maxHp}}</span>
             </div>
             <div class="forecast-stats">
-                <div class="forecast-stat"><label>Dmg</label><span class="big">{{#if defender.canAct}}{{defender.damage}}{{else}}&mdash;{{/if}}</span></div>
+                <div class="forecast-stat"><label>Dmg</label><span class="big">{{#if defender.canAct}}{{defender.damage}}{{#if (eq defender.attackCount 2)}} &times;2{{/if}}{{#if (eq defender.attackCount 4)}} &times;4{{/if}}{{else}}&mdash;{{/if}}</span></div>
                 <div class="forecast-stat"><label>Hit</label><span>{{#if defender.canAct}}{{defender.hitChance}}{{else}}&mdash;{{/if}}</span></div>
                 <div class="forecast-stat"><label>Crit</label><span>{{#if defender.canAct}}{{defender.critChance}}{{else}}&mdash;{{/if}}</span></div>
             </div>
@@ -91,11 +91,20 @@
         <div class="forecast-weapon-picker">
             <label>Weapon</label>
             <select class="forecast-weapon-select">
+                {{#unless hasSelectedWeapon}}<option value="" selected disabled>Choose a proficient weapon</option>{{/unless}}
                 {{#each weapons}}
                 <option value="{{this.id}}" {{#if this.equipped}}selected{{/if}}>{{this.name}}</option>
                 {{/each}}
             </select>
         </div>
+        {{#if strategies.length}}
+        <div class="forecast-strategies">
+            <label>Strategies ({{charge}} Charge)</label>
+            {{#each strategies}}
+            <label><input type="checkbox" data-strategy="{{this.key}}" {{#if this.selected}}checked{{/if}}> {{this.name}} ({{this.cost}} Charge)</label>
+            {{/each}}
+        </div>
+        {{/if}}
         <p class="hol-hint">{{rangeHint}}</p>
         <div class="forecast-buttons">
             <button type="button" class="hol-button" data-action="cancel">Cancel</button>

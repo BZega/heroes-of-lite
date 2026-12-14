@@ -7,6 +7,7 @@ import assert from 'node:assert/strict';
 import { buildForecast, resolveCombat, accuracyMode, rollChance, requiredRoll, effectiveMultiplier } from '../modules/combat/engine.ts';
 import { diceNeeded, rollDicePool } from '../modules/combat/apply.ts';
 import { triangleRelation } from '../modules/rules.ts';
+import { validateCombatStrategies } from '../modules/combat/strategies.ts';
 
 /** Minimal stand-in for `buildUnitProfile` output. */
 function profile({
@@ -43,6 +44,51 @@ const fixedRolls = values => {
 };
 
 const tests = {
+  'Multiple selected Strategies share the available Charge': () => {
+    const attacker = profile({ skillList: [
+      skill('Gamble', ['combatArt'], { type: 'strategy' }),
+      skill('Deep Bite', ['combatArt'], { type: 'strategy' })
+    ] });
+    attacker.derived.charge = 2;
+    assert.throws(() => validateCombatStrategies(attacker, ['gamble', 'deep-bite']), /Not enough Charge/);
+    attacker.derived.charge = 3;
+    assert.deepEqual(validateCombatStrategies(attacker, ['gamble', 'deep-bite']),
+      { strategies: ['gamble', 'deep-bite'], cost: 3 });
+  },
+
+  'Gamble only hits on critical rolls and updates the forecast': () => {
+    const attacker = profile({ hit: 2, spd: 5 });
+    const defender = profile({ avoid: 5, critAvoid: 20, group: null, hp: 100 });
+    const forecast = buildForecast({ attacker, defender, context: { attackerStrategies: ['gamble'] } });
+    assert.equal(forecast.attacker.hit, 7);
+    assert.equal(forecast.attacker.hitChance, forecast.attacker.critChance);
+    assert.ok(forecast.attacker.activeSkills.includes('Gamble'));
+    const state = { attacker: { hp: 30, maxHp: 30 }, defender: { hp: 100, maxHp: 100 } };
+    const miss = resolveCombat(forecast, state, fixedRolls([10, 10]));
+    assert.equal(miss.log[0].hit, false);
+    assert.equal(miss.log[0].damage, 0);
+    const crit = resolveCombat(forecast, state, fixedRolls([20, 20]));
+    assert.equal(crit.log[0].hit, true);
+    assert.equal(crit.log[0].crit, true);
+    const noCrit = buildForecast({ attacker: profile({ hit: 2, tags: ['limit:noCrit'] }), defender,
+      context: { attackerStrategies: ['gamble'] } });
+    assert.equal(noCrit.attacker.hitChance, 0);
+    assert.equal(resolveCombat(noCrit, state, fixedRolls([20, 20])).log[0].hit, false);
+  },
+
+  'Deep Bite doubles post-combat damage without changing strike damage': () => {
+    const attacker = profile({ tags: ['effect:postCombatDamage:5'] });
+    const defender = profile({ group: null, hp: 100 });
+    const normal = buildForecast({ attacker, defender });
+    const selected = buildForecast({ attacker, defender, context: { attackerStrategies: ['deep-bite'] } });
+    assert.equal(selected.attacker.damage, normal.attacker.damage);
+    assert.equal(selected.attacker.postCombatDamage, 10);
+    assert.ok(selected.attacker.activeSkills.includes('Deep Bite'));
+    const result = resolveCombat(selected,
+      { attacker: { hp: 30, maxHp: 30 }, defender: { hp: 100, maxHp: 100 } }, fixedRolls([1]));
+    assert.equal(result.postCombat[0].amount, 10);
+  },
+
   'A tie on accuracy goes to the defender': () => {
     // Hit 2 + roll 3 = 5 against Avoid 5 must miss.
     assert.equal(requiredRoll(2, 5), 4);
@@ -165,6 +211,18 @@ const tests = {
 
     const slow = buildForecast({ attacker: profile({ spd: 4 }), defender: profile({ spd: 9 }), distance: 1 });
     assert.equal(slow.defenderFollowUp, true);
+    assert.equal(slow.defender.attackCount, 2);
+    assert.deepEqual(slow.order.map(entry => `${entry.side}:${entry.label}`), [
+      'attacker:Attack', 'defender:Counter', 'defender:Follow-up'
+    ]);
+    const resolved = resolveCombat(slow,
+      { attacker: { hp: 100, maxHp: 100 }, defender: { hp: 100, maxHp: 100 } }, fixedRolls([10, 10, 10]));
+    assert.deepEqual(resolved.log.map(entry => entry.side), ['attacker', 'defender', 'defender']);
+    const outOfRange = buildForecast({
+      attacker: profile({ spd: 4, range: { min: 1, max: 2 } }),
+      defender: profile({ spd: 9 }), distance: 2
+    });
+    assert.equal(outOfRange.defenderFollowUp, false);
   },
 
   'Brave doubles every strike the initiator makes': () => {

@@ -1,0 +1,151 @@
+import { SYSTEM_ID } from '../constants.ts';
+import { applyPhaseSkillBuff } from '../effects/buffs.ts';
+import { clearStatusesOnKO } from '../effects/statuses.ts';
+import { weaponTags } from '../refineIndex.ts';
+import { buildUnitProfile } from '../rules.ts';
+import { tokenDistance, tokenDocumentDistance } from './apply.ts';
+import { alliedTypes } from './skillLifecycle.ts';
+import { phaseState, unitPhase } from './phaseState.ts';
+import type { BonusMap } from '../effects/buffs.ts';
+
+const RALLIES: Record<string, BonusMap> = {
+  'rally-offenses': { atk: 3, hit: 1 },
+  'rally-reflexes': { spd: 3, avoid: 1 },
+  'rally-defenses': { def: 2, res: 2 },
+  'rally-movement': { mov: 1 }
+};
+
+function skillKey(item: Item): string {
+  return String(item.flags?.[SYSTEM_ID]?.['skillKey'] ?? item.flags?.[SYSTEM_ID]?.['sourceId']
+    ?? item.name.toLowerCase().replace(/\s+/g, '-')).replace(/^skill\./, '');
+}
+
+export function supportedActionSkills(actor: Actor): { id: string; name: string; rally: boolean; target: boolean }[] {
+  return (Array.isArray(actor.system.skills) ? actor.system.skills : [])
+    .map((id: string) => actor.items.get(id))
+    .filter((item: Item | undefined): item is Item => !!item && item.type === 'skill' && item.system.type === 'action')
+    .filter((item: Item) => Object.hasOwn(RALLIES, skillKey(item))
+      || ['bliss', 'alert-stance', 'dark-spikes', 'gm.upheaval', 'gm.self-destruct'].includes(skillKey(item)))
+    .map((item: Item) => ({
+      id: item.id, name: item.name, rally: Object.hasOwn(RALLIES, skillKey(item)),
+      target: Object.hasOwn(RALLIES, skillKey(item)) || skillKey(item) === 'bliss'
+    }));
+}
+
+export interface ActionSkillPlan {
+  actor: Actor;
+  target: Actor;
+  skills: Item[];
+  charge: number;
+  encounterId: string;
+  phaseOwner: string;
+  damageTargets: Actor[];
+  sourceToken: TokenDocument;
+  selfDestructDamage: number;
+}
+
+/** Validate every choice against the active GM's current documents before spending. */
+export function validateActionSkills(token: Token, target: Token | null, ids: string[], requester: GameUser): ActionSkillPlan {
+  const actor = token.actor;
+  const combat = game.combat;
+  const phase = phaseState(combat);
+  if (!actor || !combat || !phase || phase.index < 0) throw new Error('Start configured encounter phases before using action skills.');
+  if (!ids.length || ids.length > 4 || new Set(ids).size !== ids.length) throw new Error('Select valid action skills.');
+  const available = new Set(supportedActionSkills(actor).map(skill => skill.id));
+  if (ids.some(id => !available.has(id))) throw new Error('That action skill is not equipped or is not automated.');
+  const skills = ids.map(id => actor.items.get(id)!);
+  const keys = skills.map(skillKey);
+  if (new Set(keys).size !== keys.length) throw new Error('A Rally skill cannot be selected more than once.');
+  if (skills.length > 1 && keys.some(key => !Object.hasOwn(RALLIES, key))) {
+    throw new Error('Only Rally skills may be combined in one action.');
+  }
+
+  const key = keys[0]!;
+  if ((key === 'gm.upheaval' || key === 'gm.self-destruct') && !requester.isGM) {
+    throw new Error('This is a GM-only skill.');
+  }
+  const needsTarget = Object.hasOwn(RALLIES, key) || key === 'bliss';
+  let targetActor = actor;
+  if (needsTarget) {
+    if (!target?.actor || target.actor.type !== 'unit' || target.actor.uuid === actor.uuid) {
+      throw new Error('Target a different adjacent ally.');
+    }
+    if (!requester.isGM && !Array.from(requester.targets).some(entry => entry.id === target.id)) {
+      throw new Error('Target the ally before using the action skill.');
+    }
+    const sourcePhase = unitPhase(combat, token.document);
+    const targetPhase = unitPhase(combat, target.document);
+    if (!sourcePhase || !targetPhase || !alliedTypes(sourcePhase.slice(6), targetPhase.slice(6))) {
+      throw new Error('The target must be an allied encounter unit.');
+    }
+    if (tokenDistance(token, target) !== 1) throw new Error('The ally must be adjacent.');
+    if (buildUnitProfile(target.actor, { weaponTags }).currentHP <= 0) throw new Error('The ally is defeated.');
+    targetActor = target.actor;
+  } else if (target) {
+    throw new Error('This skill does not use a targeted unit.');
+  }
+
+  const damageTargets: Actor[] = [];
+  if (key === 'dark-spikes' || key === 'gm.upheaval' || key === 'gm.self-destruct') {
+    const scene = token.document.parent;
+    if (!scene) throw new Error('The acting unit must be on a scene.');
+    const sourcePhase = unitPhase(combat, token.document);
+    if (!sourcePhase) throw new Error('The acting unit must be in this encounter.');
+    const seen = new Set<string>(key === 'gm.self-destruct' ? [actor.uuid] : []);
+    for (const document of scene.tokens) {
+      if (document.actor?.type !== 'unit') continue;
+      if (document.uuid === token.document.uuid) continue;
+      if (key !== 'gm.self-destruct') {
+        const targetPhase = unitPhase(combat, document);
+        if (!targetPhase) throw new Error('Assign every unit on the scene to an encounter phase before using this skill.');
+        if (alliedTypes(sourcePhase.slice(6), targetPhase.slice(6))) continue;
+      }
+      if (key !== 'gm.upheaval' && tokenDocumentDistance(token.document, document) > 2) continue;
+      if (seen.has(document.actor.uuid)) throw new Error('Multiple linked tokens make area damage ambiguous.');
+      seen.add(document.actor.uuid);
+      if (buildUnitProfile(document.actor, { weaponTags }).currentHP > 0) damageTargets.push(document.actor);
+    }
+  }
+
+  const profile = buildUnitProfile(actor, { weaponTags });
+  const baseCost = key === 'bliss' ? 1 : key === 'alert-stance' ? 3
+    : key === 'dark-spikes' || key === 'gm.upheaval' ? 4 : 0;
+  const quickened = profile.skillList.some(skill => skill.key === 'quickened-pulse' && skill.type === 'passive');
+  const charge = baseCost >= 3 && quickened ? baseCost - 1 : baseCost;
+  if (profile.derived.charge < charge) throw new Error('Not enough Charge to use this skill.');
+  return { actor, target: targetActor, skills, charge, damageTargets,
+    sourceToken: token.document, selfDestructDamage: Math.max(0, profile.totals.atk),
+    encounterId: combat.id, phaseOwner: phase.types[phase.index]! };
+}
+
+export async function applyActionSkills(plan: ActionSkillPlan): Promise<void> {
+  const { actor, target, skills, charge, damageTargets, sourceToken, selfDestructDamage, encounterId, phaseOwner } = plan;
+  const key = skillKey(skills[0]!);
+  if (key === 'bliss') {
+    const transferred = Number(actor.system.charge) - charge;
+    await target.update({ 'system.charge': Number(target.system.charge) + transferred });
+    await actor.update({ 'system.charge': 0 });
+  } else if (key === 'dark-spikes' || key === 'gm.upheaval' || key === 'gm.self-destruct') {
+    const damage = key === 'dark-spikes' ? 10 : key === 'gm.upheaval' ? 5 : selfDestructDamage;
+    for (const victim of damageTargets) {
+      const hp = Math.max(0, buildUnitProfile(victim, { weaponTags }).currentHP - damage);
+      await victim.update({ 'system.resources.hp.value': hp });
+      if (hp === 0) await clearStatusesOnKO(victim);
+    }
+    if (charge) await actor.update({ 'system.charge': Number(actor.system.charge) - charge });
+  } else {
+    for (const skill of skills) {
+      const bonuses = skillKey(skill) === 'alert-stance' ? { avoid: 5 } : RALLIES[skillKey(skill)]!;
+      await applyPhaseSkillBuff(target, actor, skill, bonuses, encounterId, phaseOwner);
+    }
+    if (charge) await actor.update({ 'system.charge': Number(actor.system.charge) - charge });
+  }
+  const escape = (text: string): string => text.replace(/&/g, '&amp;').replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+  const names = skills.map(skill => escape(skill.name)).join(', ');
+  const subject = target === actor ? '' : ` on ${escape(target.name)}`;
+  await ChatMessage.create({
+    content: `<p><strong>${escape(actor.name)}</strong> used ${names}${subject}${charge ? ` (${charge} Charge)` : ''}.</p>`
+  });
+  if (key === 'gm.self-destruct') await sourceToken.delete();
+}

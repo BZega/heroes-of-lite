@@ -150,6 +150,14 @@ async function run() {
       layout.forEach(problem => failures.push(`${win.slug}: ${problem}`));
       consoleErrors.forEach(error => failures.push(`${win.slug}: console error - ${error}`));
 
+      if (win.slug === 'action-menu') {
+        const reachable = await page.locator('.action-menu-inner').evaluate(el => {
+          el.scrollTop = el.scrollHeight;
+          return el.scrollHeight <= el.clientHeight || el.scrollTop > 0;
+        });
+        if (!reachable) failures.push('action-menu: lower actions are not scrollable');
+      }
+
       if (win.classes.includes('actor-sheet') || win.classes.includes('item-sheet')) {
         for (const width of [560, 400]) {
           await page.locator('.hol-sheet').evaluate((root, size) => { root.style.width = `${size}px`; }, width);

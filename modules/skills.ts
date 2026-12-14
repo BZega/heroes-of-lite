@@ -86,6 +86,22 @@ export function proficiencyAllowance(skills: Iterable<{ system?: Record<string, 
   return Math.max(1, 1 + granted);
 }
 
+export function weaponProficiencies(
+  system: { weaponProficiency?: string; extraProficiencies?: string[] },
+  skills: Iterable<{ system?: Record<string, any> }>
+): Set<string> {
+  const extras = (system.extraProficiencies ?? []).slice(0, proficiencyAllowance(skills) - 1);
+  return new Set([system.weaponProficiency ?? '', ...extras].filter(Boolean));
+}
+
+export function canEquipWeapon(actor: Actor, weapon: Item): boolean {
+  if (weapon.type !== 'weapon' || !(actor.system.inventory?.weapons ?? []).includes(weapon.id)) return false;
+  const skills = ((actor.system.skills ?? []) as (string | null)[])
+    .map(id => id ? actor.items.get(id) : null)
+    .filter((skill): skill is Item => !!skill);
+  return weaponProficiencies(actor.system, skills).has(weapon.system?.weaponGroup ?? '');
+}
+
 /** Skill slots: 2 at level 1, one more every 5 levels, capped at 8 (rules p.15). */
 export function skillCapForLevel(level: number): number {
   return Math.min(2 + Math.floor(Math.max(1, level) / 5), 8);

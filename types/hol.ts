@@ -11,7 +11,7 @@
 /* -------------------------------------------- */
 
 export type StatKey = 'hp' | 'atk' | 'spd' | 'dex' | 'def' | 'res' | 'luck';
-export type ModifierKey = 'power' | 'tri' | 'hit' | 'avoid' | 'crit';
+export type ModifierKey = 'power' | 'tri' | 'hit' | 'avoid' | 'crit' | 'mov';
 export type MovementType = 'infantry' | 'cavalry' | 'flier' | 'armor';
 export type SizeCategory = 'small' | 'medium' | 'large' | 'extraLarge';
 export type DamageType = 'physical' | 'magical';
@@ -164,6 +164,8 @@ export interface UnitProfile {
   nonCombatStats: NonCombatStats;
   unallocatedPoints: number;
   unallocatedCombatPoints: number;
+  overspentPoints: number;
+  overspentCombatPoints: number;
   caps: { hp: number; stat: number };
   skillCap: number;
 }
@@ -204,6 +206,7 @@ export interface SkillModifiers {
   reverseLifesteal: boolean;
   postCombatDamage: number;
   minDamage: number;
+  criticalOnly: boolean;
   active: string[];
 }
 
@@ -277,6 +280,7 @@ export interface CombatContext {
   attackerRescuing?: boolean;
   defenderRescuing?: boolean;
   alliesWithin?: (range: number) => number;
+  attackerStrategies?: ('gamble' | 'deep-bite')[];
 }
 
 export interface PostCombatEntry {
@@ -333,7 +337,11 @@ export interface RefineSlot {
 }
 
 export interface BuffFlagData {
-  kind: 'tonic' | 'refine' | 'support' | 'combatArt';
+  kind: 'tonic' | 'refine' | 'support' | 'combatArt' | 'phaseSkill';
   key: string;
   rank?: SupportRank;
+  encounterId?: string;
+  phaseOwner?: string;
+  expires?: 'phaseStart' | 'phaseEnd';
+  sourceUuid?: string;
 }

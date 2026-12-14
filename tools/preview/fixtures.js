@@ -256,6 +256,15 @@ export const actionMenuContext = {
   terrain: 'Forest / Pillar (+2 Avd, +1 Def)',
   charge: 2,
   move: 7,
+  terrainCost: 3,
+  configured: true,
+  canAct: true,
+  phaseName: 'Player',
+  hasSelectedWeapon: true,
+  weapons: [
+    { id: 'w1', name: 'Silver Lance', equipped: true },
+    { id: 'w2', name: 'Killer Lance', equipped: false }
+  ],
   weaponName: 'Silver Lance',
   traits: ['Furred', 'Noble'],
   targetName: 'Bandit Brigand',

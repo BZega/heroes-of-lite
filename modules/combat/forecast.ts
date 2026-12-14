@@ -7,9 +7,12 @@ import { appTemplate } from '../constants.ts';
 import { buildUnitProfile } from '../rules.ts';
 import { weaponTags, weaponRefines } from '../refineIndex.ts';
 import { syncRefineEffects } from '../effects/buffs.ts';
+import { canEquipWeapon } from '../skills.ts';
 import { buildForecast } from './engine.ts';
 import { tokenDistance } from './apply.ts';
 import { requestCombat } from './authority.ts';
+import { availableCombatStrategies, validateCombatStrategies } from './strategies.ts';
+import type { CombatStrategy } from './strategies.ts';
 import type { CombatForecast, ForecastSide, UnitProfile } from '../../types/hol.ts';
 
 const percent = (value: number): string => `${Math.round(value * 100)}%`;
@@ -26,6 +29,7 @@ export default class HolCombatForecast extends foundry.applications.api.Handleba
   declare attackerToken: Token;
   declare defenderToken: Token;
   private _submittingCombat = false;
+  private _strategies: CombatStrategy[] = [];
 
   static override DEFAULT_OPTIONS = {
     id: 'hol-combat-forecast',
@@ -72,7 +76,9 @@ export default class HolCombatForecast extends foundry.applications.api.Handleba
     const attacker = buildUnitProfile(this.attackerToken.actor!, { weaponTags });
     const defender = buildUnitProfile(this.defenderToken.actor!, { weaponTags });
     const distance = tokenDistance(this.attackerToken, this.defenderToken);
-    return { attacker, defender, distance, forecast: buildForecast({ attacker, defender, distance }) };
+    return { attacker, defender, distance, forecast: buildForecast({
+      attacker, defender, distance, context: { attackerStrategies: this._strategies }
+    }) };
   }
 
   override async _prepareContext(): Promise<Record<string, any>> {
@@ -105,12 +111,18 @@ export default class HolCombatForecast extends foundry.applications.api.Handleba
 
     const weapons = ((this.attackerToken.actor?.system.inventory?.weapons ?? []) as string[])
       .map(id => this.attackerToken.actor?.items.get(id))
-      .filter((item): item is Item => item?.type === 'weapon')
+      .filter((item): item is Item => !!item && !!this.attackerToken.actor && canEquipWeapon(this.attackerToken.actor, item))
       .map(item => ({
         id: item.id,
         name: item.name,
         equipped: item.id === this.attackerToken.actor?.system.inventory?.equipped
       }));
+    const invalidWeapon = [this.attackerToken.actor, this.defenderToken.actor].some(actor => {
+      const id = actor?.system.inventory?.equipped;
+      if (!actor || !id) return false;
+      const item = actor.items.get(id);
+      return !item || !canEquipWeapon(actor, item);
+    });
 
     return {
       distance,
@@ -121,8 +133,16 @@ export default class HolCombatForecast extends foundry.applications.api.Handleba
       defender: sideContext(this.defenderToken, defender, forecast.defender),
       order: forecast.order,
       weapons,
-      outOfRange: !forecast.attacker.canAct,
-      rangeHint: forecast.attacker.armed
+      invalidWeapon,
+      hasSelectedWeapon: weapons.some(weapon => weapon.equipped),
+      strategies: availableCombatStrategies(attacker).map(skill => ({
+        ...skill, selected: this._strategies.includes(skill.key)
+      })),
+      charge: attacker.derived.charge,
+      outOfRange: !forecast.attacker.canAct || invalidWeapon,
+      rangeHint: invalidWeapon
+        ? 'A combatant has a non-proficient or invalid equipped weapon. Equip a valid weapon before combat.'
+        : forecast.attacker.armed
         ? `Range ${forecast.attacker.range.min}-${forecast.attacker.range.max}, target is ${distance} away`
         : 'No weapon equipped'
     };
@@ -136,14 +156,36 @@ export default class HolCombatForecast extends foundry.applications.api.Handleba
       const actor = this.attackerToken.actor;
       if (!actor?.isOwner) return;
       const weapon = actor.items.get(select.value);
-      if (!weapon || weapon.type !== 'weapon') {
-        ui.notifications?.warn('That weapon is no longer available.');
+      if (!weapon || !canEquipWeapon(actor, weapon)) {
+        ui.notifications?.warn('That weapon is not carried or the unit lacks its proficiency.');
+        void this.render();
         return;
       }
       await actor.update({ 'system.inventory.equipped': select.value });
       await syncRefineEffects(actor, weapon, weaponRefines(weapon));
       void this.render();
     });
+    for (const input of this.element.querySelectorAll<HTMLInputElement>('input[data-strategy]')) {
+      input.addEventListener('change', () => {
+        const key = input.dataset['strategy'];
+        const options = availableCombatStrategies(buildUnitProfile(this.attackerToken.actor!, { weaponTags }));
+        const skill = options.find(item => item.key === key);
+        if (!skill) {
+          ui.notifications?.warn('That Strategy is no longer available.');
+          void this.render();
+          return;
+        }
+        const selected = this._strategies.filter(item => item !== skill.key);
+        if (input.checked) selected.push(skill.key);
+        try {
+          validateCombatStrategies(buildUnitProfile(this.attackerToken.actor!, { weaponTags }), selected);
+          this._strategies = selected;
+        } catch (error) {
+          ui.notifications?.warn(error instanceof Error ? error.message : 'Invalid Strategy selection.');
+        }
+        void this.render();
+      });
+    }
   }
 
   static async _onCancel(this: HolCombatForecast): Promise<void> {
@@ -152,14 +194,15 @@ export default class HolCombatForecast extends foundry.applications.api.Handleba
 
   static async _onFight(this: HolCombatForecast): Promise<void> {
     if (this._submittingCombat) return;
-    const { forecast } = this.computeForecast();
+    const { forecast, attacker } = this.computeForecast();
     if (!forecast.attacker.canAct) {
       ui.notifications?.warn('This unit cannot attack with its current weapon at that range.');
       return;
     }
     this._submittingCombat = true;
     try {
-      await requestCombat(this.attackerToken, this.defenderToken);
+      validateCombatStrategies(attacker, this._strategies);
+      await requestCombat(this.attackerToken, this.defenderToken, this._strategies);
       await this.close();
     } catch (error) {
       console.error('HoL | Could not request combat:', error);

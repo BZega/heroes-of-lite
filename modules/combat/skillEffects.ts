@@ -155,6 +155,7 @@ export function evaluateSkills(profile: UnitProfile, ctx: SkillContext): SkillMo
     reverseLifesteal: false,
     postCombatDamage: 0,
     minDamage: 0,
+    criticalOnly: false,
     active: []
   };
 

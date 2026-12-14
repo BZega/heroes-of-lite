@@ -1,6 +1,8 @@
 <div class="hol-sheet-inner character-sheet-inner" autocomplete="off">
     <header class="sheet-header">
-        <img class="sheet-portrait" src="{{img}}" alt="{{name}}" />
+        {{#if canEditPortrait}}<button type="button" class="portrait-picker" data-action="editPortrait" title="Change portrait" aria-label="Change portrait">{{/if}}
+            <img class="sheet-portrait" src="{{img}}" alt="{{name}}" />
+        {{#if canEditPortrait}}</button>{{/if}}
         <div class="header-info">
             <div class="sheet-eyebrow">Heroes of Lite <span> / </span> Character</div>
             <h1 class="sheet-title"><input type="text" name="name" value="{{name}}" placeholder="Character Name" /></h1>
@@ -8,9 +10,9 @@
                 <div class="inline-field">
                     <label>Level</label>
                     <div class="hol-stepper">
-                        <button type="button" class="hol-icon-button" data-action="adjustField" data-field="system.level" data-delta="-1" data-min="1" data-max="20" title="Level down">&minus;</button>
-                        <input type="number" name="system.level" value="{{system.level}}" min="1" max="20" />
-                        <button type="button" class="hol-icon-button" data-action="adjustField" data-field="system.level" data-delta="1" data-min="1" data-max="20" title="Level up">&plus;</button>
+                        <button type="button" class="hol-icon-button" data-action="adjustField" data-field="system.level" data-delta="-1" data-min="1" title="Level down">&minus;</button>
+                        <input type="number" name="system.level" value="{{system.level}}" min="1" />
+                        <button type="button" class="hol-icon-button" data-action="adjustField" data-field="system.level" data-delta="1" data-min="1" title="Level up">&plus;</button>
                     </div>
                 </div>
                 <div class="inline-field">
@@ -240,6 +242,7 @@
                             {{/each}}
                         </div>
                         <p class="hol-hint">Level {{system.level}} caps: HP {{statCaps.hp}}, other stats {{statCaps.stat}}. Bonus and Temp values ignore caps.</p>
+                        {{#if overspentCombatPoints}}<p class="hol-hint">Combat points overspent: {{overspentCombatPoints}}.</p>{{/if}}
                     </div>
 
                     <div class="tab" data-tab="non-combat-stats">
@@ -250,6 +253,7 @@
                                 <span>{{unallocatedPoints}}</span>
                             </div>
                         </div>
+                        {{#if overspentPoints}}<p class="hol-hint">Non-combat points overspent: {{overspentPoints}}.</p>{{/if}}
                         <div class="field-grid">
                             <div class="form-group">
                                 <label>Strength</label>

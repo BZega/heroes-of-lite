@@ -53,33 +53,48 @@ Trigger	Notes
 Q	Default keybind, rebindable in Configure Controls
 ⚡ on the token HUD	Right-click token → bolt icon, left column
 /hol or /actions in chat	Same window
-The menu (actionMenu.ts) shows HP, status, terrain + its movement cost, Charge, Move, equipped weapon, traits, and your current target's distance. Buttons:
+The unit action panel shows HP, status, phase, terrain and its movement cost,
+Charge, movement allowance, a weapon selector, and your target's distance.
+Movement and half actions are not tracked automatically; record them manually.
+Weapon selection only lists carried weapons the unit is proficient with.
 
 Attack — needs exactly one target. Greyed out with a reason if you have no weapon, are out of range, or
 are holding a staff without Wrathful Staff.
 Use Item — one button per consumable in your inventory, showing remaining uses.
-Staff Effect — staff users only.
+Action Skills — equipped Rally skills, Bliss, Alert Stance, Dark Spikes, and GM
+Upheaval and Self-Destruct are available during configured phases. When using a
+Rally, choose any additional Rally skills to apply to the same adjacent ally.
+Staff Effect — staff users only; resolve manually in configured phases.
 Transform / Untransform — shifters only.
-Rescue — enabled only when your Aid exceeds the target's Con.
-Wait, Open Sheet.
-The menu live-refreshes when you change targets, so you can retarget without reopening it.
+Rescue — enabled only when your Aid exceeds the target's Con; resolve manually in configured phases.
+Wait — finishes the unit's whole action in a configured phase. The GM advances
+the phase manually using `/hol next`.
+Open Sheet.
+The panel refreshes when targets, units, combatants, or phases change.
 
 Attacking
 Target an enemy (press T over their token), then use the dice button beside the equipped weapon on the character sheet, Attack in the menu, press E, or type /attack. That opens the Combat Forecast (forecast.ts) — a Fire Emblem style side-by-side showing damage, number of strikes, hit %, crit %, advantage/disadvantage, weapon triangle, effectiveness, the strike order, and the speed difference. There's a weapon dropdown that re-equips
 and recomputes on the fly.
+Weapons require the appropriate proficiency to equip. If an older unit already
+has an invalid weapon equipped, choose a proficient carried weapon (or remove
+the invalid one) before combat; the GM rechecks both units when resolving it.
+Equipping is a half action that must currently be tracked manually.
 
+Choose any equipped Gamble or Deep Bite Strategies in the forecast before
+attacking; their combined Charge is spent by the GM when combat begins.
 Click Attack to request the exchange. The active GM must be connected and viewing
 the combat scene; their client checks the attacking unit's ownership, recomputes
 the forecast, rolls the exchange, applies the results, and posts a combat card.
-The private request message reports failures. Combat Arts remain manual.
+The private request message reports failures. Other Strategies, and Technique
+and Reflex Combat Arts during an exchange, remain manual.
 In configured phases, initiating combat spends the unit's whole action and
 prevents another attack or Wait until its next phase.
 
 What it does for you vs. what you still do
 Automated: hit rolls vs Avoid (ties to defender), advantage/disadvantage thresholds, crits vs Critical Avoid, follow-ups at 4+ Speed, Vantage/Desperation ordering, weapon triangle Hit and Tri, effective-damage tripling (and the Shield skills that negate it), post-combat damage, status infliction from refines, Charge gain, terrain Avoid/Def, and support bonuses when partners are within 2 tiles.
 
-Still manual: moving tokens (movement cost is reported as a notification, and the system only blocks moves into impassable ground), choosing which Combat Arts to
-spend Charge on, rescue positioning, and anything narrative.
+Still manual: moving tokens (movement cost is reported as a notification, and the system only blocks moves into impassable ground), choosing Combat Arts during
+combat, unsupported action skills, rescue positioning, and anything narrative.
 
 Phase bookkeeping
 The active GM can opt into encounter-specific unit types and phases:
@@ -97,16 +112,19 @@ The active GM can opt into encounter-specific unit types and phases:
 Existing phase-owned statuses must be cleared before starting custom phases
 and reapplied after the first phase starts. If a phase is interrupted, check
 and correct any partially applied effects, then use `/hol resume` before
-advancing. Wait and supported self-use consumables also spend the whole action
-through the active GM. Attack, Wait, and these consumables are the only actions
-currently tracked; other actions, half actions, movement budgets, and
+advancing. Wait, supported self-use consumables, and the supported action skills
+also spend the whole action through the active GM. Rally and Alert Stance expire
+at the start of the user's next phase, not at the end of the current phase;
+their effects are also cleared when the encounter ends. For Dark Spikes and
+Upheaval, assign every unit on the scene to an encounter phase before use.
+Other actions, half actions, movement budgets, and
 most skills are not yet automated. A failed action after spending may
 require the GM to correct the combatant's
 `heroes-of-lite.wholeAction` flag before retrying.
 
 In configured phases, Transform/Untransform is processed by the active GM,
-only during the unit's phase, once per phase, and before Attack, Wait, or a
-supported consumable. It does not spend an action. Other action types are not
+only during the unit's phase, once per phase, and before Attack, Wait, a
+supported consumable, or a supported action skill. It does not spend an action. Other action types are not
 tracked yet, so their ordering relative to transformation must still be
 enforced manually.
 

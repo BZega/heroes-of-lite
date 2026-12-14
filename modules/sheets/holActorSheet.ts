@@ -2,7 +2,7 @@ import { sheetTemplate, WEAPON_GROUP_LABELS } from '../constants.ts';
 import { activateSheetTabs, getDragEventData } from '../helpers.ts';
 import { buildUnitProfile, terrainChoices, STAT_FLOOR, STAT_LABELS } from '../rules.ts';
 import {
-    checkSkillEligibility, nextSkillLevel, proficiencyAllowance, skillCapForLevel, slugForSkill,
+    canEquipWeapon, checkSkillEligibility, nextSkillLevel, proficiencyAllowance, skillCapForLevel, slugForSkill, weaponProficiencies,
     type SkillCandidate, type SkillContext
 } from '../skills.ts';
 import { weaponTags, weaponRefines } from '../refineIndex.ts';
@@ -33,6 +33,7 @@ export default class HolActorSheet extends foundry.applications.api.HandlebarsAp
         },
         actions: {
             adjustField: this._onAdjustField,
+            editPortrait: this._onEditPortrait,
             incrementCharge: this._onIncrementCharge,
             decrementCharge: this._onDecrementCharge,
             equipWeapon: this._onEquipWeapon,
@@ -56,6 +57,7 @@ export default class HolActorSheet extends foundry.applications.api.HandlebarsAp
 
         context['name'] = actor.name;
         context['img'] = actor.img;
+        context['canEditPortrait'] = actor.isOwner;
         context['type'] = actor.type;
 
         // Work against a copy so writes in this method do NOT mutate the live actor.
@@ -83,6 +85,8 @@ export default class HolActorSheet extends foundry.applications.api.HandlebarsAp
         context['terrainHpStart']          = profile.terrainHpStart;
         context['unallocatedPoints']       = profile.unallocatedPoints;
         context['unallocatedCombatPoints'] = profile.unallocatedCombatPoints;
+        context['overspentPoints'] = profile.overspentPoints;
+        context['overspentCombatPoints'] = profile.overspentCombatPoints;
         context['statCaps']                = profile.caps;
         context['terrainOptions']          = terrainChoices();
 
@@ -514,9 +518,7 @@ export default class HolActorSheet extends foundry.applications.api.HandlebarsAp
      */
     _proficiencies(knownSkills: Item[]): Set<string> {
         const actor = this.document as Actor;
-        const extraAllowed = proficiencyAllowance(knownSkills) - 1;
-        const extras = ((actor.system.extraProficiencies || []) as string[]).slice(0, extraAllowed);
-        return new Set([actor.system.weaponProficiency || '', ...extras].filter(Boolean));
+        return weaponProficiencies(actor.system, knownSkills);
     }
 
     async _addSupport(supportActor: Actor): Promise<void> {
@@ -608,13 +610,38 @@ export default class HolActorSheet extends foundry.applications.api.HandlebarsAp
         }
     }
 
+    static async _onEditPortrait(this: HolActorSheet): Promise<void> {
+        const actor = this.document as Actor;
+        if (!actor.isOwner) return;
+        try {
+            const picker = new foundry.applications.apps.FilePicker.implementation({
+                type: 'image',
+                current: actor.img,
+                callback: (path: string) => {
+                    void actor.update({ img: path }).catch(error => {
+                        console.error('HoL | Could not update portrait:', error);
+                        ui.notifications?.error('Could not update the portrait. See the console for details.');
+                    });
+                }
+            });
+            await picker.browse();
+        } catch (error) {
+            console.error('HoL | Could not open portrait picker:', error);
+            ui.notifications?.error('Could not open the portrait picker. See the console for details.');
+        }
+    }
+
     static async _onEquipWeapon(this: HolActorSheet, event: Event, target: HTMLElement): Promise<void> {
         const actor = this.document as Actor;
         const weaponId = target.dataset['weaponId'] ?? '';
+        const weapon = actor.items.get(weaponId) ?? null;
+        if (!weapon || !canEquipWeapon(actor, weapon)) {
+            ui.notifications?.warn('That weapon is not carried or the unit lacks its proficiency.');
+            return;
+        }
         await actor.update({ 'system.inventory.equipped': weaponId });
 
         // Refines that buff the wielder only apply while the weapon is held.
-        const weapon = actor.items.get(weaponId) ?? null;
         await syncRefineEffects(actor, weapon, weapon ? weaponRefines(weapon) : []);
     }
 

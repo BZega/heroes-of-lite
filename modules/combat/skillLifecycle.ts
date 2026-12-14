@@ -1,4 +1,5 @@
 import { cureStatuses, isStatusKey } from '../effects/statuses.ts';
+import { clearPhaseSkillBuffs } from '../effects/buffs.ts';
 import { weaponTags } from '../refineIndex.ts';
 import { buildUnitProfile } from '../rules.ts';
 import { tokenDocumentDistance } from './apply.ts';
@@ -39,6 +40,12 @@ export function onBeforeCombat(
     selfTerrainActive: context.defenderTerrainActive ?? terrainActive(defender),
     rescuing: context.defenderRescuing
   });
+  if (context.attackerStrategies?.includes('gamble')) {
+    attackerMods.hit += 5;
+    attackerMods.criticalOnly = true;
+    attackerMods.active.push('Gamble');
+  }
+  if (context.attackerStrategies?.includes('deep-bite')) attackerMods.active.push('Deep Bite');
   applyMutualDisables(attackerMods, defenderMods);
   return { attacker: attackerMods, defender: defenderMods };
 }
@@ -53,8 +60,9 @@ export function onBeforeStrike(profile: ForecastSide, rng: () => number): {
   const value = profile.mode === 'advantage' ? Math.max(...dice)
     : profile.mode === 'disadvantage' ? Math.min(...dice) : first;
   const total = value + profile.hit;
-  const hit = total > profile.avoid;
-  return { value, dice, total, hit, crit: hit && profile.canCrit && total > profile.critAvoidTarget };
+  const hitsAvoid = total > profile.avoid;
+  const crit = hitsAvoid && profile.canCrit && total > profile.critAvoidTarget;
+  return { value, dice, total, hit: hitsAvoid && (!profile.mods.criticalOnly || crit), crit };
 }
 
 /** Apply existing strike and defensive modifiers before HP is reduced. */
@@ -112,7 +120,7 @@ export function onAfterCombat(
   };
 }
 
-function alliedTypes(a: string, b: string): boolean {
+export function alliedTypes(a: string, b: string): boolean {
   if (a === b) return true;
   const partners = new Set(['player', 'partner']);
   return partners.has(a.toLowerCase()) && partners.has(b.toLowerCase());
@@ -122,6 +130,10 @@ interface PhaseUnit {
   actor: Actor;
   token: TokenDocument;
   type: string;
+}
+
+export async function onPhaseEnd(combat: Combat, actors: Iterable<Actor>, type: string): Promise<void> {
+  for (const actor of actors) await clearPhaseSkillBuffs(actor, combat.id, 'phaseEnd', type);
 }
 
 /** Run positive phase-start skills before status countdown and negative effects. */

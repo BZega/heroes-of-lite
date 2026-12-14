@@ -87,6 +87,21 @@
   background: rgba(0, 0, 0, 0.2);
 }
 
+.heroes-of-lite.hol-sheet .portrait-picker {
+  flex: 0 0 72px;
+  width: 72px;
+  height: 72px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+}
+
+.heroes-of-lite.hol-sheet .portrait-picker:focus-visible {
+  outline: 2px solid var(--hol-gold-soft);
+  outline-offset: 3px;
+}
+
 .heroes-of-lite.hol-sheet .header-info {
   flex: 1;
   min-width: 0;
@@ -1404,7 +1419,8 @@
   gap: 0.8rem;
 }
 
-.heroes-of-lite.hol-sheet .forecast-inner {
+.heroes-of-lite.hol-sheet .forecast-inner,
+.heroes-of-lite.hol-sheet .action-menu-inner {
   overflow-y: auto;
 }
 
@@ -1628,6 +1644,19 @@
   color: var(--hol-ink-soft);
 }
 
+.heroes-of-lite.hol-sheet .forecast-strategies {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem 0.8rem;
+}
+
+.heroes-of-lite.hol-sheet .forecast-strategies label {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+}
+
 .heroes-of-lite.hol-sheet .forecast-footer .hol-hint {
   margin: 0;
 }
@@ -1686,6 +1715,58 @@
   color: var(--hol-navy);
 }
 
+.heroes-of-lite.hol-sheet .action-eyebrow,
+.heroes-of-lite.hol-sheet .action-summary-label {
+  color: var(--hol-ink-soft);
+  font-size: 0.65rem;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+}
+
+.heroes-of-lite.hol-sheet .action-summary {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.4rem;
+}
+
+.heroes-of-lite.hol-sheet .action-summary > div {
+  display: flex;
+  flex-direction: column;
+  padding: 0.6rem;
+  border: 1px solid var(--hol-border);
+  border-radius: var(--hol-radius);
+  background: var(--hol-surface);
+}
+
+.heroes-of-lite.hol-sheet .action-summary small,
+.heroes-of-lite.hol-sheet .action-loadout small {
+  color: var(--hol-ink-soft);
+  font-size: 0.7rem;
+}
+
+.heroes-of-lite.hol-sheet .action-notice {
+  margin: 0;
+  padding: 0.5rem;
+  border-left: 3px solid var(--hol-crimson);
+}
+
+.heroes-of-lite.hol-sheet .action-loadout {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+}
+
+.heroes-of-lite.hol-sheet .action-loadout label {
+  display: flex;
+  justify-content: space-between;
+  gap: 0.5rem;
+  font-weight: 700;
+}
+
+.heroes-of-lite.hol-sheet .action-section-title {
+  margin: 0;
+}
+
 .heroes-of-lite.hol-sheet .action-meta {
   display: flex;
   flex-wrap: wrap;
@@ -1710,6 +1791,7 @@
 
 .heroes-of-lite.hol-sheet .action-buttons {
   display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 0.4rem;
 }
 

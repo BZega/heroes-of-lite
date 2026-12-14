@@ -36,7 +36,8 @@ export function modifierBlock(): DataField {
     tri: field(),
     hit: field(),
     avoid: field(),
-    crit: field()
+    crit: field(),
+    mov: field()
   });
 }
 

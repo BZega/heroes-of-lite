@@ -209,6 +209,11 @@ export function buildForecast({ attacker, defender, distance = 1, turn = 1, cont
 
   const a = buildSide(attacker, defender, { isInitiator: true, mods: attackerMods, foeMods: defenderMods });
   const d = buildSide(defender, attacker, { isInitiator: false, mods: defenderMods, foeMods: attackerMods });
+  if (attackerMods.criticalOnly) {
+    a.critChance = a.canCrit ? rollChance(Math.max(a.hitNeeded, a.critNeeded), a.mode) : 0;
+    a.hitChance = a.critChance;
+  }
+  if (context.attackerStrategies?.includes('deep-bite')) a.postCombatDamage *= 2;
 
   const inAttackerRange = distance >= a.range.min && distance <= a.range.max;
   // Staves cannot initiate combat without Wrathful Staff (rules p.10).

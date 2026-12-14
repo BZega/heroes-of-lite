@@ -345,7 +345,7 @@ export function buildUnitProfile(
     size: effectiveSize,
     con,
     aid,
-    move: isShocked ? 0 : movement.move,
+    move: isShocked ? 0 : Math.max(0, movement.move + toInt(modifiers.mov)),
     charge: toInt(system.charge),
     gauge
   };
@@ -391,6 +391,8 @@ export function buildUnitProfile(
   const caps = statCapsForLevel(level);
   const spentCombatPoints = (Object.keys(STAT_FLOOR) as StatKey[])
     .reduce((sum, key) => sum + (toInt(combatStats[key] ?? STAT_FLOOR[key]) - STAT_FLOOR[key]), 0);
+  const nonCombatRemaining = 6 - Object.values(allocatable).reduce((sum, value) => sum + value, 0);
+  const combatRemaining = 12 + (level - 1) * 3 - spentCombatPoints;
 
   return {
     level,
@@ -419,8 +421,10 @@ export function buildUnitProfile(
       finesse:    Math.min(3, Math.floor(totals.dex / 5)),
       acrobatics: Math.min(3, Math.floor(totals.spd / 5))
     },
-    unallocatedPoints: 6 - Object.values(allocatable).reduce((sum, value) => sum + value, 0),
-    unallocatedCombatPoints: 12 + (level - 1) * 3 - spentCombatPoints,
+    unallocatedPoints: Math.max(0, nonCombatRemaining),
+    unallocatedCombatPoints: Math.max(0, combatRemaining),
+    overspentPoints: Math.max(0, -nonCombatRemaining),
+    overspentCombatPoints: Math.max(0, -combatRemaining),
     caps: { hp: caps.hp, stat: caps.stat },
     skillCap: skillCapForLevel(level)
   };

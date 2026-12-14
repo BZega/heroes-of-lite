@@ -1,9 +1,10 @@
 import { SYSTEM_ID } from '../constants.ts';
 import { advanceStatusPhase, statusEffects, statusFlags } from '../effects/statuses.ts';
+import { clearPhaseSkillBuffs } from '../effects/buffs.ts';
 import { runNegativePhaseStart, runPositivePhaseStart } from './actions.ts';
 import { phaseState } from './phaseState.ts';
 import { withTurnLock } from './turnLock.ts';
-import { onPhaseStart } from './skillLifecycle.ts';
+import { onPhaseEnd, onPhaseStart } from './skillLifecycle.ts';
 import type { PhaseState } from './phaseState.ts';
 
 function requireGM(combat: Combat | null): asserts combat is Combat {
@@ -101,6 +102,8 @@ async function advanceUnitPhaseLocked(combat: Combat): Promise<void> {
     .filter(([id]) => actorTypes.get(id) === type).map(([, actor]) => actor);
 
   await combat.setFlag(SYSTEM_ID, 'phases', { ...next, blocked: true });
+  if (state.index >= 0) await onPhaseEnd(combat, actors.values(), state.types[state.index]!);
+  for (const actor of actors.values()) await clearPhaseSkillBuffs(actor, combat.id, 'phaseStart', type);
   for (const actor of members) await runPositivePhaseStart(actor);
   const skillNotes = await onPhaseStart(combat, state.assignments, type);
   for (const actor of actors.values()) await advanceStatusPhase(actor, `phase:${type}`);

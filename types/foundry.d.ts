@@ -386,6 +386,13 @@ declare global {
     }
 
     namespace applications {
+      namespace apps {
+        class FilePicker {
+          static implementation: new (options: Record<string, unknown>) => {
+            browse(): Promise<unknown>;
+          };
+        }
+      }
       namespace api {
         /** Base class for ApplicationV2 windows. */
         class ApplicationV2 extends ApplicationV2Base {}

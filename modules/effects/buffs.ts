@@ -16,10 +16,10 @@ import type { BuffFlagData, ModifierKey, RefineRecord, StatKey, SupportRank } fr
 export const MODE_ADD = 2;
 
 export const BUFF_KINDS = {
-  tonic: 'tonic', refine: 'refine', support: 'support', combatArt: 'combatArt'
+  tonic: 'tonic', refine: 'refine', support: 'support', combatArt: 'combatArt', phaseSkill: 'phaseSkill'
 } as const;
 
-const MODIFIER_KEYS = new Set<string>(['hit', 'avoid', 'crit', 'power', 'tri']);
+const MODIFIER_KEYS = new Set<string>(['hit', 'avoid', 'crit', 'power', 'tri', 'mov']);
 const STAT_KEYS = new Set<string>(['hp', 'atk', 'spd', 'dex', 'def', 'res', 'luck']);
 
 /** A bonus object keyed by stat or flat modifier, as refines and supports express them. */
@@ -110,6 +110,35 @@ export async function clearTonics(actor: Actor): Promise<boolean> {
   if (!ids.length) return false;
   await actor.deleteEmbeddedDocuments('ActiveEffect', ids);
   return true;
+}
+
+export async function applyPhaseSkillBuff(
+  actor: Actor, source: Actor, skill: Item, bonuses: BonusMap, encounterId: string, phaseOwner: string
+): Promise<void> {
+  const flag: BuffFlagData = {
+    kind: BUFF_KINDS.phaseSkill, key: skill.id, sourceUuid: source.uuid,
+    encounterId, phaseOwner, expires: 'phaseStart'
+  };
+  const previous = buffEffects(actor, BUFF_KINDS.phaseSkill).filter(effect => {
+    const old = buffFlags(effect);
+    return old?.encounterId === encounterId && old.sourceUuid === source.uuid && old.key === skill.id;
+  });
+  const data = buffEffectData(flag, {
+    name: skill.name, img: skill.img, origin: skill.uuid, changes: bonusChanges(bonuses)
+  });
+  await actor.createEmbeddedDocuments('ActiveEffect', [data]);
+  if (previous.length) await actor.deleteEmbeddedDocuments('ActiveEffect', previous.map(effect => effect.id));
+}
+
+export async function clearPhaseSkillBuffs(
+  actor: Actor, encounterId: string, timing?: 'phaseStart' | 'phaseEnd', phaseOwner?: string
+): Promise<void> {
+  const ids = buffEffects(actor, BUFF_KINDS.phaseSkill).filter(effect => {
+    const buff = buffFlags(effect);
+    return buff?.encounterId === encounterId && (!timing || buff.expires === timing)
+      && (!phaseOwner || buff.phaseOwner === phaseOwner);
+  }).map(effect => effect.id);
+  if (ids.length) await actor.deleteEmbeddedDocuments('ActiveEffect', ids);
 }
 
 /* -------------------------------------------- */

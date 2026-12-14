@@ -7,11 +7,15 @@ import { spendWholeAction } from './actionState.ts';
 import { toggleTransform, useConsumable, validateAutomatedConsumable, waitAction } from './actions.ts';
 import { onBeforeAction } from './skillLifecycle.ts';
 import { withTurnLock } from './turnLock.ts';
+import { applyActionSkills, validateActionSkills } from './actionSkills.ts';
+import { validateCombatStrategies } from './strategies.ts';
+import { canEquipWeapon } from '../skills.ts';
 
 interface CombatRequest {
   sceneId: string;
   attackerId: string;
   defenderId: string;
+  strategies: string[];
 }
 
 interface TokenRequest {
@@ -23,6 +27,11 @@ interface ConsumableRequest extends TokenRequest {
   itemId: string;
 }
 
+interface ActionSkillRequest extends TokenRequest {
+  targetId: string | null;
+  skillIds: string[];
+}
+
 let pendingRequests = Promise.resolve();
 
 function readRequest(value: unknown): CombatRequest | null {
@@ -31,7 +40,10 @@ function readRequest(value: unknown): CombatRequest | null {
   if (typeof data.sceneId !== 'string' || !data.sceneId
     || typeof data.attackerId !== 'string' || !data.attackerId
     || typeof data.defenderId !== 'string' || !data.defenderId) return null;
-  return { sceneId: data.sceneId, attackerId: data.attackerId, defenderId: data.defenderId };
+  if (data.strategies !== undefined && (!Array.isArray(data.strategies) || data.strategies.length > 2
+    || !data.strategies.every(key => typeof key === 'string' && !!key))) return null;
+  return { sceneId: data.sceneId, attackerId: data.attackerId, defenderId: data.defenderId,
+    strategies: data.strategies ?? [] };
 }
 
 function readTokenRequest(value: unknown): TokenRequest | null {
@@ -49,14 +61,26 @@ function readConsumableRequest(value: unknown): ConsumableRequest | null {
   return typeof itemId === 'string' && itemId ? { ...token, itemId } : null;
 }
 
-/** Rebuild the exchange from the GM's current documents, never from client-supplied results. */
-export async function resolveAuthoritativeCombat(
-  attackerToken: Token, defenderToken: Token, requester: GameUser
-): Promise<void> {
-  return withTurnLock(() => resolveCombatLocked(attackerToken, defenderToken, requester));
+function readActionSkillRequest(value: unknown): ActionSkillRequest | null {
+  const token = readTokenRequest(value);
+  if (!token || !value || typeof value !== 'object') return null;
+  const data = value as Record<string, unknown>;
+  if (!(data.targetId === null || (typeof data.targetId === 'string' && data.targetId))
+    || !Array.isArray(data.skillIds) || !data.skillIds.length || data.skillIds.length > 4
+    || !data.skillIds.every(id => typeof id === 'string' && !!id)) return null;
+  return { ...token, targetId: data.targetId, skillIds: data.skillIds };
 }
 
-async function resolveCombatLocked(attackerToken: Token, defenderToken: Token, requester: GameUser): Promise<void> {
+/** Rebuild the exchange from the GM's current documents, never from client-supplied results. */
+export async function resolveAuthoritativeCombat(
+  attackerToken: Token, defenderToken: Token, requester: GameUser, choices: string[] = []
+): Promise<void> {
+  return withTurnLock(() => resolveCombatLocked(attackerToken, defenderToken, requester, choices));
+}
+
+async function resolveCombatLocked(
+  attackerToken: Token, defenderToken: Token, requester: GameUser, choices: string[]
+): Promise<void> {
   if (!game.users.activeGM?.isSelf) throw new Error('Only the active GM can resolve combat.');
   const attackerActor = attackerToken.actor;
   const defenderActor = defenderToken.actor;
@@ -68,12 +92,23 @@ async function resolveCombatLocked(attackerToken: Token, defenderToken: Token, r
   if (!requester.isGM && !Array.from(requester.targets).some(token => token.id === defenderToken.id)) {
     throw new Error('Target the defending unit before attacking.');
   }
+  for (const actor of [attackerActor, defenderActor]) {
+    const id = actor.system.inventory?.equipped;
+    if (!id) continue;
+    const weapon = actor.items.get(id);
+    if (!weapon || !canEquipWeapon(actor, weapon)) {
+      throw new Error(`${actor.name} has an invalid or non-proficient equipped weapon. Equip a valid weapon before combat.`);
+    }
+  }
   const attacker = buildUnitProfile(attackerActor, { weaponTags });
   const defender = buildUnitProfile(defenderActor, { weaponTags });
-  const forecast = buildForecast({ attacker, defender, distance: tokenDistance(attackerToken, defenderToken) });
+  const { strategies, cost } = validateCombatStrategies(attacker, choices);
+  const forecast = buildForecast({ attacker, defender, distance: tokenDistance(attackerToken, defenderToken),
+    context: { attackerStrategies: strategies } });
   if (!forecast.attacker.canAct) throw new Error('The attacker cannot attack with its current weapon at that range.');
 
   await spendWholeAction(attackerToken);
+  if (cost) await attackerActor.update({ 'system.charge': attacker.derived.charge - cost });
   const { next, roll } = await rollDicePool(diceNeeded(forecast));
   const result = resolveCombat(forecast, {
     attacker: { hp: attacker.currentHP, maxHp: attacker.totals.hp },
@@ -108,6 +143,17 @@ export async function resolveAuthoritativeConsumable(token: Token, itemId: strin
   });
 }
 
+export async function resolveAuthoritativeActionSkill(
+  token: Token, target: Token | null, skillIds: string[], requester: GameUser
+): Promise<void> {
+  return withTurnLock(async () => {
+    onBeforeAction(token, requester, true);
+    const plan = validateActionSkills(token, target, skillIds, requester);
+    await spendWholeAction(token, true);
+    await applyActionSkills(plan);
+  });
+}
+
 async function processRequest(userId: string, request: CombatRequest): Promise<void> {
   const user = game.users.get(userId);
   if (!user) throw new Error('The requesting user was not found.');
@@ -117,7 +163,7 @@ async function processRequest(userId: string, request: CombatRequest): Promise<v
   const attacker = canvas.tokens.placeables.find(token => token.id === request.attackerId);
   const defender = canvas.tokens.placeables.find(token => token.id === request.defenderId);
   if (!attacker || !defender) throw new Error('One or both combatants are no longer on the scene.');
-  await resolveAuthoritativeCombat(attacker, defender, user);
+  await resolveAuthoritativeCombat(attacker, defender, user, request.strategies);
 }
 
 async function processTokenAction(userId: string, request: TokenRequest, action: 'Wait' | 'Transform'): Promise<void> {
@@ -143,6 +189,18 @@ async function processConsumable(userId: string, request: ConsumableRequest): Pr
   await resolveAuthoritativeConsumable(token, request.itemId, user);
 }
 
+async function processActionSkill(userId: string, request: ActionSkillRequest): Promise<void> {
+  const user = game.users.get(userId);
+  if (!user) throw new Error('The requesting user was not found.');
+  if (!canvas?.scene || canvas.scene.id !== request.sceneId || !canvas.tokens) {
+    throw new Error('The active GM must view the scene containing the units.');
+  }
+  const token = canvas.tokens.placeables.find(entry => entry.id === request.attackerId);
+  const target = request.targetId ? canvas.tokens.placeables.find(entry => entry.id === request.targetId) : null;
+  if (!token || (request.targetId && !target)) throw new Error('One or both units are no longer on the scene.');
+  await resolveAuthoritativeActionSkill(token, target ?? null, request.skillIds, user);
+}
+
 /** Queue requests on the active GM so concurrent exchanges do not use stale HP. */
 export function registerCombatAuthority(): void {
   Hooks.on('createChatMessage', (message: ChatMessage, _options: unknown, userId: string) => {
@@ -151,14 +209,16 @@ export function registerCombatAuthority(): void {
     const wait = readTokenRequest(message.flags?.[SYSTEM_ID]?.['waitRequest']);
     const transform = readTokenRequest(message.flags?.[SYSTEM_ID]?.['transformRequest']);
     const consumable = readConsumableRequest(message.flags?.[SYSTEM_ID]?.['consumableRequest']);
-    if (!request && !wait && !transform && !consumable) return;
-    const label = request ? 'Combat' : wait ? 'Wait' : transform ? 'Transform' : 'Consumable';
+    const skill = readActionSkillRequest(message.flags?.[SYSTEM_ID]?.['actionSkillRequest']);
+    if (!request && !wait && !transform && !consumable && !skill) return;
+    const label = request ? 'Combat' : wait ? 'Wait' : transform ? 'Transform' : consumable ? 'Consumable' : 'Action skill';
     pendingRequests = pendingRequests.then(async () => {
       try {
         if (request) await processRequest(userId, request);
         else if (wait) await processTokenAction(userId, wait, 'Wait');
         else if (transform) await processTokenAction(userId, transform, 'Transform');
         else if (consumable) await processConsumable(userId, consumable);
+        else if (skill) await processActionSkill(userId, skill);
       } catch (error) {
         console.error(`HoL | ${label} request failed:`, error);
         const reason = error instanceof Error ? error.message : 'Unexpected error. See the GM console.';
@@ -213,8 +273,24 @@ export async function requestConsumable(token: Token, itemId: string): Promise<v
   });
 }
 
+export async function requestActionSkill(token: Token, target: Token | null, skillIds: string[]): Promise<void> {
+  const gm = game.users.activeGM;
+  if (!gm) throw new Error('An active GM is required to resolve actions.');
+  if (!token.actor?.isOwner) throw new Error('You do not control that unit.');
+  const scene = token.document.parent;
+  if (!scene || (target && target.document.parent?.id !== scene.id)) throw new Error('The units must be on the same scene.');
+  if (!skillIds.length) throw new Error('Select an action skill.');
+  await ChatMessage.create({
+    content: '<p>Action skill requested; awaiting the active GM.</p>',
+    whisper: [gm.id, game.user.id],
+    flags: { [SYSTEM_ID]: {
+      actionSkillRequest: { sceneId: scene.id, attackerId: token.id, targetId: target?.id ?? null, skillIds }
+    } }
+  });
+}
+
 /** Ask the active GM to resolve a combat using a server-created, authenticated chat request. */
-export async function requestCombat(attacker: Token, defender: Token): Promise<void> {
+export async function requestCombat(attacker: Token, defender: Token, strategies: string[] = []): Promise<void> {
   const gm = game.users.activeGM;
   if (!gm) throw new Error('An active GM is required to resolve combat.');
   if (!attacker.actor?.isOwner) throw new Error('You do not control the attacking unit.');
@@ -227,7 +303,7 @@ export async function requestCombat(attacker: Token, defender: Token): Promise<v
     whisper: [gm.id, game.user.id],
     flags: {
       [SYSTEM_ID]: {
-        combatRequest: { sceneId: scene.id, attackerId: attacker.id, defenderId: defender.id }
+        combatRequest: { sceneId: scene.id, attackerId: attacker.id, defenderId: defender.id, strategies }
       }
     }
   });
