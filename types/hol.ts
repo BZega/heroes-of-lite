@@ -18,7 +18,17 @@ export type DamageType = 'physical' | 'magical';
 export type SupportRank = 'C' | 'B' | 'A' | 'S';
 export type StatusKey = 'poisoned' | 'silenced' | 'berserk' | 'broken' | 'shocked' | 'injured';
 export type SkillType = 'technique' | 'action' | 'strategy' | 'reflex' | 'passive';
-export type CombatStrategy = 'gamble' | 'deep-bite' | 'hit-and-run' | 'lunge' | 'knock-back' | 'drag-back';
+export type CombatStrategy = 'gamble' | 'deep-bite' | 'hit-and-run' | 'lunge' | 'knock-back' | 'drag-back'
+  | 'bane' | 'curved-shot' | 'subdue' | 'triangle-attack' | 'galeforce' | 'fire-emblem' | 'pickpocket';
+export interface StrategyParameters {
+  bane?: number;
+  curvedShot?: { boost: number; attacks: number };
+}
+export interface PerformanceBenefits {
+  focused?: boolean;
+  fortunate?: boolean;
+  stalwart?: boolean;
+}
 export type CombatSide = 'attacker' | 'defender';
 export type CombatTechnique = 'sorcery-blade' | 'cease-conflict' | 'knightkneeler' | 'helmsplitter'
   | 'grounder' | 'bane-of-monsters' | 'astra' | 'sol' | 'luna' | 'dragon-fang' | 'finesse-blade'
@@ -268,6 +278,8 @@ export interface ForecastSide {
   techniqueMultiplier: number;
   techniqueHeals: number;
   vengeance: boolean;
+  automaticHit?: boolean;
+  automaticCrit?: boolean;
 
   /** Filled in by `buildForecast` once both sides are known. */
   canAct: boolean;
@@ -306,6 +318,9 @@ export interface CombatContext {
   defenderRescuePenalty?: boolean;
   alliesWithin?: (range: number) => number;
   attackerStrategies?: CombatStrategy[];
+  strategyParameters?: StrategyParameters;
+  attackerPerformance?: PerformanceBenefits;
+  defenderPerformance?: PerformanceBenefits;
   techniques?: StrikeTechniqueSelection[];
 }
 
@@ -318,6 +333,7 @@ export interface PostCombatEntry {
 }
 
 export interface CombatLogEntry {
+  automatic?: boolean;
   side: CombatSide;
   label: string;
   dice: number[];
@@ -332,9 +348,12 @@ export interface CombatLogEntry {
   chargeSpent?: number;
   healed?: number;
   combatEnded?: boolean;
+  reflexes?: string[];
+  reflected?: number;
 }
 
 export interface CombatResult {
+  hidden?: boolean;
   log: CombatLogEntry[];
   hp: Record<CombatSide, number>;
   postCombat: PostCombatEntry[];
@@ -376,4 +395,5 @@ export interface BuffFlagData {
   phaseOwner?: string;
   expires?: 'phaseStart' | 'phaseEnd';
   sourceUuid?: string;
+  performance?: keyof PerformanceBenefits;
 }

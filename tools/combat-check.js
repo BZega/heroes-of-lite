@@ -5,11 +5,12 @@
 
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
-import { buildForecast, resolveCombat, accuracyMode, rollChance, requiredRoll, effectiveMultiplier } from '../modules/combat/engine.ts';
+import { buildForecast, resolveCombat, combatSteps, accuracyMode, rollChance, requiredRoll, effectiveMultiplier } from '../modules/combat/engine.ts';
 import { diceNeeded, rollDicePool } from '../modules/combat/apply.ts';
 import { triangleRelation } from '../modules/rules.ts';
-import { validateCombatStrategies } from '../modules/combat/strategies.ts';
+import { availableCombatStrategies, validateCombatStrategies } from '../modules/combat/strategies.ts';
 import { availableCombatTechniques, validateTechniqueSelections } from '../modules/combat/techniques.ts';
+import { reactToStrike } from '../modules/combat/reflexes.ts';
 
 const refineSeeds = JSON.parse(await readFile(new URL('../data/seed/refines.json', import.meta.url), 'utf8'));
 const refineTags = id => refineSeeds.find(refine => refine.id === `refine.${id}`).tags;
@@ -67,7 +68,217 @@ function techniqueCombat(attacker, defender, choices) {
   return { forecast, result };
 }
 
+const withReflexes = (unit, keys, charge = 10) => withTechniques(unit, keys, charge);
+const reflexAlly = (unit, protects = ['defender']) => ({
+  id: 'protector', name: 'Protector', profile: unit, protects,
+  hp: unit.currentHP, remaining: unit.derived.charge, spent: 0
+});
+async function reflexCombat(attacker, defender, { distance = 1, allies = [], choose = (_unit, options) => options[0].key, rolls = [10] } = {}) {
+  const forecast = buildForecast({ attacker, defender, distance });
+  const units = ['attacker', 'defender'].map(side => {
+    const unit = side === 'attacker' ? attacker : defender;
+    return { id: side, name: side, profile: unit, side, protects: [], hp: unit.currentHP, remaining: unit.derived.charge, spent: 0 };
+  }).concat(allies);
+  const steps = combatSteps(forecast, { attacker: { hp: attacker.currentHP, maxHp: attacker.totals.hp },
+    defender: { hp: defender.currentHP, maxHp: defender.totals.hp } }, fixedRolls(rolls));
+  const prompts = [];
+  let step = steps.next();
+  while (!step.done) {
+    const outcome = await reactToStrike(step.value, forecast, units, async (unit, options, reason) => {
+      prompts.push({ unit: unit.id, keys: options.map(option => option.key), reason });
+      return choose(unit, options, reason);
+    });
+    step = steps.next(outcome);
+  }
+  return { result: step.value, prompts, units };
+}
+
 const tests = {
+  'Bane reserves 1+X for the whole combat, requires a dagger and never discounts its variable cost': () => {
+    const attacker = withTechniques(profile({ group: 'dagger', spd: 10 }), ['bane', 'quickened-pulse'], 6);
+    const defender = profile({ group: null, hp: 100 });
+    const selected = validateCombatStrategies(attacker, ['bane'], defender, { bane: 5 });
+    assert.equal(selected.cost, 6);
+    const f = buildForecast({ attacker, defender, context: { attackerStrategies: selected.strategies, strategyParameters: { bane: 5 } } });
+    assert.equal(f.attacker.hit, attacker.derived.hit + 5);
+    assert.equal(f.attacker.attackCount, 2);
+    assert.equal(attacker.derived.charge, 6, 'forecast reserves without persisting');
+    for (const bane of [0, 6, 1.5, '2', NaN]) assert.throws(() => validateCombatStrategies(attacker, ['bane'], defender, { bane }), /1 to 5/);
+    attacker.derived.charge = 5;
+    assert.throws(() => validateCombatStrategies(attacker, ['bane'], defender, { bane: 5 }), /Not enough/);
+    attacker.equipped.group = 'sword';
+    assert(!availableCombatStrategies(attacker, defender).some(option => option.key === 'bane'));
+  },
+  'Curved Shot prepays each selected Brave/follow-up strike and range still controls counterattacks': () => {
+    const attacker = withTechniques(profile({ group: 'bow', range: { min: 2, max: 2 }, spd: 10, tags: ['effect:brave'] }),
+      ['curved-shot', 'quickened-pulse', 'sol'], 10);
+    const defender = profile({ hp: 100 });
+    const parameters = { curvedShot: { boost: 2, attacks: 3 } };
+    const selected = validateCombatStrategies(attacker, ['curved-shot'], defender, parameters);
+    assert.equal(selected.cost, 9);
+    const f = buildForecast({ attacker, defender, distance: 4, context: { attackerStrategies: selected.strategies, strategyParameters: parameters } });
+    assert.equal(f.attacker.range.max, 4);
+    assert.equal(f.attacker.attackCount, 3);
+    assert.equal(f.defender.canAct, false);
+    assert.equal(f.defender.attackCount, 0);
+    assert.throws(() => validateTechniqueSelections(attacker, defender, f, [{ side: 'attacker', strike: 0, skills: ['sol'] }], 9), /Not enough/);
+    assert.throws(() => validateCombatStrategies(attacker, ['curved-shot'], defender, { curvedShot: { boost: 2, attacks: 4 } }), /Not enough/);
+    assert.throws(() => buildForecast({ attacker: { ...attacker, equipped: { ...attacker.equipped, tags: new Set() } }, defender,
+      distance: 4, context: { attackerStrategies: ['curved-shot'], strategyParameters: parameters } }), /more strikes/);
+    const close = buildForecast({ attacker, defender, distance: 1, context: { attackerStrategies: ['curved-shot'] } });
+    assert.equal(close.attacker.canAct, false, 'minimum Bow range is not extended downward');
+  },
+  'Subdue automatically criticals through impossible accuracy, denies follow-ups and preserves one HP': () => {
+    const attacker = withTechniques(profile({ atk: 30, spd: 20, tags: ['effect:brave', 'limit:noCrit'] }), ['subdue', 'quickened-pulse'], 2);
+    const defender = profile({ group: null, hp: 5, avoid: 100, critAvoid: 200 });
+    assert.equal(validateCombatStrategies(attacker, ['subdue'], defender).cost, 2);
+    const f = buildForecast({ attacker, defender, context: { attackerStrategies: ['subdue'] } });
+    assert.equal(f.attacker.hitChance, 1);
+    assert.equal(f.attacker.critChance, 1);
+    assert.equal(f.attackerFollowUp, false);
+    assert.equal(f.attacker.attackCount, 2, 'Brave is not a follow-up');
+    assert.equal(diceNeeded(f), 0);
+    const result = resolveCombat(f, { attacker: { hp: 30, maxHp: 30 }, defender: { hp: 5, maxHp: 5 } },
+      () => { throw new Error('Guaranteed hits must not roll accuracy or offer Divine Dice.'); });
+    assert.equal(result.hp.defender, 1);
+    assert(result.log.every(entry => entry.crit && entry.hit && entry.automatic));
+    assert.equal(result.log[1].damage, 0, 'later strikes cannot reduce 1 HP further');
+  },
+  'Triangle Attack guarantees only the next strike, not every Brave strike, and still allows counters': () => {
+    const attacker = withTechniques(profile({ atk: 2, might: 0, spd: 20, tags: ['effect:brave'] }), ['triangle-attack']);
+    const defender = profile({ hp: 100, avoid: 100, critAvoid: 200, spd: 20 });
+    const f = buildForecast({ attacker, defender, context: { attackerStrategies: ['triangle-attack'] } });
+    assert.equal(f.attackerFollowUp, false);
+    assert.equal(f.attacker.attackCount, 2);
+    assert.equal(f.defender.attackCount, 1);
+    assert.equal(f.order[1].profile.automaticHit, false);
+    const result = resolveCombat(f, { attacker: { hp: 30, maxHp: 30 }, defender: { hp: 100, maxHp: 100 } }, () => 1);
+    assert.equal(result.log[0].crit, true);
+    assert.equal(result.log[1].hit, false);
+    assert.equal(result.log[2].side, 'defender');
+  },
+  'Parity blocks Strategies, Techniques and adjacent Reflexes even when Charge is available': async () => {
+    const attacker = withTechniques(profile(), ['subdue', 'sol']);
+    const defender = withTechniques(profile(), ['parity']);
+    assert.deepEqual(availableCombatStrategies(attacker, defender), []);
+    assert.deepEqual(availableCombatTechniques(attacker, defender), []);
+    const ally = reflexAlly(withReflexes(profile(), ['guardian', 'beastly-ward']));
+    const { prompts } = await reflexCombat(attacker, defender, { allies: [ally] });
+    assert.equal(prompts.length, 0);
+  },
+  'Participation Charge does not require a counter and Guard suppresses base and bonus generation': () => {
+    const attacker = withTechniques(profile({ group: 'bow', range: { min: 2, max: 2 }, spd: 20 }), ['flashing-blade', 'galeforce'], 4);
+    const defender = profile({ group: null });
+    const run = () => resolveCombat(buildForecast({ attacker, defender, distance: 2, context: { attackerStrategies: ['galeforce'] } }),
+      { attacker: { hp: 30, maxHp: 30 }, defender: { hp: 30, maxHp: 30 } }, () => 1);
+    assert.deepEqual(run().chargeGained, { attacker: 2, defender: 1 });
+    defender.skillList.push(skill('Guard', ['effect:denyChargeToFoe']));
+    assert.deepEqual(run().chargeGained, { attacker: 0, defender: 1 });
+    defender.status.blocksCounter = true;
+    defender.equipped = profile().equipped;
+    assert.equal(run().chargeGained.defender, 1);
+  },
+  'Performance accuracy affects the first strike only and Stalwart stops only the foe follow-up': () => {
+    const attacker = profile({ atk: 2, might: 0, spd: 3, hit: 2, tags: ['effect:brave'] });
+    const defender = profile({ hp: 100, avoid: 5, spd: 10 });
+    const f = buildForecast({ attacker, defender, context: { attackerPerformance: { focused: true, fortunate: true, stalwart: true } } });
+    assert.equal(f.order[0].profile.mode, 'advantage');
+    assert.equal(f.order[1].profile.mode, 'normal');
+    assert.equal(f.order[2].profile.mode, 'disadvantage');
+    assert.equal(f.defenderFollowUp, false);
+    assert.equal(diceNeeded(f), 5);
+  },
+  'Reflex range checks offer Pavise/Counter at one space and Aegis/Countermagic beyond one': async () => {
+    for (const distance of [1, 2, 4]) {
+      const defender = withReflexes(profile({ group: null, hp: 100 }), ['pavise', 'aegis', 'counter', 'countermagic']);
+      const { result, prompts } = await reflexCombat(profile({ range: { min: 1, max: 4 } }), defender, { distance });
+      assert.deepEqual(prompts[0].keys, distance === 1 ? ['pavise', 'counter'] : ['aegis', 'countermagic']);
+      assert.equal(result.log[0].damage, 5);
+      assert.equal(result.log[0].reflected, 5);
+      assert.equal(result.hp.attacker, 25);
+      assert.equal(result.chargeSpent.defender, 4);
+    }
+  },
+  'Misses never trigger hit-only ally protection or Miracle; pre-accuracy Reflex costs still apply': async () => {
+    const ally = reflexAlly(withReflexes(profile(), ['beastly-ward', 'guardian']));
+    const { result, prompts } = await reflexCombat(profile(), withReflexes(profile({ group: null }), ['pavise', 'counter', 'miracle']),
+      { allies: [ally], rolls: [1] });
+    assert.equal(result.log[0].hit, false);
+    assert.equal(result.chargeSpent.defender, 4);
+    assert.equal(ally.spent, 0);
+    assert(prompts.every(prompt => prompt.unit === 'defender' && !prompt.keys.includes('miracle')));
+  },
+  'Reflex prompts stop when Charge runs out and do not propagate between Brave/follow-up strikes': async () => {
+    const attacker = profile({ spd: 10, tags: ['effect:brave'] });
+    const { result, prompts } = await reflexCombat(attacker, withReflexes(profile({ group: null, hp: 100 }), ['pavise'], 4));
+    assert.deepEqual(result.log.map(entry => entry.damage), [5, 5, 11, 11]);
+    assert.equal(prompts.length, 2);
+    assert.equal(result.chargeSpent.defender, 4);
+    const denied = await reflexCombat(profile(), withReflexes(profile({ group: null }), ['pavise', 'miracle'], 1));
+    assert.equal(denied.prompts.length, 0);
+    attacker.skillList.push(skill('Nihil', []));
+    assert.equal((await reflexCombat(attacker, withReflexes(profile({ group: null }), ['pavise']))).prompts.length, 0);
+  },
+  'Beastly Ward halves final strike damage after Pavise, without granting reflection to its user': async () => {
+    const ally = reflexAlly(withReflexes(profile(), ['beastly-ward']));
+    const { result } = await reflexCombat(profile(), withReflexes(profile({ group: null }), ['pavise']), { allies: [ally] });
+    assert.equal(result.log[0].damage, 2);
+    assert.equal(ally.spent, 1);
+    assert.equal(result.hp.defender, 28);
+    assert.equal(result.chargeSpent.defender, 2);
+    const enemy = reflexAlly(withReflexes(profile(), ['beastly-ward', 'guardian']), []);
+    assert.equal((await reflexCombat(profile(), profile({ group: null }), { allies: [enemy] })).prompts.length, 0);
+  },
+  'Guardian takes the ally-mitigated damage once, cannot chain redirects, and cannot reflect another unit damage': async () => {
+    const first = reflexAlly(withReflexes(profile({ def: 99, currentHP: 4 }), ['guardian']));
+    const second = { ...reflexAlly(withReflexes(profile(), ['guardian'])), id: 'other' };
+    const { result } = await reflexCombat(profile({ spd: 10 }), withReflexes(profile({ group: null }), ['counter']),
+      { allies: [first, second] });
+    assert.equal(first.hp, 0);
+    assert.equal(first.spent, 1);
+    assert.equal(second.hp, 19, 'second ally can protect the next strike, not redirect the first one again');
+    assert.equal(second.spent, 1);
+    assert.deepEqual(result.log.map(entry => entry.damage), [0, 0]);
+    assert.equal(result.hp.defender, 30);
+    assert.equal(result.hp.attacker, 30);
+  },
+  'Miracle appears only for otherwise lethal damage, including a Guardian, and leaves exactly one HP': async () => {
+    const defender = withReflexes(profile({ group: null, currentHP: 5 }), ['miracle'], 4);
+    let outcome = await reflexCombat(profile(), defender);
+    assert.equal(outcome.result.hp.defender, 1);
+    assert.equal(outcome.result.log[0].damage, 4);
+    assert.equal(outcome.result.chargeSpent.defender, 4);
+    outcome = await reflexCombat(profile(), withReflexes(profile({ group: null }), ['miracle']));
+    assert.equal(outcome.prompts.length, 0);
+    const protector = reflexAlly(withReflexes(profile({ currentHP: 2 }), ['guardian', 'miracle'], 4));
+    protector.profile.skillList.push(skill('Quickened Pulse', []));
+    outcome = await reflexCombat(profile(), profile({ group: null }), { allies: [protector] });
+    assert.equal(protector.hp, 1);
+    assert.equal(protector.spent, 4, 'Guardian 1 plus discounted Miracle 3');
+    assert.equal(outcome.result.hp.defender, 30);
+  },
+  'Counter reflects actual HP lost on a lethal hit without recursive reactions': async () => {
+    const { result, prompts } = await reflexCombat(withReflexes(profile(), ['counter']),
+      withReflexes(profile({ group: null, currentHP: 3 }), ['counter']));
+    assert.equal(result.hp.defender, 0);
+    assert.equal(result.hp.attacker, 27);
+    assert.equal(result.log[0].reflected, 3);
+    assert.equal(prompts.length, 1);
+  },
+  'The initiating unit can use Reflexes against a counterattack, but not against its own strike': async () => {
+    const { result, prompts } = await reflexCombat(withReflexes(profile(), ['pavise']), profile());
+    assert.deepEqual(prompts.map(prompt => prompt.unit), ['attacker']);
+    assert.equal(result.log[0].damage, 11);
+    assert.equal(result.log[1].damage, 5);
+    assert.equal(result.chargeSpent.attacker, 2);
+  },
+  'Declining and invalid Reflex replies cannot apply an art or spend Charge': async () => {
+    const defender = withReflexes(profile({ group: null }), ['pavise']);
+    const declined = await reflexCombat(profile(), defender, { choose: () => null });
+    assert.equal(declined.result.chargeSpent.defender, 0);
+    assert.equal(declined.result.log[0].damage, 11);
+    await assert.rejects(reflexCombat(profile(), defender, { choose: () => 'aegis' }), /no longer available/);
+  },
   'Each Brave and follow-up strike has independent Technique effects and Charge costs': () => {
     const keys = ['sol', 'luna', 'ignis', 'astra'];
     const attacker = withTechniques(profile({ spd: 10, currentHP: 10, tags: ['effect:brave'] }), keys, 12);

@@ -8,7 +8,7 @@
 import { triangleRelation, EFFECTIVE_TAGS, matchesTurnParity } from '../rules.ts';
 import { onAfterCombat, onBeforeCombat, onBeforeStrike, onIncomingDamage } from './skillLifecycle.ts';
 import { availableCombatTechniques, validateTechniqueSelections } from './techniques.ts';
-import { availableCombatStrategies } from './strategies.ts';
+import { readStrategyParameters, strategyCost } from './strategies.ts';
 import type {
   AccuracyMode, CombatContext, CombatForecast, CombatLogEntry, CombatResult,
   CombatSide, CombatState, ForecastSide, SkillModifiers,
@@ -82,12 +82,18 @@ interface SideOptions {
   rescuePenalty: boolean;
   foeRescuePenalty: boolean;
   techniques?: CombatTechnique[];
+  guaranteed?: boolean;
+  nonlethal?: boolean;
+  advantage?: boolean;
+  disadvantage?: boolean;
 }
 
 /** Build one side's attacking profile against the other. */
-function buildSide(profile: UnitProfile, foeProfile: UnitProfile, { isInitiator, mods, foeMods, turn, rescuePenalty, foeRescuePenalty, techniques = [] }: SideOptions): ForecastSide {
+function buildSide(profile: UnitProfile, foeProfile: UnitProfile, { isInitiator, mods, foeMods, turn, rescuePenalty, foeRescuePenalty, techniques = [],
+  guaranteed = false, nonlethal = false, advantage = false, disadvantage = false }: SideOptions): ForecastSide {
   const weapon = profile.equipped;
   const tags = new Set(weapon?.tags ?? []);
+  if (nonlethal) tags.add('limit:noLethal');
   const attributes: Partial<Record<CombatTechnique, string>> = { knightkneeler: 'effective:furred',
     helmsplitter: 'effective:scaled', grounder: 'effective:winged', 'bane-of-monsters': 'effective:fiendish' };
   for (const technique of techniques) if (attributes[technique]) tags.add(attributes[technique]!);
@@ -148,8 +154,8 @@ function buildSide(profile: UnitProfile, foeProfile: UnitProfile, { isInitiator,
 
   // Triangle Adept converts the triangle into full Advantage / Disadvantage (p.33).
   const mode = accuracyMode(hit, avoid, {
-    forceAdvantage: foeRescuePenalty || (mods.amplifyTriangle && triangle === 'advantage'),
-    forceDisadvantage: rescuePenalty || (mods.amplifyTriangle && triangle === 'disadvantage')
+    forceAdvantage: advantage || foeRescuePenalty || (mods.amplifyTriangle && triangle === 'advantage'),
+    forceDisadvantage: disadvantage || rescuePenalty || (mods.amplifyTriangle && triangle === 'disadvantage')
   });
 
   // A Killer refine or Wrath lowers the *opponent's* Critical Avoid.
@@ -186,11 +192,14 @@ function buildSide(profile: UnitProfile, foeProfile: UnitProfile, { isInitiator,
     critAvoidTarget,
     mode,
     hitNeeded,
-    hitChance: rollChance(hitNeeded, mode),
+    hitChance: guaranteed ? 1 : mods.criticalOnly
+      ? canCrit ? rollChance(Math.max(hitNeeded, critNeeded), mode) : 0 : rollChance(hitNeeded, mode),
+    automaticHit: guaranteed,
+    automaticCrit: guaranteed,
     canCrit,
     critMultiplier: numericTag(tags, 'critMultiplier:') ?? 2,
     critNeeded,
-    critChance: canCrit ? rollChance(critNeeded, mode) : 0,
+    critChance: guaranteed ? 1 : canCrit ? rollChance(mods.criticalOnly ? Math.max(hitNeeded, critNeeded) : critNeeded, mode) : 0,
     staffCounter,
     wrathfulStaff,
     // Fortune strips the multiplier from incoming critical hits (p.33).
@@ -223,16 +232,33 @@ export interface ForecastArgs {
 
 /** Produce the full combat preview between two units. */
 export function buildForecast({ attacker, defender, distance = 1, turn = 1, context = {} }: ForecastArgs): CombatForecast {
+  const strategies = context.attackerStrategies ?? [];
+  const parameters = readStrategyParameters(context.strategyParameters);
+  const cost = strategies.reduce((sum, key) => sum + strategyCost(attacker, key, parameters), 0);
   const { attacker: attackerMods, defender: defenderMods } =
     onBeforeCombat(attacker, defender, distance, turn, context);
+  const subdue = strategies.includes('subdue'), triangleAttack = strategies.includes('triangle-attack');
+  const sideOptions = (side: CombatSide, strike = 0): SideOptions => {
+    const initiator = side === 'attacker';
+    const benefits = initiator ? context.attackerPerformance : context.defenderPerformance;
+    const foeBenefits = initiator ? context.defenderPerformance : context.attackerPerformance;
+    return {
+      isInitiator: initiator, mods: initiator ? attackerMods : defenderMods,
+      foeMods: initiator ? defenderMods : attackerMods, turn,
+      rescuePenalty: initiator
+        ? context.attackerRescuePenalty ?? (!!context.attackerRescuing && !attacker.skills.has('savior'))
+        : context.defenderRescuePenalty ?? (!!context.defenderRescuing && !defender.skills.has('savior')),
+      foeRescuePenalty: initiator
+        ? context.defenderRescuePenalty ?? (!!context.defenderRescuing && !defender.skills.has('savior'))
+        : context.attackerRescuePenalty ?? (!!context.attackerRescuing && !attacker.skills.has('savior')),
+      guaranteed: initiator && (subdue || triangleAttack && strike === 0), nonlethal: initiator && subdue,
+      advantage: strike === 0 && !!benefits?.focused, disadvantage: strike === 0 && !!foeBenefits?.fortunate
+    };
+  };
 
-  const a = buildSide(attacker, defender, { isInitiator: true, mods: attackerMods, foeMods: defenderMods, turn,
-    rescuePenalty: context.attackerRescuePenalty ?? (!!context.attackerRescuing && !attacker.skills.has('savior')),
-    foeRescuePenalty: context.defenderRescuePenalty ?? (!!context.defenderRescuing && !defender.skills.has('savior')) });
-  const d = buildSide(defender, attacker, { isInitiator: false, mods: defenderMods, foeMods: attackerMods, turn,
-    rescuePenalty: context.defenderRescuePenalty ?? (!!context.defenderRescuing && !defender.skills.has('savior')),
-    foeRescuePenalty: context.attackerRescuePenalty ?? (!!context.attackerRescuing && !attacker.skills.has('savior')) });
-  if (attackerMods.criticalOnly) {
+  const a = buildSide(attacker, defender, sideOptions('attacker'));
+  const d = buildSide(defender, attacker, sideOptions('defender'));
+  if (attackerMods.criticalOnly && !a.automaticCrit) {
     a.critChance = a.canCrit ? rollChance(Math.max(a.hitNeeded, a.critNeeded), a.mode) : 0;
     a.hitChance = a.critChance;
   }
@@ -257,6 +283,7 @@ export function buildForecast({ attacker, defender, distance = 1, turn = 1, cont
   const followUpBlocked = attackerMods.denyFollowupBoth || defenderMods.denyFollowupBoth;
 
   const attackerFollowUp = a.canAct && !followUpBlocked && !defenderMods.denyFoeFollowup
+    && !subdue && !triangleAttack
     && !a.tags.has('limit:noFollowUp')
     && (spdDiff >= 4 || (attackerMods.guaranteedFollowup && d.canAct));
   const defenderFollowUp = d.canAct && !followUpBlocked && !attackerMods.denyFoeFollowup
@@ -285,6 +312,17 @@ export function buildForecast({ attacker, defender, distance = 1, turn = 1, cont
   if (d.canAct && !vantage) push('defender', 1, 'Counter');
   if (attackerFollowUp && !desperation) push('attacker', a.strikesPerAttack, 'Follow-up');
   if (defenderFollowUp) push('defender', 1, 'Follow-up');
+  if (strategies.includes('curved-shot') && a.canAct) {
+    const prepaid = context.strategyParameters?.curvedShot?.attacks ?? 1;
+    if (prepaid > order.filter(entry => entry.side === 'attacker').length) {
+      throw new Error('Curved Shot cannot prepay more strikes than this unit can make.');
+    }
+    let remaining = prepaid;
+    for (let index = 0; index < order.length;) {
+      if (order[index]!.side === 'attacker' && remaining-- <= 0) order.splice(index, 1);
+      else index++;
+    }
+  }
 
   a.attackCount = order.filter(entry => entry.side === 'attacker').length;
   d.attackCount = order.filter(entry => entry.side === 'defender').length;
@@ -301,24 +339,20 @@ export function buildForecast({ attacker, defender, distance = 1, turn = 1, cont
     defender: d,
     order
   };
-  if (context.techniques?.length) {
-    const strategyCost = availableCombatStrategies(attacker, defender)
-      .filter(option => context.attackerStrategies?.includes(option.key)).reduce((sum, option) => sum + option.cost, 0);
-    validateTechniqueSelections(attacker, defender, forecast, context.techniques, strategyCost);
+  {
+    if (context.techniques?.length) validateTechniqueSelections(attacker, defender, forecast, context.techniques, cost);
     const indices = { attacker: 0, defender: 0 };
     for (const entry of order) {
       const index = indices[entry.side]++;
-      const selected = context.techniques.find(choice => choice.side === entry.side && choice.strike === index);
-      if (!selected) continue;
+      const selected = context.techniques?.find(choice => choice.side === entry.side && choice.strike === index);
       const initiator = entry.side === 'attacker';
       const self = initiator ? attacker : defender, foe = initiator ? defender : attacker;
-      entry.techniques = selected.skills.map(key => availableCombatTechniques(self, foe).find(option => option.key === key)!);
+      if (selected) entry.techniques = selected.skills.map(key => availableCombatTechniques(self, foe).find(option => option.key === key)!);
       const base = forecast[entry.side];
+      if (!selected && !triangleAttack && !context.attackerPerformance && !context.defenderPerformance) continue;
       entry.profile = { ...buildSide(self, foe, {
-        isInitiator: initiator, mods: initiator ? attackerMods : defenderMods,
-        foeMods: initiator ? defenderMods : attackerMods, turn, techniques: selected.skills,
-        rescuePenalty: false, foeRescuePenalty: false
-      }), canAct: base.canAct, mode: base.mode, hitChance: base.hitChance, critChance: base.critChance };
+        ...sideOptions(entry.side, index), techniques: selected?.skills
+      }), canAct: base.canAct };
     }
   }
   return forecast;
@@ -333,13 +367,44 @@ export function resolveCombat(
   state: CombatState,
   rng: () => number = () => Math.ceil(Math.random() * 20)
 ): CombatResult {
+  const steps = combatSteps(forecast, state, rng);
+  let step = steps.next();
+  while (!step.done) step = steps.next();
+  return step.value;
+}
+
+export interface ReactionWindow {
+  stage: 'before' | 'accuracy' | 'hit';
+  side: CombatSide;
+  target: CombatSide;
+  strike: number;
+  damage: number;
+  hp: Record<CombatSide, number>;
+  dice?: number[];
+}
+
+export interface ReactionOutcome {
+  redirected?: boolean;
+  halve?: boolean;
+  reflect?: boolean;
+  damage?: number;
+  damageTaken?: number;
+  chargeSpent?: number;
+  notes?: string[];
+  dice?: number[];
+}
+
+/** Yield at reaction boundaries without rerolling or replaying an accepted Reflex. */
+export function* combatSteps(
+  forecast: CombatForecast, state: CombatState, rng: () => number
+): Generator<ReactionWindow, CombatResult, ReactionOutcome | undefined> {
   const hp: Record<CombatSide, number> = { attacker: state.attacker.hp, defender: state.defender.hp };
   const maxHp: Record<CombatSide, number> = { attacker: state.attacker.maxHp, defender: state.defender.maxHp };
   const log: CombatLogEntry[] = [];
   const chargeSpent = { attacker: 0, defender: 0 };
   let unequipped: CombatSide | undefined;
 
-  for (const entry of forecast.order) {
+  for (const [strike, entry] of forecast.order.entries()) {
     if (hp.attacker <= 0 || hp.defender <= 0) break;
 
     const side = entry.side;
@@ -355,21 +420,48 @@ export function resolveCombat(
       break;
     }
 
-    const { value, dice, total, hit: hitLanded, crit } = onBeforeStrike(profile, rng);
+    const beforeReaction = yield { stage: 'before', side, target: foe, strike, damage: 0,
+      hp: { ...hp } };
+    chargeSpent[foe] += beforeReaction?.chargeSpent ?? 0;
+    let accuracy = onBeforeStrike(profile, rng);
+    const reviewed = accuracy.dice.length ? yield { stage: 'accuracy', side, target: foe, strike, damage: 0,
+      hp: { ...hp }, dice: accuracy.dice } : undefined;
+    if (reviewed?.dice) {
+      let index = 0;
+      accuracy = onBeforeStrike(profile, () => {
+        const value = reviewed.dice![index++];
+        if (value === undefined) throw new Error('Reviewed accuracy dice are incomplete.');
+        return value;
+      });
+    }
+    const { value, dice, total, hit: hitLanded, crit } = accuracy;
 
     let damage = 0;
     let healed = 0;
+    let reflected = 0;
+    const reflexes = [...(beforeReaction?.notes ?? [])];
     if (hitLanded) {
       const before = hp[foe];
       damage = onIncomingDamage(profile, forecast[foe], hp[foe], crit, hp[side], maxHp[side]);
+      if (beforeReaction?.halve) damage = Math.floor(damage / 2);
+      const reaction = yield { stage: 'hit', side, target: foe, strike, damage,
+        hp: { ...hp } };
+      chargeSpent[foe] += reaction?.chargeSpent ?? 0;
+      reflexes.push(...(reaction?.notes ?? []));
+      damage = reaction?.damage ?? damage;
       hp[foe] = Math.max(0, hp[foe] - damage);
+      const taken = reaction?.damageTaken ?? Math.min(before, damage);
 
       if (profile.lifesteal || profile.techniqueHeals) {
-        const amount = Math.trunc(damage * (profile.lifesteal / 100))
-          + Math.floor(Math.min(before, damage) / 2) * profile.techniqueHeals * (forecast[foe].mods.reverseLifesteal ? -1 : 1);
+        const amount = Math.trunc((reaction?.redirected ? taken : damage) * (profile.lifesteal / 100))
+          + Math.floor(taken / 2) * profile.techniqueHeals * (forecast[foe].mods.reverseLifesteal ? -1 : 1);
         const after = Math.max(0, Math.min(maxHp[side], hp[side] + amount));
         healed = after - hp[side];
         hp[side] = after;
+      }
+      if (beforeReaction?.reflect) {
+        reflected = Math.min(before, damage);
+        hp[side] = Math.max(0, hp[side] - reflected);
       }
     }
 
@@ -382,9 +474,11 @@ export function resolveCombat(
       mode: profile.mode,
       hit: hitLanded,
       crit,
+      ...(profile.automaticHit ? { automatic: true } : {}),
       damage,
       targetHp: hp[foe],
-      ...(techniques?.length ? { techniques, chargeSpent: cost, healed } : {})
+      ...(techniques?.length ? { techniques, chargeSpent: cost, healed } : {}),
+      ...(reflexes.length ? { reflexes, reflected } : {})
     });
   }
 

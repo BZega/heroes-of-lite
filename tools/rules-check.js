@@ -13,6 +13,7 @@ import Handlebars from 'handlebars';
 // Minimal globals the sheet module touches at import/definition time.
 globalThis.foundry = {
   applications: {
+    ux: { TextEditor: { implementation: { enrichHTML: async value => String(value) } } },
     api: {
       HandlebarsApplicationMixin: Base => Base,
       ApplicationV2: class {
@@ -34,6 +35,7 @@ globalThis.foundry = {
   utils: { deepClone: value => structuredClone(value) }
 };
 globalThis.game = { actors: new Map(), user: { isGM: true, targets: new Set() }, settings: { get: () => false } };
+globalThis.canvas = null;
 
 const { default: HolActorSheet } = await import('../modules/sheets/holActorSheet.ts');
 const { default: HolSkillSheet } = await import('../modules/sheets/holSkillSheet.ts');
@@ -163,6 +165,74 @@ async function withSeedRefines(run) {
   }
 }
 
+async function withStrategyEncounter(run) {
+  await withTechniqueEncounter(async fixture => {
+    const seeds = JSON.parse(await readFile(new URL('../data/seed/skills.json', import.meta.url), 'utf8'));
+    const previousDialog = foundry.applications.api.DialogV2;
+    const previousDocument = globalThis.document;
+    const assign = async function(changes) {
+      for (const [path, value] of Object.entries(changes)) {
+        const keys = path.split('.');
+        let parent = this;
+        for (const key of keys.slice(0, -1)) parent = parent[key] ??= {};
+        parent[keys.at(-1)] = structuredClone(value);
+      }
+      return this;
+    };
+    const flag = async function(scope, key, value) { await this.update({ [`flags.${scope}.${key}`]: value }); };
+    const collections = new Map();
+    let serial = 0;
+    for (const actor of [fixture.hero, fixture.foe]) {
+      const entries = new Map(['w', ...actor.system.skills].map(id => [id, actor.items.get(id)]));
+      collections.set(actor, entries);
+      actor.items = { get: id => entries.get(id), find: fn => [...entries.values()].find(fn),
+        some: fn => [...entries.values()].some(fn), [Symbol.iterator]: () => entries.values() };
+      actor.flags = {};
+      actor.system.skills = [];
+      actor.system.money = 0;
+      actor.system.resources.hp.value = 90;
+      actor.setFlag = flag;
+      actor.createEmbeddedDocuments = async (type, data) => {
+        const documents = data.map(entry => ({ ...structuredClone(entry), id: `new-${++serial}`, disabled: false,
+          toObject() { const { toObject, ...data } = this; return structuredClone(data); } }));
+        if (type === 'ActiveEffect') actor.effects.push(...documents);
+        else for (const item of documents) entries.set(item.id, item);
+        return documents;
+      };
+      actor.deleteEmbeddedDocuments = async (type, ids) => {
+        if (type === 'ActiveEffect') actor.effects = actor.effects.filter(effect => !ids.includes(effect.id));
+        else for (const id of ids) entries.delete(id);
+      };
+    }
+    const grant = (actor, key) => {
+      const seed = seeds.find(seed => seed.id === `skill.${key}`);
+      assert.ok(seed, key);
+      const data = { id: key, name: seed.name, img: '', uuid: `${actor.uuid}.Item.${key}`, type: 'skill',
+        system: structuredClone(seed), flags: { 'heroes-of-lite': { sourceId: seed.id } } };
+      collections.get(actor).set(key, data);
+      actor.system.skills.push(key);
+      return data;
+    };
+    for (const token of [fixture.attacker, fixture.defender]) {
+      Object.assign(token.document, { name: token.name, update: assign, setFlag: flag,
+        disposition: token === fixture.attacker ? 1 : -1 });
+    }
+    const entries = [fixture.attacker, fixture.defender].map(token => ({
+      id: `c-${token.id}`, actor: token.actor, token: token.document, flags: {}, update: assign, setFlag: flag
+    }));
+    const phases = { types: ['Player', 'Enemy', 'Partner'], assignments: { 'c-hero': 'Player', 'c-foe': 'Enemy' },
+      index: 0, round: 1, activationRequired: true };
+    const combat = { id: 'strategies', round: 1, combatants: entries,
+      flags: { 'heroes-of-lite': { phases, activeUnit: { id: 'c-hero', round: 1, type: 'Player' } } },
+      update: assign, setFlag: flag };
+    game.combat = combat;
+    globalThis.document = { createElement: () => ({ set textContent(value) { this.innerHTML = value; } }) };
+    foundry.applications.api.DialogV2 = { confirm: async () => true, prompt: async () => null };
+    try { await run({ ...fixture, grant, collections, entries, phases, combat }); }
+    finally { foundry.applications.api.DialogV2 = previousDialog; globalThis.document = previousDocument; }
+  });
+}
+
 async function updateCombatantFlags(data) {
   this.flags['heroes-of-lite'] ??= {};
   for (const [key, value] of Object.entries(data)) {
@@ -223,7 +293,7 @@ const tests = {
     ]) {
       const sheet = Object.create(Sheet.prototype);
       Object.defineProperty(sheet, 'document', { value: {
-        name: 'Test', img: '', type: 'skill', pack: 'pack',
+        name: 'Test', img: '', type: file === 'skill-sheet.html' ? 'skill' : 'consumable', pack: 'pack',
         system: { toObject: source => { assert.equal(source, false); return structuredClone(system); } }
       } });
       const context = await sheet._prepareContext({});
@@ -232,8 +302,10 @@ const tests = {
       assert.ok(html.includes(system.effect));
       assert.equal(context.isReadonly, true);
       if (system.prerequisite) {
-        assert.ok(html.includes('level:5'));
-        assert.ok(html.includes('weapon:bow'));
+        assert.ok(html.includes('Level 5 or higher'));
+        assert.ok(html.includes('Bow proficiency'));
+        assert.ok(!html.includes('level:5'));
+        assert.ok(!html.includes('weapon:bow'));
         assert.ok(html.includes('+ X'));
       }
     }
@@ -316,6 +388,7 @@ const tests = {
     });
     const hero = makeToken('hero', attacker, 0);
     const enemy = makeToken('enemy', defender, 100);
+    scene.tokens = [hero.document, enemy.document];
     owner.targets.add(enemy);
     globalThis.canvas = { scene, grid: scene.grid, tokens: { placeables: [hero, enemy] } };
     game.user = owner;
@@ -406,6 +479,8 @@ const tests = {
       skills: ['gamble'], charge: 1, weaponProficiency: 'sword', inventory: { weapons: ['w'], items: [], equipped: 'w' }
     }, [weapon('w', 6), art]).document;
     const defender = sheetFor({}).document;
+    attacker.uuid = 'Actor.strategy-attacker';
+    defender.uuid = 'Actor.strategy-defender';
     const owner = { id: 'owner', isGM: false, targets: new Set() };
     attacker.isOwner = true;
     attacker.testUserPermission = user => user.id === owner.id;
@@ -421,6 +496,7 @@ const tests = {
     });
     const hero = token('hero', attacker, 0);
     const foe = token('foe', defender, 100);
+    scene.tokens = [hero.document, foe.document];
     owner.targets.add(foe);
     const previous = { user: game.user, users: game.users, combat: game.combat, canvas: globalThis.canvas };
     game.user = owner;
@@ -1805,7 +1881,7 @@ const tests = {
     } });
     sheet._generateWeaponName = () => 'Refined weapon';
     sheet._refreshWielderBonuses = async () => {};
-    foundry.applications.ux = { TextEditor: { implementation: { getDragEventData: () => ({ type: 'Item' }) } } };
+    foundry.applications.ux.TextEditor.implementation.getDragEventData = () => ({ type: 'Item' });
     globalThis.Item = { implementation: { fromDropData: async () => ({
       id: 'heavy', name: 'Heavy', type: 'refine',
       system: { appliesToWeaponGroups: ['siege'], category: 'gmOnly', costG: null, statBonuses: { might: 3 } }
@@ -1955,6 +2031,7 @@ const tests = {
       document: { uuid: 'Token.a', x: 0, y: 0, parent: scene } };
     const defenderToken = { id: 'b', name: 'Defender', actor: target,
       document: { uuid: 'Token.b', x: 100, y: 0, parent: scene } };
+    scene.tokens = [attackerToken.document, defenderToken.document];
     for (const unit of [actor, target]) {
       unit.update = async data => {
         if ('system.resources.hp.value' in data) unit.system.resources.hp.value = data['system.resources.hp.value'];
@@ -2375,8 +2452,416 @@ const tests = {
   }
 };
 
+tests['Reflex decisions persist combatant and Guardian HP/Charge while respecting reserved Techniques'] = async () => {
+  const { resolveAuthoritativeCombat } = await import('../modules/combat/authority.ts');
+  const seeds = JSON.parse(await readFile(new URL('../data/seed/skills.json', import.meta.url), 'utf8'));
+  const add = (actor, key) => {
+    const seed = seeds.find(seed => seed.id === `skill.${key}`);
+    const previousGet = actor.items.get;
+    const item = { id: key, name: seed.name, type: 'skill', system: seed, flags: { 'heroes-of-lite': { sourceId: seed.id } } };
+    actor.items.get = id => id === key ? item : previousGet(id);
+    actor.system.skills.push(key);
+  };
+  await withTechniqueEncounter(async f => {
+    const previous = { dialog: foundry.applications.api.DialogV2, randomID: foundry.utils.randomID };
+    let prompts = 0;
+    foundry.utils.randomID = () => `reflex-${++prompts}`;
+    foundry.applications.api.DialogV2 = { prompt: async options => {
+      assert.match(options.content, /Do you want to use Pavise/);
+      return 'pavise';
+    } };
+    try {
+      add(f.foe, 'pavise');
+      f.foe.system.charge = 2;
+      await resolveAuthoritativeCombat(f.attacker, f.defender, f.owner);
+      assert.equal(f.foe.system.resources.hp.value, 91);
+      assert.equal(f.foe.system.charge, 1);
+      assert.equal(prompts, 1, 'no second offer after spending all available Charge');
+      f.hero.system.resources.hp.value = 100;
+      f.hero.system.charge = 6;
+      add(f.hero, 'pavise');
+      f.foe.system.skills = [];
+      await resolveAuthoritativeCombat(f.attacker, f.defender, f.owner, [],
+        [{ side: 'attacker', strike: 0, skills: ['sol'] }, { side: 'attacker', strike: 1, skills: ['sol'] }]);
+      assert.equal(prompts, 1, 'reserved attack Techniques cannot be double-spent on a Reflex');
+      assert.equal(f.hero.system.charge, 1);
+      f.attacker.document.disposition = -1; f.defender.document.disposition = 1;
+      const guardian = { ...f.hero, id: 'protector', uuid: 'Actor.protector', name: 'Protector',
+        system: structuredClone(f.hero.system), effects: [],
+        async deleteEmbeddedDocuments(_type, ids) { this.effects = this.effects.filter(effect => !ids.includes(effect.id)); } };
+      guardian.system.skills = [];
+      guardian.system.charge = 1;
+      guardian.system.resources.hp.value = 4;
+      add(guardian, 'guardian');
+      const protector = { id: 'protector', uuid: 'Token.protector', actor: guardian, parent: f.attacker.document.parent,
+        x: 100, y: 100, width: 1, height: 1, disposition: 1, flags: {} };
+      f.attacker.document.parent.tokens.push(protector);
+      f.hero.system.skills = []; f.foe.system.resources.hp.value = 100;
+      foundry.applications.api.DialogV2.prompt = async options => { assert.match(options.content, /Guardian/); return 'guardian'; };
+      protector.x = 500;
+      await resolveAuthoritativeCombat(f.attacker, f.defender, f.owner);
+      assert.equal(guardian.system.charge, 1, 'nonadjacent allies are never offered Guardian');
+      protector.x = 100;
+      protector.flags = { 'heroes-of-lite': { rescue: { carriedBy: 'carrier' } } };
+      await resolveAuthoritativeCombat(f.attacker, f.defender, f.owner);
+      assert.equal(guardian.system.charge, 1, 'carried units cannot protect allies');
+      protector.flags = {};
+      f.foe.system.resources.hp.value = 100;
+      await resolveAuthoritativeCombat(f.attacker, f.defender, f.owner);
+      assert.equal(guardian.system.resources.hp.value, 0);
+      assert.equal(guardian.system.charge, 0);
+      assert.equal(f.foe.system.resources.hp.value, 94, 'only the first incoming strike is redirected');
+      f.foe.system.charge = 2;
+      add(f.foe, 'pavise');
+      foundry.applications.api.DialogV2.prompt = async () => { f.foe.system.charge = 0; return 'pavise'; };
+      await assert.rejects(resolveAuthoritativeCombat(f.attacker, f.defender, f.owner), /participant changed/);
+      assert.equal(f.foe.system.resources.hp.value, 94, 'stale reactions do not apply HP changes');
+    } finally {
+      foundry.applications.api.DialogV2 = previous.dialog; foundry.utils.randomID = previous.randomID;
+    }
+  });
+};
+
+tests['Reflex prompts accept only the selected active owner and fall back to the GM on timeout'] = async () => {
+  const { promptReflex, registerReflexPrompts } = await import('../modules/combat/reflexPrompt.ts');
+  await withTechniqueEncounter(async f => {
+    const previous = { dialog: foundry.applications.api.DialogV2, randomID: foundry.utils.randomID,
+      create: ChatMessage.create, warn: console.warn, timeout: globalThis.setTimeout, clear: globalThis.clearTimeout };
+    const owner = { id: 'foe', active: true, isGM: false, character: f.foe };
+    game.users.contents = [owner, { id: 'offline', active: false, isGM: false }];
+    let nonce = 0, unauthorized = 0, localPrompts = 0;
+    foundry.utils.randomID = () => `owner-reflex-${++nonce}`;
+    foundry.applications.api.DialogV2 = { prompt: async () => { localPrompts++; return null; } };
+    console.warn = () => unauthorized++;
+    registerReflexPrompts();
+    const hook = f.handlers.get('createChatMessage');
+    const options = [{ key: 'pavise', name: 'Pavise', cost: 2 }];
+    let requestData;
+    ChatMessage.create = async data => {
+      const message = await previous.create(data);
+      if (data.flags?.['heroes-of-lite']?.reflexPrompt) {
+        requestData = data.flags['heroes-of-lite'].reflexPrompt;
+        const reply = choice => ({ flags: { 'heroes-of-lite': { reflexReply: { id: requestData.id, choice } } }, async delete() {} });
+        hook(reply('pavise'), {}, f.owner.id);
+        hook(reply('aegis'), {}, owner.id);
+        hook(reply('pavise'), {}, owner.id);
+        hook(reply('pavise'), {}, owner.id);
+      }
+      return message;
+    };
+    try {
+      assert.equal(await promptReflex(f.foe, 'foe', options, 'Incoming attack'), 'pavise');
+      assert.equal(requestData.userId, owner.id);
+      assert.equal(unauthorized, 2, 'wrong owner and invalid art rejected; duplicate response ignored');
+      assert.equal(localPrompts, 0, 'GM is not prompted while the player answers');
+      owner.active = false;
+      await promptReflex(f.foe, 'foe', options, 'Incoming attack');
+      assert.equal(localPrompts, 1, 'offline owners use the GM immediately');
+      owner.active = true;
+      ChatMessage.create = previous.create;
+      globalThis.setTimeout = callback => { queueMicrotask(callback); return 1; };
+      globalThis.clearTimeout = () => {};
+      await promptReflex(f.foe, 'foe', options, 'Incoming attack');
+      assert.equal(localPrompts, 2);
+      assert.match(f.warnings.at(-1), /60 seconds.*GM will decide/);
+    } finally {
+      foundry.applications.api.DialogV2 = previous.dialog; foundry.utils.randomID = previous.randomID;
+      ChatMessage.create = previous.create; console.warn = previous.warn;
+      globalThis.setTimeout = previous.timeout; globalThis.clearTimeout = previous.clear;
+    }
+  });
+};
+
+tests['Only the requested player sees and answers a GM-authored Reflex prompt'] = async () => {
+  const { registerReflexPrompts } = await import('../modules/combat/reflexPrompt.ts');
+  await withTechniqueEncounter(async f => {
+    const previous = { dialog: foundry.applications.api.DialogV2, create: ChatMessage.create };
+    const owner = { id: 'foe', active: true, isGM: false, character: f.foe };
+    game.user = owner; f.gm.isSelf = false;
+    let prompts = 0, finish;
+    const response = new Promise(resolve => { finish = resolve; });
+    foundry.applications.api.DialogV2 = { prompt: async options => {
+      prompts++;
+      assert.match(options.content, /Do you want to use Pavise/);
+      return 'pavise';
+    } };
+    ChatMessage.create = async data => { finish(data); return {}; };
+    registerReflexPrompts();
+    const hook = f.handlers.get('createChatMessage');
+    const message = { id: 'reaction', flags: { 'heroes-of-lite': { reflexPrompt: {
+      id: 'owner-only', userId: owner.id, name: 'Foe', reason: 'Incoming attack',
+      options: [{ key: 'pavise', name: 'Pavise', cost: 2 }]
+    } } } };
+    try {
+      hook(message, {}, f.owner.id);
+      assert.equal(prompts, 0, 'non-GM prompt forgery ignored');
+      hook(message, {}, f.gm.id);
+      const reply = await response;
+      assert.equal(prompts, 1);
+      assert.deepEqual(reply.flags['heroes-of-lite'].reflexReply, { id: 'owner-only', choice: 'pavise' });
+      assert.deepEqual(reply.whisper, [f.gm.id, owner.id]);
+      await Promise.resolve();
+    } finally { foundry.applications.api.DialogV2 = previous.dialog; ChatMessage.create = previous.create; }
+  });
+};
+
+tests['Miracle uses the Divine Dice-reviewed hit without replaying accepted reactions'] = async () => {
+  const { resolveAuthoritativeCombat } = await import('../modules/combat/authority.ts');
+  await withTechniqueEncounter(async f => {
+    const previous = { dialog: foundry.applications.api.DialogV2, settings: game.settings, randomID: foundry.utils.randomID };
+    const seed = JSON.parse(await readFile(new URL('../data/seed/skills.json', import.meta.url), 'utf8'))
+      .find(seed => seed.id === 'skill.miracle');
+    const get = f.foe.items.get;
+    f.foe.items.get = id => id === 'miracle' ? { name: seed.name, system: seed } : get(id);
+    f.foe.system.skills.push('miracle');
+    f.foe.system.resources.hp.value = 3;
+    f.foe.system.charge = 4;
+    f.hero.system.resources.hp.value = 100;
+    const settings = new Map([['divineDice', true], ['divineState', { session: 1, recharged: 1, used: [] }]]);
+    game.settings = { get: (_scope, key) => settings.get(key), set: async (_scope, key, value) => settings.set(key, value) };
+    let divine = 0, reflex = 0;
+    foundry.utils.randomID = () => 'miracle-divine';
+    foundry.applications.api.DialogV2 = { prompt: async options => {
+      if (options.window.title.startsWith('Divine Dice')) return ++divine === 1 ? { index: 0, value: 1 } : { value: 0 };
+      reflex++; return 'miracle';
+    } };
+    try {
+      await resolveAuthoritativeCombat(f.attacker, f.defender, f.owner);
+      assert.equal(reflex, 1, 'miss after replacement does not offer Miracle; lethal follow-up does');
+      assert.equal(f.foe.system.resources.hp.value, 1);
+      assert.equal(f.foe.system.charge, 1);
+    } finally {
+      foundry.applications.api.DialogV2 = previous.dialog; game.settings = previous.settings;
+      foundry.utils.randomID = previous.randomID;
+    }
+  });
+};
+
+tests['Staff Techniques heal and cure other allied units, spend validated Charge, and expose Cease Conflict without Wrathful Staff'] = async () => {
+  const { buildRefineIndex } = await import('../modules/refineIndex.ts');
+  const { resolveAuthoritativeStaffEffect, registerCombatAuthority } = await import('../modules/combat/authority.ts');
+  const { promptStaffEffect } = await import('../modules/combat/staff.ts');
+  const previous = { game: globalThis.game, ui: globalThis.ui, canvas: globalThis.canvas, document: globalThis.document,
+    chat: globalThis.ChatMessage, dialog: foundry.applications.api.DialogV2, hooks: globalThis.Hooks };
+  const seeds = JSON.parse(await readFile(new URL('../data/seed/skills.json', import.meta.url), 'utf8'));
+  const skills = ['revitalize', 'heavenly-light', 'cease-conflict', 'quickened-pulse', 'imbue', 'multitask'].map(key => {
+    const seed = seeds.find(entry => entry.id === `skill.${key}`);
+    return { id: key, name: seed.name, type: 'skill', system: seed,
+      flags: { 'heroes-of-lite': { sourceId: seed.id } } };
+  });
+  skills.push({ id: 'nihil', name: 'Nihil', type: 'skill', system: { type: 'passive' } });
+  const staff = { id: 'staff', name: 'Restore', type: 'weapon', system: {
+    weaponGroup: 'staff', might: 5, range: { min: 1, max: 1 }, innateAttributes: ['refine.restore'] } };
+  const actors = Array.from({ length: 7 }, (_, index) => {
+    const actor = sheetFor({
+      level: 25, charge: 6, weaponProficiency: 'staff',
+      resources: { hp: { value: index === 5 ? 0 : 2 } },
+      inventory: { weapons: ['staff'], items: [], equipped: 'staff' },
+      skills: index === 0 ? skills.filter(skill => skill.id !== 'nihil').map(skill => skill.id) : []
+    }, [staff, ...skills], ['poisoned', 'injured']).document;
+    Object.assign(actor, { id: `s${index}`, uuid: `Actor.s${index}`, isOwner: true,
+      testUserPermission: user => user.id === 'owner' || user.isGM,
+      async update(data) {
+        for (const [key, value] of Object.entries(data)) {
+          const parts = key.split('.');
+          const parent = parts.slice(0, -1).reduce((object, part) => object[part], this);
+          parent[parts.at(-1)] = value;
+        }
+      },
+      async deleteEmbeddedDocuments(_type, ids) { this.effects = this.effects.filter(effect => !ids.includes(effect.id)); }
+    });
+    return actor;
+  });
+  const scene = { id: 'staff-techniques', grid: { size: 100 }, tokens: [] };
+  const tokens = actors.map((actor, index) => ({ id: actor.id, name: actor.id, actor, document: {
+    id: actor.id, name: actor.id, uuid: `Token.${actor.id}`, actor, parent: scene,
+    x: index === 1 || index === 3 ? 100 : index * 1000, y: 0, width: 1, height: 1,
+    disposition: index === 3 ? -1 : 1,
+    flags: index === 4 ? { 'heroes-of-lite': { rescue: { carriedBy: 's0' } } } : {}
+  } }));
+  scene.tokens = [...tokens.map(token => token.document), { ...tokens[2].document, id: 'duplicate' }];
+  const owner = { id: 'owner', isGM: false, targets: new Set([tokens[1]]) };
+  const gm = { id: 'gm', isGM: true, isSelf: true };
+  const refines = [{ id: 'restore', type: 'refine', name: 'Restore',
+    flags: { 'heroes-of-lite': { sourceId: 'refine.restore' } }, system: { tags: ['statusCure:all'] } }];
+  const packs = [{ collection: 'heroes-of-lite.hol-player-refines', documentName: 'Item', getDocuments: async () => refines }];
+  packs.get = id => packs.find(pack => pack.collection === id);
+  const messages = [];
+  try {
+    globalThis.game = { ...previous.game, user: owner, combat: null, packs, items: [],
+      users: { activeGM: gm, get: id => id === owner.id ? owner : gm } };
+    globalThis.canvas = { scene, tokens: { placeables: tokens } };
+    globalThis.ui = { notifications: { error() {} } };
+    globalThis.document = { createElement: () => ({ set textContent(value) { this.innerHTML = value; }, innerHTML: '' }) };
+    globalThis.ChatMessage = { create: async data => { messages.push(data); return {}; }, getSpeaker: () => ({}) };
+    await buildRefineIndex();
+    const [caster, primary, ally, enemy, carried, defeated, distant] = actors;
+    await assert.rejects(resolveAuthoritativeStaffEffect(tokens[0], tokens[1], 'heal', owner, 'revitalize'), /cannot be used/);
+    caster.system.charge = 1;
+    await assert.rejects(resolveAuthoritativeStaffEffect(tokens[0], tokens[1], 'heal', owner, 'heavenly-light'), /Not enough Charge/);
+    assert.equal(primary.system.resources.hp.value, 2);
+    caster.system.charge = 6;
+
+    let promptIndex = 0;
+    foundry.applications.api.DialogV2 = { prompt: async options => {
+      if (promptIndex++ === 0) return 'heal';
+      assert.match(options.content, /heavenly-light/);
+      assert.match(options.content, /2 Charge/);
+      return { technique: 'heavenly-light', strategy: '' };
+    } };
+    let handler;
+    globalThis.Hooks = { on: (name, callback) => { if (name === 'createChatMessage') handler = callback; } };
+    registerCombatAuthority();
+    await promptStaffEffect(tokens[0], tokens[1]);
+    const request = messages.at(-1);
+    assert.equal(request.flags['heroes-of-lite'].staffRequest.technique, 'heavenly-light');
+    await new Promise((resolve, reject) => handler({
+      flags: request.flags, async delete() { resolve(); }, async update(data) { reject(new Error(data.content)); }
+    }, {}, owner.id));
+    assert.equal(primary.system.resources.hp.value, 7, 'ordinary staff healing respects Injured');
+    assert.equal(ally.system.resources.hp.value, 12, 'linked tokens heal only once');
+    assert.equal(distant.system.resources.hp.value, 12, 'no additional range limit');
+    for (const actor of [caster, enemy, carried]) assert.equal(actor.system.resources.hp.value, 2);
+    assert.equal(defeated.system.resources.hp.value, 0);
+    assert.equal(caster.system.charge, 5, '6 - discounted 2 + earned 1');
+    assert.match(messages.at(-1).content, /Heavenly Light.*2 Charge.*s2: restores 10 HP/);
+
+    await resolveAuthoritativeStaffEffect(tokens[0], tokens[1], 'restore', owner, 'revitalize');
+    for (const actor of [primary, ally, distant]) {
+      assert.deepEqual(actor.effects.map(effect => effect.flags['heroes-of-lite'].status.key), ['injured']);
+    }
+    for (const actor of [caster, enemy, carried, defeated]) assert.equal(actor.effects.length, 2);
+    assert.equal(caster.system.charge, 4);
+    ally.effects.push({ id: 'again', ...statusEffectData('poisoned') });
+    await resolveAuthoritativeStaffEffect(tokens[0], tokens[1], 'restore', owner, 'revitalize');
+    assert.equal(ally.effects.length, 2, 'no mass cure when primary has no curable status');
+    primary.system.resources.hp.value = 15;
+    await resolveAuthoritativeStaffEffect(tokens[0], tokens[1], 'heal', owner, 'heavenly-light');
+    assert.equal(ally.system.resources.hp.value, 12, 'no mass heal from a full-HP target');
+
+    caster.system.skills = caster.system.skills.filter(id => id !== 'quickened-pulse');
+    caster.system.charge = 6;
+    primary.system.resources.hp.value = 2;
+    const combatants = tokens.map((token, index) => ({ id: `c${index}`, actor: token.actor, token: token.document,
+      async setFlag() {} }));
+    game.combat = { combatants, flags: { 'heroes-of-lite': { phases: {
+      types: ['Player', 'Partner', 'Enemy'], index: 0, round: 1,
+      assignments: { c0: 'Player', c1: 'Player', c2: 'Partner', c3: 'Enemy', c4: 'Player', c5: 'Player', c6: 'Enemy' }
+    } } } };
+    await resolveAuthoritativeStaffEffect(tokens[0], tokens[1], 'heal', owner, 'heavenly-light');
+    assert.equal(ally.system.resources.hp.value, 15, 'allied Partner healed up to its HP cap');
+    assert.equal(distant.system.resources.hp.value, 12, 'phase assignments override friendly disposition');
+    assert.equal(caster.system.charge, 4, '6 - undiscounted 3 + earned 1');
+    caster.system.skills = caster.system.skills.filter(id => id !== 'heavenly-light');
+    await assert.rejects(resolveAuthoritativeStaffEffect(tokens[0], tokens[1], 'heal', owner, 'heavenly-light'), /not learned/);
+    game.combat = null;
+
+    owner.targets = new Set([tokens[3]]);
+    caster.system.charge = 6;
+    enemy.system.level = 26;
+    await assert.rejects(resolveAuthoritativeStaffEffect(tokens[0], tokens[3], 'cease-conflict', owner), /not available/);
+    enemy.system.level = 25;
+    enemy.system.skills = ['nihil'];
+    await assert.rejects(resolveAuthoritativeStaffEffect(tokens[0], tokens[3], 'cease-conflict', owner), /not available/);
+    enemy.system.skills = [];
+    enemy.effects.push({ id: 'refine-buff', flags: { 'heroes-of-lite': { buff: { kind: 'refine', key: 'weapon' } } } });
+    foundry.applications.api.DialogV2 = { prompt: async options => {
+      assert.match(options.content, /Cease Conflict/);
+      return 'cease-conflict';
+    } };
+    await promptStaffEffect(tokens[0], tokens[3]);
+    assert.equal(messages.at(-1).flags['heroes-of-lite'].staffRequest.effect, 'cease-conflict');
+    await resolveAuthoritativeStaffEffect(tokens[0], tokens[3], 'cease-conflict', owner);
+    assert.equal(enemy.system.inventory.equipped, '');
+    assert(!enemy.effects.some(effect => effect.id === 'refine-buff'), 'disarming clears weapon refine effects');
+    assert.equal(enemy.system.resources.hp.value, 2);
+    assert.equal(caster.system.charge, 5);
+    assert.deepEqual(messages.at(-1).rolls, [], 'Cease Conflict does not roll accuracy');
+
+    owner.targets = new Set([tokens[1]]);
+    caster.system.skills.push('heavenly-light');
+    caster.system.charge = 4;
+    await assert.rejects(resolveAuthoritativeStaffEffect(tokens[0], tokens[1], 'heal', owner, 'heavenly-light', 'imbue'), /Not enough/);
+    caster.system.charge = 5;
+    primary.system.resources.hp.value = 2;
+    await resolveAuthoritativeStaffEffect(tokens[0], tokens[1], 'heal', owner, 'heavenly-light', 'imbue');
+    assert.equal(primary.system.resources.hp.value, 12, 'Imbue adds exactly 5 to the normal 5 HP heal');
+    assert.equal(caster.system.charge, 1, '2 + 3 are paid together, then 1 Charge earned');
+    await assert.rejects(resolveAuthoritativeStaffEffect(tokens[0], tokens[1], 'heal', owner, undefined, 'imbue'), /Not enough/);
+    await assert.rejects(resolveAuthoritativeStaffEffect(tokens[0], tokens[1], 'heal', owner, undefined, 'multitask'), /Strategy.*cannot be used/);
+    await assert.rejects(resolveAuthoritativeStaffEffect(tokens[0], tokens[1], 'restore', owner, undefined, 'imbue'), /Strategy.*cannot be used/);
+    caster.system.charge = 5;
+    primary.system.resources.hp.value = 2;
+    await resolveAuthoritativeStaffEffect(tokens[0], tokens[1], 'restore', owner, 'revitalize', 'multitask');
+    assert.equal(primary.system.resources.hp.value, 7, 'non-healing Restore also heals exactly 5');
+    assert.equal(primary.effects.length, 1, 'Injured is still not cured');
+    assert.equal(caster.system.charge, 1);
+    caster.system.charge = 5;
+    caster.system.skills.push('nihil');
+    await assert.rejects(resolveAuthoritativeStaffEffect(tokens[0], tokens[1], 'heal', owner, undefined, 'imbue'), /not learned/);
+    caster.system.skills = caster.system.skills.filter(id => id !== 'nihil');
+    owner.targets = new Set([tokens[3]]);
+    await assert.rejects(resolveAuthoritativeStaffEffect(tokens[0], tokens[3], 'cease-conflict', owner, undefined, 'multitask'), /Strategy.*cannot be used/);
+  } finally {
+    globalThis.game = previous.game; globalThis.ui = previous.ui; globalThis.canvas = previous.canvas; globalThis.document = previous.document;
+    globalThis.ChatMessage = previous.chat; globalThis.Hooks = previous.hooks;
+    foundry.applications.api.DialogV2 = previous.dialog;
+    await buildRefineIndex();
+  }
+};
+
+tests['Seeded item summaries distinguish prerequisites from automation tags and show only meaningful bonuses'] = async () => {
+  const { itemPresentation, readablePrerequisites, readableBonuses } = await import('../modules/sheets/itemPresentation.ts');
+  const seeds = JSON.parse(await readFile(new URL('../data/seed/skills.json', import.meta.url), 'utf8'));
+  const drawBack = seeds.find(skill => skill.id === 'skill.draw-back');
+  const summary = itemPresentation('skill', { ...drawBack, prerequisite: drawBack.prereq });
+  assert.deepEqual(summary.requirements, []);
+  assert(!JSON.stringify(summary).includes('Level 5'));
+  assert(!JSON.stringify(summary).includes('movement:self'));
+  assert.deepEqual(readablePrerequisites({ typeGroup: 'infantry', prerequisite: ['level:5', 'skill:monstrous|weapon:curse'] }),
+    ['Infantry movement', 'Level 5 or higher', 'Monstrous learned OR Curse proficiency']);
+  assert.deepEqual(readablePrerequisites({ typeGroup: 'sword, lance, and axe', prerequisite: ['weapon:lance|strike'] }),
+    ['Lance proficiency OR Strike proficiency'], 'explicit proficiency alternatives override the group label');
+  assert.deepEqual(readablePrerequisites({ typeGroup: 'fiend', prerequisite: [] }, { name: 'Monstrous' }), []);
+  assert.deepEqual(readablePrerequisites({ typeGroup: 'personal', prerequisite: [] }), ['GM-approved personal skill']);
+  assert.deepEqual(readableBonuses({ hp: null, atk: 0, might: 3, minRange: -1, avoid: undefined }),
+    [{ label: 'Weapon Might', value: '+3' }, { label: 'Minimum range', value: '-1' }]);
+  const herb = itemPresentation('consumable', { uses: 0, costG: 0, range: 'Self', temporaryStatBonuses: { hp: 0 } });
+  assert.deepEqual(herb.bonusRows, []);
+  assert(herb.itemFacts.some(fact => fact.value === 'Spent (0)'));
+  assert(itemPresentation('weapon', { costG: null }).itemFacts.some(fact => fact.value === 'Not priced in the rules'));
+};
+
+tests['Player compendium skill sheets expose readable requirements and the same character eligibility used by drag/drop'] = async () => {
+  await withCreationFixture(async ({ actor, catalog }) => {
+    const skill = catalog.find(item => item.id === 'skill.luna');
+    const sheet = Object.create(HolSkillSheet.prototype);
+    Object.defineProperty(sheet, 'document', { value: { ...skill, pack: 'heroes-of-lite.hol-skills',
+      system: { ...skill.system, toObject: () => structuredClone(skill.system) } } });
+    game.user.character = actor;
+    let context = await sheet._prepareContext({});
+    assert.equal(context.eligibility.state, 'blocked');
+    assert.match(context.eligibility.detail, /level 20/i);
+    actor.system.level = 20;
+    actor.system.weaponProficiency = 'lance';
+    context = await sheet._prepareContext({});
+    assert.equal(context.eligibility.state, 'eligible');
+    actor.system.skills = [skill.id];
+    actor.items.get = id => id === skill.id ? skill : undefined;
+    context = await sheet._prepareContext({});
+    assert.equal(context.eligibility.state, 'known');
+    game.user.character = null;
+    context = await sheet._prepareContext({});
+    assert.equal(context.eligibility, undefined);
+    assert(context.requirements.includes('Level 20 or higher'));
+    assert(context.requirements.includes('Lance proficiency OR Strike proficiency'));
+  });
+};
+
 async function withCreationFixture(run) {
-  const previous = { game: globalThis.game, ui: globalThis.ui, dialog: foundry.applications.api.DialogV2 };
+  const previous = { game: globalThis.game, ui: globalThis.ui, dialog: foundry.applications.api.DialogV2,
+    actor: globalThis.Actor, chat: globalThis.ChatMessage, hooks: globalThis.Hooks, fromUuid: globalThis.fromUuid,
+    expandObject: foundry.utils.expandObject };
   const catalog = [];
   for (const [file, type] of [['skills', 'skill'], ['weapons', 'weapon'], ['consumables', 'consumable']]) {
     const seeds = JSON.parse(await readFile(new URL(`../data/seed/${file}.json`, import.meta.url), 'utf8'));
@@ -2388,18 +2873,48 @@ async function withCreationFixture(run) {
   }
   const settings = new Map([['divineDice', false], ['classicMode', false], ['classicMapOnly', false],
     ['divineRecharge', 3], ['divineState', { session: 1, recharged: 1, used: [] }]]);
-  const gm = { id: 'gm', isGM: true, isSelf: true };
-  globalThis.game = { ...previous.game, user: { id: 'player', isGM: false, targets: new Set() }, combat: null,
-    users: { activeGM: gm, get: id => id === 'gm' ? gm : game.user },
+  const player = { id: 'player', isGM: false, targets: new Set() };
+  const secondPlayer = { ...player, id: 'second-player' };
+  const gm = { id: 'gm', isGM: true, get isSelf() { return game.user.id === 'gm'; } };
+  globalThis.game = { ...previous.game, user: player, combat: null,
+    users: { activeGM: gm, get: id => [gm, player, secondPlayer].find(user => user.id === id) },
     settings: { get: (_scope, key) => settings.get(key), set: async (_scope, key, value) => settings.set(key, value) },
     packs: new Map(['hol-skills', 'hol-weapons', 'hol-consumables'].map(name =>
       [`heroes-of-lite.${name}`, { getDocuments: async () => catalog.filter(item =>
         item.type === (name === 'hol-skills' ? 'skill' : name === 'hol-weapons' ? 'weapon' : 'consumable')) }])) };
   const warnings = [];
-  globalThis.ui = { notifications: { error: text => warnings.push(text), warn: text => warnings.push(text), info() {} } };
+  const infos = [];
+  globalThis.ui = { notifications: { error: text => warnings.push(text), warn: text => warnings.push(text), info: text => infos.push(text) } };
   const actor = sheetFor({ weaponProficiency: 'sword' }).document;
+  globalThis.Actor = previous.actor ?? class {};
+  Object.setPrototypeOf(actor, Actor.prototype);
   const items = [];
+  const owners = new Set([player.id, secondPlayer.id]);
+  const merge = (base, changes) => {
+    const result = structuredClone(base);
+    for (const [key, value] of Object.entries(changes)) {
+      result[key] = value && typeof value === 'object' && !Array.isArray(value)
+        ? merge(result[key] ?? {}, value) : structuredClone(value);
+    }
+    return result;
+  };
+  foundry.utils.expandObject = flat => {
+    const result = {};
+    for (const [path, value] of Object.entries(flat)) {
+      const keys = path.split('.');
+      let current = result;
+      for (const key of keys.slice(0, -1)) current = current[key] ??= {};
+      current[keys.at(-1)] = structuredClone(value);
+    }
+    return result;
+  };
   Object.assign(actor, { uuid: 'Actor.creation', id: 'creation', isOwner: true, flags: {},
+    testUserPermission: user => user.isGM || owners.has(user.id),
+    clone(data) {
+      const entries = (data.items ?? items).map(item => ({ ...item, id: item._id ?? item.id }));
+      return { ...actor, system: merge(actor.system, data.system ?? {}), flags: merge(actor.flags, data.flags ?? {}),
+        items: { get: id => entries.find(item => item.id === id) } };
+    },
     items: { get: id => items.find(item => item.id === id), map: fn => items.map(fn),
       find: fn => items.find(fn), some: fn => items.some(fn), get size() { return items.length; },
       [Symbol.iterator]: () => items[Symbol.iterator]() },
@@ -2424,13 +2939,28 @@ async function withCreationFixture(run) {
     },
     async setFlag(scope, key, value) { await actor.update({ [`flags.${scope}.${key}`]: value }); }
   });
+  const handlers = new Map();
+  const messages = [];
+  globalThis.Hooks = { on: (name, handler) => { handlers.set(name, handler); } };
+  globalThis.fromUuid = async uuid => uuid === actor.uuid ? actor : null;
+  globalThis.ChatMessage = { async create(data) {
+    const message = { ...data, async update(changes) { Object.assign(this, changes); } };
+    messages.push(message);
+    return message;
+  } };
+  const dispatch = async (message, userId = player.id) => {
+    game.user = gm;
+    await handlers.get('createChatMessage')(message, {}, userId);
+  };
   const draft = { step: 0, level: 1, movementType: 'infantry', weaponProficiency: 'sword', size: 'medium',
     stats: { hp: 20, atk: 8, spd: 5, dex: 3, def: 3, res: 3, luck: 3 },
     nonCombat: { strength: 3, intellect: 3, perception: 0, charisma: 0 },
     skills: ['skill.shove', 'skill.draw-back'] };
-  try { await run({ catalog, actor, draft, items, settings, warnings, gm }); }
+  try { await run({ catalog, actor, draft, items, settings, warnings, infos, gm, player, secondPlayer, owners, messages, dispatch }); }
   finally {
     globalThis.game = previous.game; globalThis.ui = previous.ui; foundry.applications.api.DialogV2 = previous.dialog;
+    globalThis.Actor = previous.actor; globalThis.ChatMessage = previous.chat; globalThis.Hooks = previous.hooks;
+    globalThis.fromUuid = previous.fromUuid; foundry.utils.expandObject = previous.expandObject;
   }
 }
 
@@ -2457,7 +2987,8 @@ tests['Guided creation enforces exact allocations, movement bonus, slot count an
 tests['Creation grants the canonical free weapon, Herb and 1000 Gold once without resetting existing characters'] = async () => {
   const { STARTING_WEAPONS, finalizeCreation, sourceId } = await import('../modules/creation.ts');
   for (const [group, weaponId] of Object.entries(STARTING_WEAPONS)) {
-    await withCreationFixture(async ({ actor, draft, catalog, items }) => {
+    await withCreationFixture(async ({ actor, draft, catalog, items, gm }) => {
+      game.user = gm;
       draft.weaponProficiency = group;
       await finalizeCreation(actor, draft, catalog);
       assert.equal(actor.system.money, 1000);
@@ -2472,7 +3003,8 @@ tests['Creation grants the canonical free weapon, Herb and 1000 Gold once withou
       assert.equal(items.length, 4);
     });
   }
-  await withCreationFixture(async ({ actor, draft, catalog }) => {
+  await withCreationFixture(async ({ actor, draft, catalog, gm }) => {
+    game.user = gm;
     actor.system.money = 5;
     await assert.rejects(() => finalizeCreation(actor, draft, catalog), /empty inventory/);
     assert.equal(actor.system.money, 5);
@@ -2481,8 +3013,9 @@ tests['Creation grants the canonical free weapon, Herb and 1000 Gold once withou
 };
 
 tests['Creation workflow saves a resumable draft, follows the five steps and commits only at review'] = async () => {
-  const { openCreation } = await import('../modules/creation.ts');
-  await withCreationFixture(async ({ actor, draft }) => {
+  const { openCreation, registerCreationAuthority } = await import('../modules/creation.ts');
+  await withCreationFixture(async ({ actor, draft, messages, dispatch, infos }) => {
+    registerCreationAuthority();
     let responses = [
       { level: '1', movementType: 'infantry', weaponProficiency: 'sword', size: 'medium' },
       null
@@ -2494,9 +3027,177 @@ tests['Creation workflow saves a resumable draft, follows the five steps and com
     responses = [draft.stats, draft.nonCombat, { skill0: 'skill.shove' },
       { skill0: 'skill.shove', skill1: 'skill.draw-back' }, {}];
     await openCreation(actor);
+    assert.equal(actor.system.money, 0);
+    assert.match(infos.at(-1), /sent to the active GM/);
+    assert.equal(messages.length, 1);
+    await dispatch(messages[0]);
+    assert.match(messages[0].content, /completed/);
     assert.equal(actor.flags['heroes-of-lite'].creationComplete, true);
     assert.equal(actor.flags['heroes-of-lite'].creationDraft, null);
     assert.equal(actor.system.money, 1000);
+  });
+};
+
+tests['Higher-level creation reproduces legal growth at every cap boundary without granting extra non-combat points'] = async () => {
+  const { validateCombatPoints, validateCreationPoints, combatPointBudget } = await import('../modules/creation.ts');
+  const { STAT_FLOOR, statCapsForLevel } = await import('../modules/rules.ts');
+  await withCreationFixture(async ({ draft }) => {
+    const natural = { ...STAT_FLOOR };
+    for (let level = 1; level <= 30; level++) {
+      const caps = statCapsForLevel(level);
+      let points = level === 1 ? 12 : 3;
+      for (const key of Object.keys(natural)) {
+        const amount = Math.min(points, (key === 'hp' ? caps.hp : caps.stat) - natural[key]);
+        natural[key] += amount;
+        points -= amount;
+      }
+      assert.equal(points, 0);
+      assert.doesNotThrow(() => validateCreationPoints({ ...draft, level, stats: { ...natural } }));
+    }
+    for (const level of [2, 11, 16, 21, 26]) {
+      const previous = statCapsForLevel(level - 1);
+      const stats = { ...STAT_FLOOR, atk: previous.stat + 4 };
+      let points = combatPointBudget(level) - (stats.atk - STAT_FLOOR.atk);
+      let spare;
+      for (const key of Object.keys(stats).filter(key => key !== 'atk')) {
+        const cap = key === 'hp' ? previous.hp : previous.stat;
+        const amount = Math.min(points, cap - stats[key]);
+        stats[key] += amount;
+        points -= amount;
+        if (stats[key] < cap) spare = key;
+      }
+      assert.equal(points, 0);
+      assert.throws(() => validateCombatPoints({ ...draft, level, stats }), /normal leveling/);
+      stats.atk--;
+      stats[spare]++;
+      assert.doesNotThrow(() => validateCreationPoints({ ...draft, level, stats }));
+      assert.throws(() => validateCreationPoints({ ...draft, level, stats,
+        nonCombat: { ...draft.nonCombat, perception: 1 } }), /6 non-combat/);
+    }
+    assert.throws(() => validateCombatPoints({ ...draft, level: Infinity }), /valid starting level/);
+  });
+};
+
+tests['Wizard, sheet drops, personal button and picker enforce the same single personal replacement slot'] = async () => {
+  const { skillSlotError, personalSkillSlot } = await import('../modules/skills.ts');
+  const { validateCreation } = await import('../modules/creation.ts');
+  const { default: SkillPicker } = await import('../modules/sheets/skillPicker.ts');
+  await withCreationFixture(async ({ actor, draft, catalog, items, warnings }) => {
+    actor.flags = { 'heroes-of-lite': { creationPermissions: { personal: true, higherLevel: true, startingLevel: 5 } } };
+    actor.system.level = 5;
+    const perform = catalog.find(item => item.id === 'skill.perform');
+    const shove = catalog.find(item => item.id === 'skill.shove');
+    const other = catalog.find(item => item.id === 'skill.draw-back');
+    const personal = { id: 'personal', name: 'Custom', type: 'skill', system: { typeGroup: 'personal', effect: 'Custom effect.' },
+      flags: { 'heroes-of-lite': { personal: true } } };
+    items.push(shove, other, perform, personal);
+    assert.equal(personalSkillSlot([shove, other, perform]), 1, 'later Perform does not move the personal slot');
+    assert.equal(skillSlotError(personal, 2, [shove, other, perform], 10) !== null, true);
+    assert.equal(skillSlotError(personal, 2, [shove, perform], 1) !== null, true, 'Level 5 must be unlocked');
+    assert.equal(skillSlotError(personal, 2, [shove, perform], 5), null);
+    assert.equal(skillSlotError(personal, 1, [shove, other], 1), null);
+    assert.match(skillSlotError(personal, 1, [shove, perform, personal], 5), /Only one/);
+    assert.match(skillSlotError(other, 1, [shove, perform, personal], 5), /starting free-choice/);
+
+    const higher = { ...draft, level: 5, stats: { ...draft.stats, hp: 30, atk: 10 },
+      skills: ['skill.shove', 'skill.perform', 'personal.custom'], performStats: ['atk', 'spd', 'def', 'res'],
+      personal: { name: 'Custom', effect: 'Custom effect.' } };
+    assert.doesNotThrow(() => validateCreation(higher, actor, catalog));
+    assert.throws(() => validateCreation({ ...higher, skills: ['skill.shove', 'skill.draw-back', 'personal.custom'] }, actor, catalog), /starting free-choice/);
+    const sheet = Object.create(HolActorSheet.prototype);
+    Object.defineProperty(sheet, 'document', { value: actor });
+    actor.system.skills = [shove.id, other.id];
+    await sheet._addSkillToActor(personal, 2);
+    assert.equal(actor.system.skills[2], undefined);
+    assert.match(warnings.at(-1), /starting free-choice/);
+    await sheet._addSkillToActor(personal, 1);
+    assert.equal(actor.system.skills[1], personal.id);
+    actor.system.skills = [shove.id, perform.id];
+    const picker = new SkillPicker(sheet);
+    picker.catalog = [personal];
+    sheet.render = async () => sheet;
+    picker.render = async () => picker;
+    assert.equal((await picker._prepareContext()).skills.length, 1);
+    personal.flags['heroes-of-lite'].sourceId = 'skill.custom';
+    await SkillPicker.learn.call(picker, {}, { dataset: { skill: 'skill.custom' } });
+    assert.equal(actor.system.skills[2], personal.id, 'picker uses the performer replacement slot');
+    actor.system.skills = [shove.id, other.id, perform.id];
+    actor.system.level = 10;
+    assert.equal((await picker._prepareContext()).skills.length, 0, 'later Perform does not open a later personal slot');
+    foundry.applications.api.DialogV2 = { prompt: async () => { throw new Error('Must not prompt for an invalid personal slot'); } };
+    await HolActorSheet._onPersonalSkill.call(sheet);
+    assert.match(warnings.at(-1), /must be empty/);
+  });
+};
+
+tests['GM creation authority serializes distinct clients, rechecks current ownership and never inherits GM eligibility'] = async () => {
+  const { registerCreationAuthority, requestCreation, finalizeCreation } = await import('../modules/creation.ts');
+  await withCreationFixture(async ({ actor, draft, catalog, items, gm, player, secondPlayer, messages, dispatch }) => {
+    registerCreationAuthority();
+    await assert.rejects(() => finalizeCreation(actor, draft, catalog), /active GM/);
+    assert.equal(await requestCreation(actor, draft), false);
+    game.user = secondPlayer;
+    assert.equal(await requestCreation(actor, draft), false);
+    assert.equal(actor.system.money, 0);
+    assert.deepEqual(messages[0].whisper, [gm.id, player.id]);
+    await Promise.all([dispatch(messages[0], player.id), dispatch(messages[1], secondPlayer.id)]);
+    assert.equal(actor.system.money, 1000);
+    assert.equal(items.length, 4);
+    assert.match(messages[0].content, /completed/);
+    assert.match(messages[1].content, /already been completed/);
+  });
+  for (const scenario of ['ownership', 'personal', 'level', 'gm-only', 'malformed', 'spoofed-author']) {
+    await withCreationFixture(async ({ actor, draft, catalog, owners, player, messages, dispatch }) => {
+      registerCreationAuthority();
+      actor.flags = { 'heroes-of-lite': { creationPermissions: { personal: true } } };
+      await requestCreation(actor, draft);
+      const request = messages[0].flags['heroes-of-lite'].creationRequest;
+      if (scenario === 'ownership') owners.delete(player.id);
+      if (scenario === 'personal') {
+        request.draft.skills[1] = 'personal.custom';
+        request.draft.personal = { name: 'Custom', effect: 'Effect' };
+        actor.flags['heroes-of-lite'].creationPermissions.personal = false;
+      }
+      if (scenario === 'level') request.draft.level = 5;
+      if (scenario === 'gm-only') {
+        const gmSkill = { ...catalog.find(item => item.type === 'skill'), id: 'gm-only', name: 'GM Only',
+          system: { prerequisite: ['gmOnly'] }, flags: { 'heroes-of-lite': { sourceId: 'skill.gm-only' } } };
+        catalog.push(gmSkill);
+        request.draft.skills[1] = 'skill.gm-only';
+      }
+      if (scenario === 'malformed') request.draft.stats = null;
+      if (scenario === 'spoofed-author') request.userId = 'gm';
+      await dispatch(messages[0], scenario === 'spoofed-author' ? 'unknown-user' : player.id);
+      assert.match(messages[0].content, /failed/);
+      assert.equal(actor.system.money, 0, scenario);
+      assert.equal(actor.items.size, 0, scenario);
+    });
+  }
+  await withCreationFixture(async ({ actor, draft }) => {
+    game.users.activeGM = null;
+    await assert.rejects(() => requestCreation(actor, draft), /active GM/);
+  });
+};
+
+tests['Creation review previews canonical derived values, complete grants and escaped personal text without persisting'] = async () => {
+  const { creationSummary, finalizeCreation } = await import('../modules/creation.ts');
+  await withCreationFixture(async ({ actor, draft, catalog, gm }) => {
+    const custom = { ...draft, movementType: 'armor', skills: ['skill.shove', 'personal.custom'],
+      personal: { name: '<img src=x onerror=alert(1)>', effect: '<script>bad()</script>\nSecond line' } };
+    const html = creationSummary(actor, custom, catalog);
+    for (const text of ['Base combat stats', 'Effective combat stats', 'Non-combat stats', 'Power', 'Critical avoid',
+      'Con', 'Aid', 'Move', 'Traits', 'Skills', '1,000', 'Herb', 'Iron Sword', 'Finish Creation',
+      '&lt;img', '&lt;script&gt;']) assert(html.includes(text), text);
+    assert(!html.includes('<script>'));
+    assert(html.includes('<dt>Con</dt><dd>4</dd>'));
+    assert(html.includes('<dt>Move</dt><dd>4</dd>'));
+    assert(html.includes('<dt>Power</dt><dd>14</dd>'));
+    assert.equal(actor.system.money, 0);
+    assert.equal(actor.items.size, 0);
+    game.user = gm;
+    await finalizeCreation(actor, custom, catalog);
+    assert.equal(actor.system.movementType, 'armor');
+    assert.equal(actor.system.stats.atk + actor.items.get(actor.system.inventory.equipped).system.might, 14);
   });
 };
 
@@ -2605,6 +3306,7 @@ tests['Divine Dice recomputes combat before applying HP and spends shared dice o
 tests['Stabilization validates every whole-action helper, doubles staff contribution and restores an unspent KO ally'] = async () => {
   const { stabilizeUnits } = await import('../modules/optionalRules.ts');
   await withCreationFixture(async ({ actor, gm }) => {
+    game.user = gm;
     actor.system.resources.hp.value = 0;
     actor.createEmbeddedDocuments = async (type, entries) => {
       assert.equal(type, 'ActiveEffect');
@@ -2661,6 +3363,392 @@ tests['GM-authorized starting purchases charge Gold atomically and reject disall
       await assert.rejects(() => buyStartingItem(actor, herb), /Not enough Gold/);
       assert.equal(actor.items.size, 1);
     } finally { foundry.utils.randomID = previousRandom; }
+  });
+};
+
+tests['Variable Strategy controls share Technique reservations and transmit validated prepaid strikes to the GM'] = async () => {
+  const { default: Forecast } = await import('../modules/combat/forecast.ts');
+  const { default: ActionMenu } = await import('../modules/combat/actionMenu.ts');
+  const { registerCombatAuthority } = await import('../modules/combat/authority.ts');
+  await withStrategyEncounter(async f => {
+    f.grant(f.hero, 'curved-shot'); f.grant(f.hero, 'sol'); f.grant(f.hero, 'quickened-pulse');
+    f.hero.system.weaponProficiency = 'bow';
+    Object.assign(f.hero.items.get('w').system, { weaponGroup: 'bow', range: { min: 2, max: 2 } });
+    f.hero.system.charge = 10;
+    f.defender.document.x = 500;
+    const menu = new ActionMenu(f.attacker);
+    const menuContext = await menu._prepareContext();
+    assert.equal(menuContext.canAttack, true, 'the menu must allow opening an affordable extended-range forecast');
+    assert.match(menuContext.attackHint, /Curved Shot will be selected automatically/);
+    const app = new Forecast(f.attacker, f.defender);
+    let context = await app._prepareContext();
+    assert.equal(context.strategies.find(skill => skill.key === 'curved-shot').selected, true);
+    assert.deepEqual(app._strategyParameters, { curvedShot: { boost: 3, attacks: 1 } });
+    assert.equal(context.charge, 6, 'automatically reserve only the minimum range bonus and one strike');
+    assert.equal(context.outOfRange, false);
+    const boost = new EventTarget(), count = new EventTarget();
+    boost.dataset = { strategyValue: 'curved-shot' }; boost.value = '3';
+    count.dataset = { strategyValue: 'curved-attacks' }; count.value = '2';
+    app.element = { querySelector: () => null, querySelectorAll: selector => selector === 'select[data-strategy-value]' ? [boost, count] : [] };
+    app.render = async () => app; app.close = async () => {};
+    app._onRender({}, {});
+    boost.dispatchEvent(new Event('change'));
+    count.dispatchEvent(new Event('change'));
+    context = await app._prepareContext();
+    assert.equal(context.charge, 2, 'two strikes reserve 8, not a discounted variable price');
+    assert.equal(context.attacker.attackCount, 2);
+    assert.equal(context.defender.canAct, false);
+    assert.equal(context.strategies[0].values[4].disabled, true, 'unaffordable X=5 is disabled');
+    app._techniques = [{ side: 'attacker', strike: 0, skills: ['sol'] }];
+    context = await app._prepareContext();
+    assert.equal(context.charge, 0);
+    assert.equal(f.hero.system.charge, 10, 'reservations remain local');
+    await Forecast._onFight.call(app);
+    const request = f.messages.at(-1);
+    assert.deepEqual(request.flags['heroes-of-lite'].combatRequest.strategyParameters, { curvedShot: { boost: 3, attacks: 2 } });
+    registerCombatAuthority();
+    await f.handlers.get('createChatMessage')(request, {}, f.owner.id);
+    assert.equal(await request.completed, 'deleted');
+    assert.equal(f.hero.system.charge, 1, 'prepaid 8 + Sol 2, then earned 1');
+    assert.equal(f.foe.system.charge, 7, 'unable to counter still participates');
+    f.hero.system.charge = 0;
+    context = await app._prepareContext();
+    assert.match(context.selectionError, /Not enough/);
+  });
+};
+
+tests['Curved Shot auto-selection respects normal range, eligibility, funds, living units and manual removal'] = async () => {
+  const { default: Forecast } = await import('../modules/combat/forecast.ts');
+  const { registerCombatAuthority } = await import('../modules/combat/authority.ts');
+  await withStrategyEncounter(async f => {
+    f.grant(f.hero, 'curved-shot');
+    f.grant(f.foe, 'parity');
+    const cases = [
+      { name: 'normal range', distance: 2 },
+      { name: 'below minimum range', distance: 1 },
+      { name: 'maximum extension', distance: 7, charge: 6, boost: 5 },
+      { name: 'beyond maximum extension', distance: 8, charge: 20 },
+      { name: 'insufficient Charge', distance: 5, charge: 3 },
+      { name: 'exact Charge', distance: 5, charge: 4, boost: 3 },
+      { name: 'uses actual maximum range', distance: 5, maxRange: 3, boost: 2 },
+      { name: 'not learned', distance: 5, unlearned: true },
+      { name: 'wrong weapon', distance: 5, group: 'dagger' },
+      { name: 'Parity', distance: 5, parity: true },
+      { name: 'defeated attacker', distance: 5, attackerHP: 0 },
+      { name: 'defeated target', distance: 5, defenderHP: 0 }
+    ];
+    for (const test of cases) {
+      f.hero.system.skills = test.unlearned ? [] : ['curved-shot'];
+      f.foe.system.skills = test.parity ? ['parity'] : [];
+      f.hero.system.weaponProficiency = test.group ?? 'bow';
+      Object.assign(f.hero.items.get('w').system, {
+        weaponGroup: test.group ?? 'bow', range: { min: 2, max: test.maxRange ?? 2 }
+      });
+      f.hero.system.charge = test.charge ?? 6;
+      f.hero.system.resources.hp.value = test.attackerHP ?? 90;
+      f.foe.system.resources.hp.value = test.defenderHP ?? 90;
+      f.defender.document.x = test.distance * 100;
+      const app = new Forecast(f.attacker, f.defender);
+      const context = await app._prepareContext();
+      assert.equal(context.strategies.some(skill => skill.key === 'curved-shot' && skill.selected),
+        !!test.boost, test.name);
+      if (test.boost) {
+        assert.deepEqual(app._strategyParameters, { curvedShot: { boost: test.boost, attacks: 1 } }, test.name);
+        assert.equal(context.charge, f.hero.system.charge - (1 + test.boost), test.name);
+        assert.equal(context.outOfRange, false, test.name);
+      }
+      assert.equal(f.hero.system.charge, test.charge ?? 6, 'opening a forecast must not spend Charge');
+    }
+    f.hero.system.resources.hp.value = f.foe.system.resources.hp.value = 90;
+    const app = new Forecast(f.attacker, f.defender);
+    const choice = new EventTarget();
+    choice.dataset = { strategy: 'curved-shot' };
+    choice.checked = false;
+    app.element = { querySelector: () => null,
+      querySelectorAll: selector => selector === 'input[data-strategy]' ? [choice] : [] };
+    app.render = async () => app;
+    app.close = async () => {};
+    app._onRender({}, {});
+    choice.dispatchEvent(new Event('change'));
+    let context = await app._prepareContext();
+    assert.equal(context.strategies[0].selected, false, 'manual unchecking must survive rendering');
+    assert.equal(context.charge, 6);
+    assert.equal(context.outOfRange, true);
+    const reopened = new Forecast(f.attacker, f.defender);
+    reopened.render = async () => reopened;
+    Forecast._onResetArts.call(reopened);
+    context = await reopened._prepareContext();
+    assert.equal(context.strategies[0].selected, false, 'resetting must not reselect the Art');
+    await Forecast._onCancel.call(app);
+    assert.equal(f.hero.system.charge, 6, 'cancelling must not spend Charge');
+    f.hero.system.charge = 4;
+    const confirmed = new Forecast(f.attacker, f.defender);
+    confirmed.close = async () => {};
+    await Forecast._onFight.call(confirmed);
+    const request = f.messages.at(-1);
+    assert.deepEqual(request.flags['heroes-of-lite'].combatRequest.strategyParameters,
+      { curvedShot: { boost: 3, attacks: 1 } });
+    registerCombatAuthority();
+    await f.handlers.get('createChatMessage')(request, {}, f.owner.id);
+    assert.equal(await request.completed, 'deleted');
+    assert.equal(f.hero.system.charge, 1, 'automatically selected art spends 4 Charge, then combat earns 1');
+  });
+};
+
+tests['Triangle Attack requires a fresh GM approval and denies or stale decisions spend nothing'] = async () => {
+  const { resolveAuthoritativeCombat } = await import('../modules/combat/authority.ts');
+  await withStrategyEncounter(async f => {
+    f.grant(f.hero, 'triangle-attack');
+    let prompts = 0;
+    foundry.applications.api.DialogV2.confirm = async options => {
+      prompts++;
+      assert.match(options.content, /two other allies.*Triangle Attack/);
+      return false;
+    };
+    await assert.rejects(resolveAuthoritativeCombat(f.attacker, f.defender, f.owner, ['triangle-attack']), /did not approve/);
+    assert.equal(f.entries[0].flags['heroes-of-lite'], undefined);
+    assert.equal(f.hero.system.charge, 6);
+    foundry.applications.api.DialogV2.confirm = async () => { f.defender.document.x = 200; return true; };
+    await assert.rejects(resolveAuthoritativeCombat(f.attacker, f.defender, f.owner, ['triangle-attack']), /battlefield changed/);
+    assert.equal(f.hero.system.charge, 6);
+    f.defender.document.x = 100;
+    foundry.applications.api.DialogV2.confirm = async () => { prompts++; return true; };
+    await resolveAuthoritativeCombat(f.attacker, f.defender, f.owner, ['triangle-attack']);
+    assert.equal(f.foe.system.resources.hp.value, 78, 'one automatically critical strike, not a follow-up');
+    assert.equal(f.hero.system.charge, 7, 'zero-cost art still earns combat Charge');
+    assert.equal(prompts, 2);
+  });
+};
+
+tests['Galeforce refreshes movement and every action budget once per phase, even after another refresh'] = async () => {
+  const { resolveAuthoritativeCombat } = await import('../modules/combat/authority.ts');
+  const { availableWholeAction, halfActionsUsed, refreshUnit } = await import('../modules/combat/actionState.ts');
+  const { movementState } = await import('../modules/combat/movement.ts');
+  await withStrategyEncounter(async f => {
+    f.grant(f.hero, 'galeforce'); f.grant(f.hero, 'quickened-pulse');
+    f.hero.system.charge = 10;
+    await f.attacker.document.setFlag('heroes-of-lite', 'movement', {
+      encounterId: f.combat.id, round: 1, type: 'Player', used: 4, canterUsed: 2
+    });
+    await f.entries[0].setFlag('heroes-of-lite', 'halfActions', { round: 1, type: 'Player', count: 1 });
+    await resolveAuthoritativeCombat(f.attacker, f.defender, f.owner, ['galeforce']);
+    assert.equal(f.hero.system.charge, 8, 'discounted 3, then earned 1');
+    assert.equal(availableWholeAction(f.attacker).id, 'c-hero');
+    assert.equal(halfActionsUsed(f.attacker), 0);
+    assert.equal(movementState(f.attacker).used, 0);
+    assert.equal(f.attacker.document.flags['heroes-of-lite'].movement.canterUsed, 0);
+    await refreshUnit(f.attacker.document, true);
+    await assert.rejects(resolveAuthoritativeCombat(f.attacker, f.defender, f.owner, ['galeforce']), /already been used/);
+    assert.equal(f.hero.system.charge, 8);
+    f.phases.round = 2;
+    await f.combat.setFlag('heroes-of-lite', 'activeUnit', { id: 'c-hero', round: 2, type: 'Player' });
+    await resolveAuthoritativeCombat(f.attacker, f.defender, f.owner, ['galeforce']);
+    assert.equal(f.hero.system.charge, 6);
+  });
+};
+
+tests['Perform refreshes only eligible adjacent non-performers and its passives expire or consume at their specified times'] = async () => {
+  const { resolveAuthoritativeActionSkill, resolveAuthoritativeActivation } = await import('../modules/combat/authority.ts');
+  const { endedTurn, finishUnitTurn } = await import('../modules/combat/actionState.ts');
+  const { performanceContext, consumePerformance } = await import('../modules/combat/performance.ts');
+  const { clearPhaseSkillBuffs } = await import('../modules/effects/buffs.ts');
+  await withStrategyEncounter(async f => {
+    f.grant(f.hero, 'perform');
+    for (const key of ['performance-of-the-focused', 'performance-of-the-fortunate', 'performance-of-the-stalwart', 'inspiring-performance']) f.grant(f.hero, key);
+    await f.hero.setFlag('heroes-of-lite', 'performStats', ['atk', 'spd', 'dex', 'luck']);
+    f.phases.assignments['c-foe'] = 'Player';
+    await f.entries[1].setFlag('heroes-of-lite', 'endedTurn', { round: 1, type: 'Player' });
+    await f.entries[1].setFlag('heroes-of-lite', 'wholeAction', { round: 1, type: 'Player' });
+    f.defender.document.x = 200;
+    await assert.rejects(resolveAuthoritativeActionSkill(f.attacker, f.defender, ['perform'], f.owner), /adjacent/);
+    f.defender.document.x = 100;
+    f.grant(f.foe, 'perform');
+    await assert.rejects(resolveAuthoritativeActionSkill(f.attacker, f.defender, ['perform'], f.owner), /another performer/);
+    f.foe.system.skills = [];
+    await f.defender.document.setFlag('heroes-of-lite', 'rescueRecovery', { encounterId: f.combat.id, round: 1 });
+    await assert.rejects(resolveAuthoritativeActionSkill(f.attacker, f.defender, ['perform'], f.owner), /dropped unit/);
+    f.defender.document.flags['heroes-of-lite'].rescueRecovery = null;
+    await resolveAuthoritativeActionSkill(f.attacker, f.defender, ['perform'], f.owner);
+    assert.equal(endedTurn(f.entries[1], 1, 'Player'), false);
+    assert.equal(f.entries[1].flags['heroes-of-lite'].halfActions.count, 0);
+    assert.equal(f.defender.document.flags['heroes-of-lite'].movement.used, 0);
+    assert.equal(f.hero.system.charge, 6, 'Perform neither spends nor generates Charge');
+    assert.equal(f.foe.effects.length, 4);
+    assert.deepEqual(performanceContext(f.foe, f.hero).attackerPerformance, { focused: true, fortunate: true, stalwart: true });
+    await finishUnitTurn(f.attacker);
+    await resolveAuthoritativeActivation(f.defender, f.gm);
+    assert.equal(f.combat.flags['heroes-of-lite'].activeUnit.id, 'c-foe');
+    await consumePerformance(f.foe, f.hero, { log: [{ side: 'defender' }] });
+    assert.deepEqual(performanceContext(f.foe, f.hero).attackerPerformance, { focused: true }, 'no strike preserves next-attack Advantage');
+    assert.equal(f.foe.effects.length, 2, 'next-combat effects consumed, Inspiring stats retained');
+    await clearPhaseSkillBuffs(f.foe, f.combat.id, 'phaseStart', 'Enemy');
+    assert.equal(f.foe.effects.length, 2);
+    await clearPhaseSkillBuffs(f.foe, f.combat.id, 'phaseStart', 'Player');
+    assert.equal(f.foe.effects.length, 0);
+  });
+};
+
+tests['Galeforce cannot refresh a unit defeated by Vantage before its attack'] = async () => {
+  const { resolveAuthoritativeCombat } = await import('../modules/combat/authority.ts');
+  await withStrategyEncounter(async f => {
+    f.grant(f.hero, 'galeforce'); f.grant(f.foe, 'vantage');
+    f.hero.system.resources.hp.value = 1;
+    f.foe.system.resources.hp.value = 40;
+    await resolveAuthoritativeCombat(f.attacker, f.defender, f.owner, ['galeforce']);
+    assert.equal(f.hero.system.resources.hp.value, 0);
+    assert.equal(f.hero.flags['heroes-of-lite']?.galeforce, undefined);
+    assert.equal(f.entries[0].flags['heroes-of-lite'].wholeAction.round, 1, 'spent action is not refreshed');
+    assert.equal(f.hero.system.charge, 3, 'Strategy prepaid 4, participant earned 1 even without a strike');
+  });
+};
+
+tests['Fire Emblem buffs Player and Partner allies once, excludes enemies and expires on the caster phase'] = async () => {
+  const { resolveAuthoritativeCombat } = await import('../modules/combat/authority.ts');
+  const { clearPhaseSkillBuffs } = await import('../modules/effects/buffs.ts');
+  await withStrategyEncounter(async f => {
+    f.grant(f.hero, 'fire-emblem');
+    const ally = { ...f.foe, id: 'partner', uuid: 'Actor.partner', effects: [] };
+    ally.createEmbeddedDocuments = async (_type, data) => {
+      const entries = data.map((effect, index) => ({ ...effect, id: `partner-${index}` }));
+      ally.effects.push(...entries); return entries;
+    };
+    ally.deleteEmbeddedDocuments = async (_type, ids) => { ally.effects = ally.effects.filter(effect => !ids.includes(effect.id)); };
+    const document = { ...f.defender.document, id: 'partner', uuid: 'Token.partner', actor: ally, x: 900 };
+    f.attacker.scene.tokens.push(document, { ...document, id: 'linked-partner', uuid: 'Token.linked' });
+    f.combat.combatants.push({ id: 'c-partner', actor: ally, token: document });
+    f.phases.assignments['c-partner'] = 'Partner';
+    const duplicate = f.attacker.scene.tokens.at(-1);
+    f.combat.combatants.push({ id: 'c-linked', actor: ally, token: duplicate });
+    f.phases.assignments['c-linked'] = 'Partner';
+    await resolveAuthoritativeCombat(f.attacker, f.defender, f.owner, ['fire-emblem']);
+    assert.equal(f.hero.system.charge, 3, '4 Charge paid before earning 1');
+    assert.equal(f.hero.effects.length, 1);
+    assert.equal(ally.effects.length, 1, 'linked allied tokens receive one effect');
+    assert.equal(f.foe.effects.length, 0);
+    assert.deepEqual(ally.effects[0].changes.map(change => [change.key, change.value]), [
+      ['system.bonuses.atk', 2], ['system.bonuses.spd', 2], ['system.bonuses.dex', 2],
+      ['system.bonuses.def', 2], ['system.bonuses.res', 2], ['system.bonuses.luck', 2]
+    ]);
+    await clearPhaseSkillBuffs(ally, f.combat.id, 'phaseStart', 'Partner');
+    assert.equal(ally.effects.length, 1);
+    await clearPhaseSkillBuffs(ally, f.combat.id, 'phaseStart', 'Player');
+    assert.equal(ally.effects.length, 0);
+  });
+};
+
+tests['Pickpocket validates adjacency, transfers only unequipped inventory and awards priced Gold after combat'] = async () => {
+  const { resolveAuthoritativeCombat } = await import('../modules/combat/authority.ts');
+  const { refreshUnit } = await import('../modules/combat/actionState.ts');
+  await withStrategyEncounter(async f => {
+    f.grant(f.hero, 'pickpocket'); f.grant(f.hero, 'quickened-pulse');
+    f.hero.system.charge = 10;
+    f.foe.items.get('w').system.costG = 501;
+    const loot = { id: 'loot', type: 'consumable', name: 'Herb', system: { quantity: 1 },
+      toObject() { return { name: this.name, type: this.type, system: this.system }; } };
+    f.collections.get(f.foe).set('loot', loot);
+    f.foe.system.inventory.items = ['loot'];
+    foundry.applications.api.DialogV2.prompt = async options => {
+      assert.match(options.content, /250 Gold/);
+      assert.doesNotMatch(options.content, /value="item:w"/);
+      return 'item:loot';
+    };
+    f.defender.document.x = 200;
+    await assert.rejects(resolveAuthoritativeCombat(f.attacker, f.defender, f.owner, ['pickpocket']), /adjacent/);
+    f.defender.document.x = 100;
+    await resolveAuthoritativeCombat(f.attacker, f.defender, f.owner, ['pickpocket']);
+    assert.equal(f.hero.system.charge, 9);
+    assert.equal(f.foe.system.inventory.items.length, 0);
+    assert.equal(f.foe.items.get('loot'), undefined);
+    assert.equal(f.hero.items.get(f.hero.system.inventory.items[0]).name, 'Herb');
+    assert.equal(f.foe.system.inventory.equipped, 'w');
+    await refreshUnit(f.attacker.document, true);
+    foundry.applications.api.DialogV2.prompt = async () => 'gold';
+    await resolveAuthoritativeCombat(f.attacker, f.defender, f.owner, ['pickpocket']);
+    assert.equal(f.hero.system.money, 250);
+    assert.equal(f.foe.system.inventory.equipped, 'w');
+    await refreshUnit(f.attacker.document, true);
+    f.foe.items.get('w').system.costG = null;
+    await assert.rejects(resolveAuthoritativeCombat(f.attacker, f.defender, f.owner, ['pickpocket']), /no unequipped inventory/);
+  });
+};
+
+tests['Perform requires four distinct drawbacks in creation and removes them without rewriting base allocations'] = async () => {
+  const { validateCreation, finalizeCreation, creationSummary } = await import('../modules/creation.ts');
+  const { buildUnitProfile } = await import('../modules/rules.ts');
+  await withCreationFixture(async ({ actor, draft, catalog, gm }) => {
+    draft.skills[1] = 'skill.perform';
+    assert.throws(() => validateCreation(draft, actor, catalog), /four different/);
+    draft.performStats = ['atk', 'spd', 'dex', 'atk'];
+    assert.throws(() => validateCreation(draft, actor, catalog), /four different/);
+    draft.performStats = ['atk', 'spd', 'dex', 'luck'];
+    const base = structuredClone(draft.stats);
+    assert.match(creationSummary(actor, draft, catalog), /Perform drawbacks: maximum HP -3/);
+    game.user = gm;
+    await finalizeCreation(actor, draft, catalog);
+    let p = buildUnitProfile(actor);
+    assert.equal(p.totals.hp, base.hp - 3);
+    for (const key of draft.performStats) assert.equal(p.totals[key], base[key] - 2);
+    assert.equal(actor.system.resources.hp.value, base.hp - 3);
+    assert.deepEqual(actor.system.stats, base, 'penalties never refund allocation points');
+    actor.system.skills = actor.system.skills.filter(id => actor.items.get(id).flags['heroes-of-lite'].sourceId !== 'skill.perform');
+    p = buildUnitProfile(actor);
+    assert.equal(p.totals.hp, base.hp);
+    assert.equal(p.currentHP, base.hp - 3, 'removing Perform increases max HP, not current HP');
+    assert.equal(p.totals.atk, base.atk);
+  });
+};
+
+tests['Assigning Perform prompts for drawbacks, clamps current HP, and clears the choices when unassigned'] = async () => {
+  const { default: UnitActor } = await import('../modules/documents/holActor.ts');
+  await withCreationFixture(async ({ actor, items, catalog }) => {
+    items.push(catalog.find(item => item.id === 'skill.perform'));
+    const base = Object.getPrototypeOf(UnitActor.prototype);
+    const previous = { preUpdate: base._preUpdate, setProperty: foundry.utils.setProperty };
+    base._preUpdate = async () => {};
+    foundry.utils.setProperty = (object, path, value) => {
+      const keys = path.split('.');
+      let parent = object;
+      for (const key of keys.slice(0, -1)) parent = parent[key] ??= {};
+      parent[keys.at(-1)] = value;
+    };
+    let prompts = 0;
+    foundry.applications.api.DialogV2 = { prompt: async () => { prompts++; return ['atk', 'spd', 'dex', 'luck']; } };
+    try {
+      const changes = { 'system.skills': ['skill.perform'] };
+      await UnitActor.prototype._preUpdate.call(actor, changes, {}, game.user);
+      assert.equal(prompts, 1);
+      assert.deepEqual(changes.flags['heroes-of-lite'].performStats, ['atk', 'spd', 'dex', 'luck']);
+      assert.equal(changes.system.resources.hp.value, 12);
+      actor.system.skills = ['skill.perform'];
+      actor.flags = changes.flags;
+      const removed = { 'system.skills': [] };
+      await UnitActor.prototype._preUpdate.call(actor, removed, {}, game.user);
+      assert.equal(removed.flags['heroes-of-lite'].performStats, null);
+      actor.system.skills = [];
+      actor.flags = removed.flags;
+      foundry.applications.api.DialogV2.prompt = async () => null;
+      assert.equal(await UnitActor.prototype._preUpdate.call(actor, { 'system.skills': ['skill.perform'] }, {}, game.user), false);
+    } finally { base._preUpdate = previous.preUpdate; foundry.utils.setProperty = previous.setProperty; }
+  });
+};
+
+tests['Charge resets at map start, not each phase, and native starts cannot reset an already-running custom map'] = async () => {
+  const { advanceUnitPhase } = await import('../modules/combat/phases.ts');
+  const { registerTurnAutomation } = await import('../modules/automation/register.ts');
+  await withStrategyEncounter(async f => {
+    f.phases.index = -1;
+    f.phases.round = 0;
+    await advanceUnitPhase(f.combat);
+    assert.equal(f.hero.system.charge, 0);
+    assert.equal(f.foe.system.charge, 0);
+    f.hero.system.charge = 5;
+    await advanceUnitPhase(f.combat);
+    assert.equal(f.hero.system.charge, 5);
+    registerTurnAutomation();
+    await f.handlers.get('combatStart')(f.combat);
+    assert.equal(f.hero.system.charge, 5, 'native Start after custom phases must not erase earned Charge');
+    await f.handlers.get('combatStart')({ ...f.combat, flags: {} });
+    assert.equal(f.hero.system.charge, 0);
   });
 };
 

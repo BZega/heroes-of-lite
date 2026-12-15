@@ -1,14 +1,9 @@
 import HolItemSheetBase from './holItemSheetBase.ts';
 import { sheetTemplate } from '../constants.ts';
+import { toPrereqArray } from '../skills.ts';
 
 /** Split the comma separated prerequisite input back into the array the data model expects. */
-const parsePrerequisites = (value: unknown): string[] => {
-  if (Array.isArray(value)) return value;
-  return String(value ?? '')
-    .split(',')
-    .map(entry => entry.trim())
-    .filter(Boolean);
-};
+const parsePrerequisites = toPrereqArray;
 
 export default class HolSkillSheet extends HolItemSheetBase {
   static override DEFAULT_OPTIONS = {

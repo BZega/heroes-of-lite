@@ -44,15 +44,38 @@ Blank weapon or refine costs mean the rules do not specify a price.
 
 Character creation and skill selection
 
+Item and compendium sheets use a readable Overview for weapons, skills,
+Attributes and consumables. Skill prerequisites appear on the first tab in
+plain language, separate from internal automation tags. Selecting an owned unit
+(or assigning a player character) shows whether its learning prerequisites are
+met; normal slot and drag/drop validation still applies. Draw Back has no
+prerequisites in the current seed data.
+Requirements, compatibility and bonus tabs show readable rules, compatible weapon
+groups and nonzero signed bonuses rather than grids of empty fields. Editing
+controls remain available on editable copies in expandable sections; GM
+automation metadata is collapsed and never presented as a learning requirement.
+Seed data and item IDs are unchanged. Existing custom/world copies retain their
+own data; re-import stale copies from refreshed compendiums if necessary.
+
 On an empty character, click **Character Creation**. The five-step, resumable
 workflow covers proficiency/movement/size, combat points, non-combat points,
 skills, and review. Completing it once grants **1,000 Gold, one Herb and the
 canonical basic proficiency weapon**, equips that weapon and assigns the
 movement bonus plus qualifying starting skills. It enforces 12 combat points
 (+3 per additional level), 6 non-combat points, stat caps and distinct skills.
+Both allocation steps show live remaining/overspent counters. Higher-level
+combat allocations must be reachable through normal level-by-level growth,
+including every earlier cap band; joining at a higher level grants no respec
+advantage. The review shows identity, base/effective and derived stats, traits,
+every skill's effect, exact starting gear, Gold and earned refinement reminders
+before the explicit confirmation.
 Closing a step preserves the last completed step; grants happen only on review.
 Characters already holding Gold, skills or items are never overwritten: finish
 those characters through the normal sheet instead.
+Finalization requires a connected active GM, who serializes requests and
+rechecks the requesting player's ownership, current permissions and one-time
+receipt before saving. Player requests report completion or failure in private
+chat; submitting a request alone is not a successful grant.
 
 Players start at level 1 unless the GM sets the sheet level and enables
 **Optional Rules (GM) > Higher-level creation**. This records the authorized
@@ -66,11 +89,14 @@ Search by name/effect, filter by skill type, and click Learn to fill the next
 unlocked slot. The list refreshes after each addition, including newly satisfied
 skill prerequisites, and excludes duplicates, ineligible skills and GM catalogs.
 Drag-and-drop is unchanged. Personal skills require the GM's per-character
-permission and replace the Level 1 free-choice skill (Level 5 for Perform).
+permission and replace the Level 1 free-choice skill (Level 5 only when Perform
+occupies the starting free-choice slot, not when learned later).
 The wizard can collect their name/effect; the sheet can add a personal into the
 appropriate empty slot. Custom written effects require GM adjudication unless
 implemented by supported system tags. This permission never unlocks GM-only or
 other GM-approval skills.
+The wizard, personal button, picker and drag/drop share personal-slot validation:
+one personal maximum, in its unlocked replacement slot.
 
 The GM-only **Optional Rules** dialog also controls starting purchases and
 additional starting weapons. Enabled options reveal the corresponding player
@@ -158,9 +184,22 @@ Attack lists carried weapons the unit is proficient with. E equips and U unequip
 Attack — needs exactly one target. Greyed out with a reason if you have no weapon, are out of range, or
 are holding a staff without Wrathful Staff. Equipped staves also offer **Staff Effects** in this folder.
 Use Item — one button per consumable in your inventory, showing remaining uses.
-Action Skills — equipped Rally skills, Bliss, Alert Stance, Dark Spikes, and GM
+Action Skills — equipped Rally skills, Perform, Bliss, Alert Stance, Dark Spikes, and GM
 Upheaval and Self-Destruct are available during configured phases. When using a
 Rally, choose any additional Rally skills to apply to the same adjacent ally.
+Perform refreshes an adjacent living, deployed, non-performing ally's movement,
+Canter allowance, whole/half actions and ended-turn state. It does not change
+their phase assignment or bypass rescue recovery. Finish the performer's turn
+before activating the refreshed ally. Assigning Perform requires choosing four
+different non-HP combat stats: those stats receive -2 and maximum HP receives -3
+while it is assigned, without changing base allocations or refunding points.
+Removing Perform removes the drawbacks, but does not heal current HP. Existing
+performers without choices can configure them using Perform in Skills (or
+remove and reassign it).
+Performance of the Focused grants Advantage on the ally's next strike;
+Fortunate gives their opponent Disadvantage on its first strike next combat;
+Stalwart prevents that opponent's follow-up next combat. Unused effects and
+Inspiring Performance's +2 Atk/Spd/Def/Res expire at the performer's next phase.
 Movement skills — equip Shove, Smite, Reposition, Draw Back or Pivot, target an
 adjacent ally, then select **Skills → Use**. The tokens actually move; this spends
 the user's whole action, not either unit's movement budget. Smite pushes two
@@ -223,8 +262,47 @@ In configured phases the active GM processes each equip or unequip as a half
 action. A unit can take one half action and a whole action, or two half actions.
 Other half actions still require manual tracking.
 
-Choose any equipped Gamble or Deep Bite Strategies in the forecast before
-attacking; their combined Charge is spent by the GM when combat begins.
+Choose learned Strategies in the forecast before attacking; their combined
+Charge is spent by the GM when combat begins.
+- Bane requires an equipped Dagger: choose X from 1-5 for +X Hit throughout
+  combat, costing 1+X Charge once.
+- Curved Shot requires an equipped Bow: choose X from 1-5 for +X maximum range
+  and choose how many strikes to prepay, including individual Brave strikes.
+  Each costs 1+X before combat; only prepaid strikes occur, with no refund for
+  strikes skipped by a KO. Counterattacks still require the foe's own range.
+  The action panel allows opening the forecast for targets reachable using
+  affordable Curved Shot. When opening a forecast beyond normal maximum range,
+  it automatically selects the smallest affordable X needed to reach the target
+  and prepays one strike. Adjust or uncheck it before confirming; Charge is only
+  spent when combat begins.
+- Subdue automatically hits and criticals, prevents the user's follow-up, and
+  leaves the opponent at no less than 1 HP from its strikes. Brave still works.
+- Triangle Attack requests GM approval of its two qualifying allies and their
+  positions. Denial or a changed battlefield cancels before spending resources.
+  Only the next strike automatically hits and criticals; the user cannot
+  follow up. Automatic hit/critical strikes do not roll accuracy or use Divine Dice.
+- Galeforce refreshes the surviving initiator's Movement, Canter and Actions
+  after they actually attack, even on a miss. The unit stays active and can act
+  again. Its once-per-phase limit survives Perform or other refreshes.
+- Fire Emblem grants the user and living, deployed allies +2 Atk/Spd/Dex/Def/
+  Res/Luck after combat until the start of the caster's next phase, using
+  source-owned effects. Player and Partner are allied; enemies are excluded.
+  These are the six stats listed in the canonical seed, not HP or Movement.
+- Pickpocket requires adjacency. After combat the GM chooses an unequipped
+  weapon/consumable to transfer, or awards Gold equal to half the equipped
+  weapon's price, rounded down. Unknown weapon prices do not generate Gold.
+  Cancelling the loot choice does not refund its declared Charge.
+Gamble and Deep Bite retain their existing combat effects.
+Declare Lunge, Knock Back, Drag Back or Hit and Run in the same section.
+After the GM resolves combat, the requesting player (or GM) automatically gets
+a movement dialog: Lunge advances one space and swaps with an adjacent opponent,
+Knock Back pushes the opponent, Drag Back retreats with them, and Hit and Run
+retreats alone. These trigger after combat even on a miss, cost no additional
+action or movement, and still respect terrain, walls, occupancy and movement
+immunity. Blocked destinations explain why they cannot be used. Resolve multiple
+declared Strategies in any order, skip the rest, or choose Later and reopen them
+from Skills on the action panel or character sheet. Wait or normal movement
+forfeits remaining choices.
 Attack Techniques are selected **per individual strike**, not for the whole
 exchange (rules, Skills / Combat Arts). The forecast lists every Brave,
 follow-up and counter strike with its own dropdowns. Select a Technique to
@@ -236,8 +314,20 @@ Strategy costs. Previewing or cancelling never spends Charge on the sheet.
 
 Automated attack Techniques: Sorcery Blade, Knightkneeler, Helmsplitter, Grounder,
 Bane of Monsters, Astra, Sol, Luna, Dragon Fang, Finesse Blade, Ignis, Glacies,
-Vengeance, Eclipse, Aether, and Cease Conflict. Staff support Techniques such as
-Revitalize and Heavenly Light are not ordinary attack choices. Nihil prevents
+Vengeance, Eclipse, Aether, and Cease Conflict. The staff effect dialog also
+offers Cease Conflict without requiring Wrathful Staff: it spends 2 Charge,
+unequips an equal-or-lower-level enemy's weapon without an accuracy roll, and
+ends the exchange. Its normal weapon range, ownership, targeting and Parity
+checks still apply.
+Choose Heavenly Light after Heal or Revitalize after Restore in the staff
+dialog. Each costs 3 Charge (2 with Quickened Pulse), plus the normal staff
+action, and the normal 1 Charge is earned afterward. An actual HP restoration
+triggers Heavenly Light's 10 HP healing for every other living, deployed ally
+on the scene; an actual status cure triggers Revitalize's status cure for those
+allies. The caster and primary target are excluded from the additional effect;
+Injured remains unhealable. Configured phase alliances are respected, and the
+GM revalidates the learned Technique and available Charge before spending the
+action. These support Techniques are not ordinary attack choices. Parity prevents
 Techniques; Quickened Pulse discounts each eligible activation. Fractional
 bonuses and mitigation round down. Stat/missing-HP bonuses enter strike damage
 before critical multiplication; Astra doubles the resulting damage. Luna and
@@ -259,10 +349,42 @@ button.
 Click Attack to request the exchange. The active GM must be connected and viewing
 the combat scene; their client checks the attacking unit's ownership, recomputes
 the forecast, rolls the exchange, applies the results, and posts a combat card.
-The private request message reports failures. Other Strategies, and Technique
-and Reflex Combat Arts during an exchange, remain manual.
+The private request message reports failures. Unlisted Strategies and Combat
+Arts still require manual resolution.
 In configured phases, initiating combat spends the unit's whole action; use
 Wait afterward to finish its turn and allow another unit to activate.
+
+Reflex Combat Arts
+
+Each incoming strike checks learned Reflexes and currently available Charge.
+The affected unit's active player owner receives the prompt; the GM decides
+for units without an active player owner. An unanswered player prompt falls
+back to the GM after 60 seconds. Closing or declining spends no Charge.
+Replies are authenticated, and HP, Charge, position and effects are checked
+again before results are applied.
+
+- Pavise and Counter are offered before accuracy at range 1; Aegis and
+  Countermagic at range 2 or greater. Accepting spends Charge even if that
+  strike misses. Pavise/Aegis halve the final damage (round down).
+- After a hit, living, deployed adjacent allies may use Beastly Ward to halve
+  its damage, then Guardian to take the remaining damage instead. The protected
+  ally's defenses are used, not the Guardian's. Only one Guardian redirects a
+  given strike; redirection and reflected damage do not create reaction chains.
+- Miracle is offered only for otherwise lethal incoming damage, after reductions
+  and redirection, and leaves its user at 1 HP. A Guardian can use their own
+  Miracle if they still have sufficient Charge.
+- Counter/Countermagic reflect the original target's actual HP loss, after
+  reductions/Miracle; redirected damage is not reflected by the protected unit.
+
+Each art can be activated once per incoming strike, with a new decision and cost
+for later Brave, follow-up, Vantage or counter strikes. No effects carry over.
+Different qualifying arts can be combined while Charge remains; reductions
+resolve before redirection and then Miracle. Charge reserved for preselected
+attack Techniques cannot also pay for Reflexes. Quickened Pulse discounts
+Miracle; Parity blocks Reflexes. Reactions spend no extra action, allies do not
+earn combat Charge merely for protecting, and end-of-combat earned Charge is
+not available to fund reactions in that exchange. The combat card records
+accepted arts, redirected damage and reflected damage.
 
 Staff effects
 
@@ -273,8 +395,30 @@ add separate choices. Debilitating effects target an enemy and roll Hit against
 Avoid; all effects grant one Charge and spend a whole action in configured
 phases. Physic extends each effect's range to 7; other staff refines do not
 extend Heal or Restore. The active GM validates and resolves these requests.
+The staff Combat Arts dialog shows the target's HP and a live shared Charge
+reservation for a Strategy and a support Technique. Imbue adds 5 HP to Heal
+for 2 Charge. Multitask costs 2 Charge and heals the primary ally by 5 after a
+non-healing staff effect (currently Restore), even if there were no curable
+statuses. It cannot accompany Heal or hostile staff effects. These can combine
+with Heavenly Light or Revitalize while the shared budget permits; Imbue does
+not increase Heavenly Light's separate 10 HP healing.
 Rescue and Warp effects, and staves with Harmful or Sacrificial, require manual
 resolution.
+
+Charge accounting
+
+Starting native combat or the first configured phase resets encounter units to
+0 Charge. Every combat participant earns 1 after the exchange, even when
+unarmed, Broken, or outside counter range. Guard prevents the opponent's base
+and bonus combat Charge; initiating Flashing/Heavy Blade still add their
+conditional bonus when not blocked. Staff effects earn 1 even on a miss;
+ordinary Action Arts and protecting allies with Reflexes do not generate Charge.
+Earned Charge cannot fund Arts in that same exchange.
+Quickened Pulse discounts each activation with a base cost of at least 3 by 1
+across Strategies, Techniques, Reflexes and Action Arts. Bane/Curved Shot have
+base cost 1, so X and prepaid strike totals never qualify for that discount.
+Charge has no upper cap. Cancelling a forecast releases local reservations
+without changing the sheet.
 
 What it does for you vs. what you still do
 Automated: hit rolls vs Avoid (ties to defender), advantage/disadvantage thresholds, crits vs Critical Avoid, follow-ups at 4+ Speed, Vantage/Desperation ordering, weapon triangle Hit and Tri, effective-damage tripling (and the Shield skills that negate it), post-combat damage, status infliction from refines, Charge gain, terrain Avoid/Def, and support bonuses when partners are within 2 tiles.
@@ -287,8 +431,9 @@ only missing HP, and is reported with other phase-start outcomes. Curse weapons
 can apply Poison and their other debilitating refines together on a qualifying
 hit. Cheap, Close, and Sealed cannot be removed or replaced through the weapon sheet.
 
-Still manual: choosing where to move tokens, choosing Combat Arts during
-combat, unsupported action skills, and anything narrative.
+Still manual: choosing token destinations and Combat Arts, confirming Triangle
+Attack geometry and Pickpocket loot as GM, unsupported action skills, and
+anything narrative.
 
 Phase bookkeeping
 Create an encounter and add its units, then use the combat tracker:

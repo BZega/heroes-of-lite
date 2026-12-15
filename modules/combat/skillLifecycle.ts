@@ -6,6 +6,7 @@ import { tokenDocumentDistance } from './apply.ts';
 import { availableWholeAction } from './actionState.ts';
 import { applyMutualDisables, evaluateSkills } from './skillEffects.ts';
 import { isCarried } from './rescueState.ts';
+import { assertPerformConfigured } from '../perform.ts';
 import type {
   CombatContext, CombatForecast, CombatLogEntry, CombatSide, ForecastSide,
   PostCombatEntry, SkillModifiers, StatusKey, UnitProfile
@@ -16,6 +17,7 @@ export function onBeforeAction(token: Token, requester: GameUser, requirePhase =
   if (!game.users.activeGM?.isSelf) throw new Error('Only the active GM can resolve actions.');
   if (!token.actor || token.actor.type !== 'unit') throw new Error('The acting token must be a unit.');
   if (!token.actor.testUserPermission(requester, 'OWNER')) throw new Error('You do not control this unit.');
+  assertPerformConfigured(token.actor);
   if (buildUnitProfile(token.actor, { weaponTags }).currentHP <= 0) throw new Error('A defeated unit cannot act.');
   availableWholeAction(token, requirePhase, true, allowSpent);
 }
@@ -47,6 +49,18 @@ export function onBeforeCombat(
     attackerMods.active.push('Gamble');
   }
   if (context.attackerStrategies?.includes('deep-bite')) attackerMods.active.push('Deep Bite');
+  if (context.attackerStrategies?.includes('bane')) {
+    attackerMods.hit += context.strategyParameters?.bane ?? 1;
+    attackerMods.active.push('Bane');
+  }
+  if (context.attackerStrategies?.includes('curved-shot')) {
+    attackerMods.maxRange += context.strategyParameters?.curvedShot?.boost ?? 1;
+    attackerMods.active.push('Curved Shot');
+  }
+  if (context.attackerStrategies?.includes('subdue')) attackerMods.active.push('Subdue');
+  if (context.attackerStrategies?.includes('triangle-attack')) attackerMods.active.push('Triangle Attack (GM approval)');
+  if (context.attackerPerformance?.stalwart) attackerMods.denyFoeFollowup = true;
+  if (context.defenderPerformance?.stalwart) defenderMods.denyFoeFollowup = true;
   applyMutualDisables(attackerMods, defenderMods);
   return { attacker: attackerMods, defender: defenderMods };
 }
@@ -55,14 +69,15 @@ export function onBeforeCombat(
 export function onBeforeStrike(profile: ForecastSide, rng: () => number): {
   value: number; dice: number[]; total: number; hit: boolean; crit: boolean;
 } {
+  if (profile.automaticHit && profile.automaticCrit) return { value: 0, dice: [], total: profile.hit, hit: true, crit: true };
   const first = rng();
   const dice = [first];
   if (profile.mode !== 'normal') dice.push(rng());
   const value = profile.mode === 'advantage' ? Math.max(...dice)
     : profile.mode === 'disadvantage' ? Math.min(...dice) : first;
   const total = value + profile.hit;
-  const hitsAvoid = total > profile.avoid;
-  const crit = hitsAvoid && profile.canCrit && total > profile.critAvoidTarget;
+  const hitsAvoid = profile.automaticHit || total > profile.avoid;
+  const crit = !!hitsAvoid && (profile.automaticCrit || profile.canCrit && total > profile.critAvoidTarget);
   return { value, dice, total, hit: hitsAvoid && (!profile.mods.criticalOnly || crit), crit };
 }
 
@@ -122,7 +137,7 @@ export function onAfterCombat(
     chargeGained: {
       attacker: forecast.attacker.canAct && !forecast.defender.mods.denyChargeToFoe
         ? 1 + forecast.attacker.mods.bonusCharge : 0,
-      defender: forecast.defender.canAct && !forecast.attacker.mods.denyChargeToFoe
+      defender: forecast.attacker.canAct && !forecast.attacker.mods.denyChargeToFoe
         ? 1 + forecast.defender.mods.bonusCharge : 0
     }
   };

@@ -18,9 +18,13 @@ import { availableWholeAction } from './actionState.ts';
 import { movementState } from './movement.ts';
 import { carriedUnit } from './rescueState.ts';
 import { rescueDropSpaces, rescueTurnKey, validateRescueAction } from './rescue.ts';
-import { guidanceAvailable, pendingMovement, postMovementPlans, TELEPORT_MOVEMENTS, teleportDestinations } from './skillMovement.ts';
+import { guidanceAvailable, pendingMovement, TELEPORT_MOVEMENTS, teleportDestinations } from './skillMovement.ts';
+import { promptPostCombatMovement } from './movementPrompt.ts';
 import type { MovementSkillRequest } from './skillMovement.ts';
 import { requestStabilize } from '../optionalRules.ts';
+import { choosePerformStats } from '../perform.ts';
+import { buildForecast } from './engine.ts';
+import { availableCombatStrategies } from './strategies.ts';
 
 interface MenuPosition {
   left: number;
@@ -236,8 +240,14 @@ export default class HolActionMenu extends foundry.applications.api.HandlebarsAp
     }
 
     const weapon = profile.equipped;
-    const inRange = !!weapon && distance !== null
-      && distance >= weapon.range.min && distance <= weapon.range.max;
+    const foe = target?.actor && buildUnitProfile(target.actor, { weaponTags });
+    const forecast = foe && buildForecast({ attacker: profile, defender: foe, distance: distance ?? 1 });
+    const range = forecast?.attacker.range ?? weapon?.range;
+    const inRange = !!range && distance !== null && distance >= range.min && distance <= range.max;
+    const curved = foe && profile.derived.charge >= 2 && availableCombatStrategies(profile, foe).some(option => option.key === 'curved-shot')
+      ? buildForecast({ attacker: profile, defender: foe, distance: distance ?? 1,
+        context: { attackerStrategies: ['curved-shot'],
+          strategyParameters: { curvedShot: { boost: Math.min(5, profile.derived.charge - 1), attacks: 1 } } } }) : null;
 
     const consumables = ((actor.system.inventory?.items ?? []) as string[])
       .map(id => actor.items.get(id))
@@ -319,7 +329,7 @@ export default class HolActionMenu extends foundry.applications.api.HandlebarsAp
       transformReason,
       isStaffUser,
       canAttack: canAct && !!weapon && !!actor.items.get(weapon.id) && canEquipWeapon(actor, actor.items.get(weapon.id)!)
-        && !!target && inRange && (weapon.group !== 'staff' || profile.skills.has('wrathful-staff')),
+        && !!target && !!(forecast?.attacker.canAct || curved?.attacker.canAct),
       carryingName: passenger?.name ?? null,
       canRescue: canAct && !rescueReason,
       rescueReason,
@@ -330,7 +340,8 @@ export default class HolActionMenu extends foundry.applications.api.HandlebarsAp
       attackHint: !weapon ? 'No weapon equipped'
         : !actor.items.get(weapon.id) || !canEquipWeapon(actor, actor.items.get(weapon.id)!) ? 'Equip a proficient weapon'
         : !target ? 'Target an enemy to attack'
-        : !inRange ? `Out of range (${distance} away, weapon reaches ${weapon.range.min}-${weapon.range.max})`
+        : !inRange && curved?.attacker.canAct ? 'Curved Shot will be selected automatically to reach this target'
+        : !inRange ? `Out of range (${distance} away, weapon reaches ${range!.min}-${range!.max})`
         : weapon.group === 'staff' && !profile.skills.has('wrathful-staff') ? 'Staves cannot initiate combat'
         : `${distance} tile${distance === 1 ? '' : 's'} away`
     };
@@ -375,6 +386,11 @@ export default class HolActionMenu extends foundry.applications.api.HandlebarsAp
       const available = supportedActionSkills(actor);
       const selected = available.find(skill => skill.id === element.dataset['skillId']);
       if (!selected) throw new Error('That action skill is no longer available.');
+      if (skillKey(actor.items.get(selected.id)!) === 'perform' && actor.flags?.[SYSTEM_ID]?.performStats == null) {
+        const stats = await choosePerformStats();
+        if (!stats) return;
+        await actor.setFlag(SYSTEM_ID, 'performStats', stats);
+      }
       if (Number(actor.system.charge) < selected.cost) {
         ui.notifications?.error('Not enough charge');
         return;
@@ -426,34 +442,22 @@ export default class HolActionMenu extends foundry.applications.api.HandlebarsAp
       const key = element.dataset['skillKey'] ?? '';
       const source = this.token.document;
       const pending = pendingMovement(source);
-      let request: MovementSkillRequest;
-      let labels: string[];
       if (key === 'skip' || pending?.skills.some(value => value === key)) {
         if (!pending) throw new Error('The post-combat movement window has ended.');
-        request = { kind: 'postCombat', key, targetId: null, pendingId: pending.id, option: 0, turnKey: rescueTurnKey(source) };
-        if (key === 'skip') { await requestMovementSkill(this.token, request); return; }
-        const foe = Array.from(source.parent!.tokens).find(token => token.id === pending.foeId);
-        const strategy = pending.skills.find(value => value === key)!;
-        if (!foe) throw new Error('The combat opponent is no longer on the scene.');
-        labels = postMovementPlans(source, foe, strategy).map(plan => plan.placements.map(({ token, path }) => {
-          const point = path.at(-1)!;
-          return `${token.name}: (${point.x / source.parent!.grid.size}, ${point.y / source.parent!.grid.size})`;
-        }).join('; '));
-      } else {
-        if (!this.target) throw new Error('Target the ally you want to move next to.');
-        const points = teleportDestinations(source, this.target.document, key);
-        if (!points.length) throw new Error('There is no free, passable adjacent destination.');
-        labels = points.map(point => `(${point.x / source.parent!.grid.size}, ${point.y / source.parent!.grid.size})`);
-        request = { kind: 'teleport', key, targetId: this.target.id, destination: points[0]!, turnKey: rescueTurnKey(source) };
-        const chosen = await HolActionMenu._chooseMovement(labels);
-        if (chosen === null) return;
-        request.destination = points[chosen]!;
-        await requestMovementSkill(this.token, request);
+        if (key === 'skip') await requestMovementSkill(this.token, {
+          kind: 'postCombat', key, targetId: null, pendingId: pending.id, turnKey: pending.turnKey
+        });
+        else await promptPostCombatMovement(this.token, key);
         return;
       }
-      const chosen = labels.length === 1 ? 0 : await HolActionMenu._chooseMovement(labels);
+      if (!this.target) throw new Error('Target the ally you want to move next to.');
+      const points = teleportDestinations(source, this.target.document, key);
+      if (!points.length) throw new Error('There is no free, passable adjacent destination.');
+      const labels = points.map(point => `(${point.x / source.parent!.grid.size}, ${point.y / source.parent!.grid.size})`);
+      const chosen = await HolActionMenu._chooseMovement(labels);
       if (chosen === null) return;
-      request.option = chosen;
+      const request: MovementSkillRequest = { kind: 'teleport', key, targetId: this.target.id,
+        destination: points[chosen]!, turnKey: rescueTurnKey(source) };
       await requestMovementSkill(this.token, request);
     } catch (error) {
       console.error('HoL | Movement skill failed:', error);

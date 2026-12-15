@@ -147,7 +147,8 @@ async function postCombatCard(
     // Attaching the Roll keeps the dice in Foundry's roll log and lets Dice So Nice animate them.
     rolls: roll ? [roll] : [],
     sound: roll ? CONFIG.sounds.dice : undefined,
-    flags: { [SYSTEM_ID]: { combat: true } }
+    flags: { [SYSTEM_ID]: { combat: true } },
+    ...(result.hidden ? { whisper: [game.users.activeGM!.id] } : {})
   });
 }
 
@@ -177,7 +178,8 @@ export function diceNeeded(forecast: CombatForecast): number {
   let total = 0;
   for (const entry of forecast.order) {
     if (entry.techniques?.some(option => option.key === 'cease-conflict')) break;
-    total += (entry.profile ?? forecast[entry.side]).mode === 'normal' ? 1 : 2;
+    const profile = entry.profile ?? forecast[entry.side];
+    if (!profile.automaticHit || !profile.automaticCrit) total += profile.mode === 'normal' ? 1 : 2;
   }
   return total;
 }

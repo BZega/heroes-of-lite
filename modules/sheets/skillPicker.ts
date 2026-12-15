@@ -1,6 +1,6 @@
 import { appTemplate } from '../constants.ts';
 import { creationCatalog, creationPermissions, sourceId } from '../creation.ts';
-import { checkSkillEligibility, skillCapForLevel, slugForSkill } from '../skills.ts';
+import { checkSkillEligibility, skillCapForLevel, skillSlotError, slugForSkill } from '../skills.ts';
 import type HolActorSheet from './holActorSheet.ts';
 
 export default class SkillPicker extends foundry.applications.api.HandlebarsApplicationMixin(foundry.applications.api.ApplicationV2) {
@@ -30,7 +30,11 @@ export default class SkillPicker extends foundry.applications.api.HandlebarsAppl
     const actor = this.actorSheet.document as Actor;
     const context = this.actorSheet._skillContext();
     const known = context.knownSlugs;
-    const skills = this.catalog.filter(item => !known.has(slugForSkill(item)) && checkSkillEligibility(item, context).ok)
+    const assignedIds: (string | null)[] = actor.system.skills ?? [];
+    const assigned = assignedIds.map(id => id ? actor.items.get(id) : null);
+    const availableSlot = (item: Item): boolean => Array.from({ length: skillCapForLevel(actor.system.level) }, (_, index) => index)
+      .some(index => !assigned[index] && !skillSlotError(item, index, assigned, actor.system.level));
+    const skills = this.catalog.filter(item => !known.has(slugForSkill(item)) && checkSkillEligibility(item, context).ok && availableSlot(item))
       .filter(item => (!this.kind || item.system.type === this.kind)
         && `${item.name} ${item.system.effect}`.toLowerCase().includes(this.query.toLowerCase()))
       .sort((a, b) => a.name.localeCompare(b.name))
@@ -60,7 +64,9 @@ export default class SkillPicker extends foundry.applications.api.HandlebarsAppl
       if (!item) throw new Error('This skill is no longer available.');
       const skills = (actor.system.skills ?? []) as (string | null)[];
       const cap = skillCapForLevel(actor.system.level);
-      const slot = Array.from({ length: cap }, (_, index) => index).find(index => !skills[index]);
+      const assigned = skills.map(id => id ? actor.items.get(id) : null);
+      const slot = Array.from({ length: cap }, (_, index) => index)
+        .find(index => !skills[index] && !skillSlotError(item, index, assigned, actor.system.level));
       if (slot === undefined) throw new Error('No unlocked skill slots remain.');
       await this.actorSheet._addSkillToActor(item, slot);
       await this.render();

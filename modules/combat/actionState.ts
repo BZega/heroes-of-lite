@@ -120,3 +120,33 @@ export async function spendHalfAction(token: Token): Promise<void> {
   if (used + 1 === 2) changes[`flags.${SYSTEM_ID}.wholeAction`] = phase;
   await combatant.update(changes);
 }
+
+export function refreshableUnit(token: TokenDocument): Combatant {
+  assertRescueAvailable(token);
+  const combat = game.combat;
+  const state = phaseState(combat);
+  const combatant = combat?.combatants.find(entry => entry.token?.uuid === token.uuid);
+  if (!combat || !state || state.index < 0 || state.blocked || !combatant || !state.assignments[combatant.id]) {
+    throw new Error('Refreshing requires a deployed unit in a running, configured encounter.');
+  }
+  if (!token.actor || buildUnitProfile(token.actor).currentHP <= 0) throw new Error('A defeated unit cannot be refreshed.');
+  return combatant;
+}
+
+export async function refreshUnit(token: TokenDocument, keepActive = false): Promise<void> {
+  const combatant = refreshableUnit(token);
+  const combat = game.combat!;
+  const state = phaseState(combat)!;
+  const reset = { round: 0, type: '' };
+  await combatant.update({
+    [`flags.${SYSTEM_ID}.wholeAction`]: reset, [`flags.${SYSTEM_ID}.endedTurn`]: reset,
+    [`flags.${SYSTEM_ID}.halfActions`]: { ...reset, count: 0 }
+  });
+  await token.setFlag(SYSTEM_ID, 'movement', {
+    encounterId: combat.id, round: state.round, type: state.assignments[combatant.id], used: 0, canterUsed: 0
+  });
+  const active = combat.flags?.[SYSTEM_ID]?.activeUnit;
+  if (!keepActive && active && typeof active === 'object' && 'id' in active && active.id === combatant.id) {
+    await combat.setFlag(SYSTEM_ID, 'activeUnit', null);
+  }
+}

@@ -162,6 +162,7 @@ interface PendingMovement {
   turnKey: string;
   foeId: string;
   skills: PostMovement[];
+  userId?: string;
 }
 
 export function pendingMovement(source: TokenDocument): PendingMovement | null {
@@ -171,17 +172,18 @@ export function pendingMovement(source: TokenDocument): PendingMovement | null {
   const data = value as Record<string, unknown>;
   if (typeof data.id !== 'string' || typeof data.turnKey !== 'string' || typeof data.foeId !== 'string'
     || !Array.isArray(data.skills) || !data.skills.every(key => typeof key === 'string' && isPostMovement(key))
-    || new Set(data.skills).size !== data.skills.length) throw new Error('Invalid post-combat movement state; the GM must correct the flag.');
+    || new Set(data.skills).size !== data.skills.length
+    || (data.userId !== undefined && typeof data.userId !== 'string')) throw new Error('Invalid post-combat movement state; the GM must correct the flag.');
   if (data.turnKey !== rescueTurnKey(source) || !data.skills.length) return null;
-  return { id: data.id, turnKey: data.turnKey, foeId: data.foeId, skills: data.skills };
+  return { id: data.id, turnKey: data.turnKey, foeId: data.foeId, skills: data.skills, userId: data.userId };
 }
 
-export async function offerPostCombatMovement(source: TokenDocument, foe: TokenDocument, choices: string[]): Promise<void> {
+export async function offerPostCombatMovement(source: TokenDocument, foe: TokenDocument, choices: string[], userId = game.user.id): Promise<void> {
   const skills = choices.filter(isPostMovement);
   if (!skills.length && source.flags?.[SYSTEM_ID]?.postCombatMovement == null) return;
   const alive = buildUnitProfile(source.actor!, { weaponTags }).currentHP > 0;
   await source.setFlag(SYSTEM_ID, 'postCombatMovement', skills.length && alive
-    ? { id: crypto.randomUUID(), turnKey: rescueTurnKey(source), foeId: foe.id, skills } : null);
+    ? { id: crypto.randomUUID(), turnKey: rescueTurnKey(source), foeId: foe.id, skills, userId } : null);
 }
 
 export function postMovementPlans(source: TokenDocument, target: TokenDocument, key: PostMovement): SkillMovementPlan[] {
@@ -200,6 +202,18 @@ export function postMovementPlans(source: TokenDocument, target: TokenDocument, 
       placements = overlaps ? [step, { token: target, path: [{ x: target.x, y: target.y }, { x: source.x, y: source.y }] }] : [step];
     }
     return { placements, transitThrough: [source.id, target.id] };
+  });
+}
+
+export function postMovementOptions(source: TokenDocument, target: TokenDocument, key: PostMovement): {
+  option: number; plan: SkillMovementPlan; reason: string;
+}[] {
+  return postMovementPlans(source, target, key).map((plan, option) => {
+    try { assertPlan(source, plan); return { option, plan, reason: '' }; }
+    catch (error) {
+      if (!(error instanceof PlacementError)) throw error;
+      return { option, plan, reason: error.message };
+    }
   });
 }
 

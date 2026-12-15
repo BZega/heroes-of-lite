@@ -127,6 +127,48 @@ async function run() {
           }, tabId);
           if (contrast) failures.push(`${win.slug}: ${contrast}`);
 
+          if (win.classes.includes('item-sheet')) {
+            const panel = page.locator(`.tab[data-tab="${tabId}"]`).first();
+            const text = await panel.innerText();
+            if (text.trim().length < 40) failures.push(`${win.slug}: ${tabId} lacks a readable summary`);
+            if (win.disabled) {
+              if (await panel.locator('textarea').count()) failures.push(`${win.slug}: ${tabId} uses a textarea instead of readable rules`);
+              if (await panel.locator('.item-editor').count()) failures.push(`${win.slug}: player view exposes technical editors`);
+            } else {
+              for (const editor of await panel.locator('.item-editor').all()) {
+                await editor.locator('summary').click();
+                const field = editor.locator('input, textarea').first();
+                if (await field.count() && (!(await field.isVisible()) || !(await field.isEnabled()))) {
+                  failures.push(`${win.slug}: ${tabId} editor is inaccessible`);
+                }
+                await editor.locator('summary').click();
+              }
+            }
+            if (win.slug === 'skill-compendium') {
+              if (!text.includes('Level 20 or higher') || !text.includes('Lance proficiency OR Strike proficiency')) {
+                failures.push(`${win.slug}: ${tabId} hides readable prerequisites`);
+              }
+              if (/level:20|weapon:lance/.test(text)) failures.push(`${win.slug}: raw prerequisite keys leaked into ${tabId}`);
+            }
+            if (win.slug === 'skill-draw-back-compendium') {
+              if (!/No prerequisites|None — available/.test(text) || /Level 5|movement:self/.test(text)) {
+                failures.push(`${win.slug}: ${tabId} displays incorrect learning requirements`);
+              }
+            }
+            if (win.slug === 'refine-compendium' && tabId === 'stat-bonuses'
+              && (!text.includes('-2') || !text.includes('-10') || text.includes('+0'))) {
+              failures.push(`${win.slug}: numeric bonuses are not shown clearly`);
+            }
+            if (win.slug === 'consumable-compendium' && tabId === 'stat-bonuses'
+              && !text.includes('No temporary stat bonuses')) failures.push(`${win.slug}: empty bonuses lack an explanation`);
+            for (const width of [560, 400]) {
+              await page.locator('.hol-sheet').evaluate((root, size) => { root.style.width = `${size}px`; }, width);
+              const overflow = await panel.evaluate(el => el.scrollWidth - el.clientWidth);
+              if (overflow > 1) failures.push(`${win.slug}: ${tabId} overflows at ${width}px`);
+            }
+            await page.locator('.hol-sheet').evaluate((root, size) => { root.style.width = `${size}px`; }, win.width);
+          }
+
           await page.screenshot({ path: path.join(shotDir, `${win.slug}-${index}-${tabId}.png`) });
         }
       } else {
@@ -179,6 +221,23 @@ async function run() {
         if (!(await attack.isVisible()) || !(await attack.isEnabled())) failures.push('combat-forecast: Attack is inaccessible below Technique controls');
         const overflow = await page.locator('.forecast-techniques').evaluate(el => el.scrollWidth > el.clientWidth + 1);
         if (overflow) failures.push('combat-forecast: Technique controls overflow horizontally');
+      }
+
+      if (win.slug === 'combat-strategies') {
+        const bonus = page.locator('select[data-strategy-value="curved-shot"]');
+        const count = page.locator('select[data-strategy-value="curved-attacks"]');
+        if (await bonus.inputValue() !== '2' || await count.inputValue() !== '3') {
+          failures.push('combat-strategies: variable bonus or prepaid strike count is missing');
+        }
+        if (!(await bonus.locator('option[value="5"]').evaluate(option => option.disabled))
+          || !(await count.locator('option[value="4"]').evaluate(option => option.disabled))) {
+          failures.push('combat-strategies: unaffordable variable choices are not disabled');
+        }
+        await bonus.scrollIntoViewIfNeeded();
+        if (!(await bonus.isVisible()) || !(await count.isVisible())) failures.push('combat-strategies: variable controls are inaccessible');
+        if (await page.locator('.forecast-strategies').evaluate(el => el.scrollWidth > el.clientWidth + 1)) {
+          failures.push('combat-strategies: Strategy controls overflow horizontally');
+        }
       }
 
       if (win.slug === 'action-menu') {
@@ -265,6 +324,67 @@ async function run() {
       }
 
       await page.close();
+    }
+
+    const creationPage = await browser.newPage({ viewport: { width: 700, height: 800 } });
+    try {
+      await creationPage.goto(`http://127.0.0.1:${port}/tools/preview/out/action-menu.html`);
+      await creationPage.waitForSelector('html[data-ready="true"]');
+      await creationPage.evaluate(async () => {
+        globalThis.foundry = { utils: { deepClone: value => structuredClone(value) } };
+        const { allocationContent, bindAllocationCounters } = await import('/dist/modules/creation.js');
+        const draft = { step: 1, level: 1, movementType: 'infantry', weaponProficiency: 'sword', size: 'medium',
+          stats: { hp: 15, atk: 3, spd: 3, dex: 3, def: 3, res: 3, luck: 3 },
+          nonCombat: { strength: 0, intellect: 0, perception: 0, charisma: 0 }, skills: [] };
+        globalThis.creationCounterTest = { draft, allocationContent, bindAllocationCounters };
+        document.body.innerHTML = `<form class="hol-creation" style="width: 500px">${allocationContent(draft, true)}</form>`;
+        bindAllocationCounters(document.body, draft);
+      });
+      const output = creationPage.locator('[data-budget]');
+      const expectCounter = async (text, state) => {
+        if (!(await output.textContent()).includes(text) || await output.getAttribute('data-state') !== state) {
+          failures.push(`creation counter: expected ${state} "${text}", got "${await output.textContent()}"`);
+        }
+      };
+      await expectCounter('12 remaining / 12', 'remaining');
+      await creationPage.locator('[name="hp"]').fill('20');
+      await expectCounter('7 remaining / 12', 'remaining');
+      await creationPage.locator('[name="atk"]').fill('8');
+      await creationPage.locator('[name="spd"]').fill('5');
+      await expectCounter('0 remaining / 12', 'complete');
+      await creationPage.locator('[name="dex"]').fill('4');
+      await expectCounter('1 overspent / 12', 'invalid');
+      await creationPage.locator('[name="dex"]').fill('3');
+      await creationPage.locator('[name="luck"]').fill('');
+      await expectCounter('Enter whole numbers', 'invalid');
+      await creationPage.locator('[name="luck"]').fill('3.5');
+      await expectCounter('bounds', 'invalid');
+      await creationPage.evaluate(() => {
+        const { draft, allocationContent, bindAllocationCounters } = globalThis.creationCounterTest;
+        draft.level = 2;
+        draft.stats = { hp: 20, atk: 12, spd: 4, dex: 3, def: 3, res: 3, luck: 3 };
+        document.querySelector('form').innerHTML = allocationContent(draft, true);
+        bindAllocationCounters(document.body, draft);
+      });
+      await expectCounter('normal leveling', 'invalid');
+      await creationPage.locator('[name="atk"]').fill('11');
+      await creationPage.locator('[name="spd"]').fill('5');
+      await expectCounter('0 remaining / 15', 'complete');
+      await creationPage.evaluate(() => {
+        const { draft, allocationContent, bindAllocationCounters } = globalThis.creationCounterTest;
+        document.querySelector('form').innerHTML = allocationContent(draft, false);
+        bindAllocationCounters(document.body, draft);
+      });
+      await expectCounter('6 remaining / 6', 'remaining');
+      await creationPage.locator('[name="strength"]').fill('3');
+      await expectCounter('3 remaining / 6', 'remaining');
+      await creationPage.locator('[name="intellect"]').fill('3');
+      await expectCounter('0 remaining / 6', 'complete');
+      await creationPage.locator('[name="perception"]').fill('1');
+      await expectCounter('1 overspent / 6', 'invalid');
+      await creationPage.screenshot({ path: path.join(shotDir, 'creation-live-counter.png') });
+    } finally {
+      await creationPage.close();
     }
 
     const trackerPage = await browser.newPage({ viewport: { width: 900, height: 700 } });

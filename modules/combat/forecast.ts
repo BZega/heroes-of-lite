@@ -10,7 +10,7 @@ import { canEquipWeapon } from '../skills.ts';
 import { buildForecast } from './engine.ts';
 import { tokenDistance } from './apply.ts';
 import { requestCombat, requestEquipment } from './authority.ts';
-import { availableCombatStrategies, validateCombatStrategies } from './strategies.ts';
+import { availableCombatStrategies, strategyCost, validateCombatStrategies } from './strategies.ts';
 import { phaseRound, phaseState } from './phaseState.ts';
 import { rescueCombatContext } from './rescue.ts';
 import { isCarried } from './rescueState.ts';
@@ -19,7 +19,9 @@ import type { CombatForecast, ForecastSide, UnitProfile } from '../../types/hol.
 import { promptStaffEffect } from './staff.ts';
 import { availableCombatTechniques, techniqueCost, techniqueReservations, validateTechniqueSelections } from './techniques.ts';
 import { onIncomingDamage } from './skillLifecycle.ts';
-import type { CombatSide, CombatTechnique, StrikeTechniqueSelection } from '../../types/hol.ts';
+import type { CombatSide, CombatTechnique, StrategyParameters, StrikeTechniqueSelection } from '../../types/hol.ts';
+import { performanceContext } from './performance.ts';
+import { validateStrategyEffects } from './strategyEffects.ts';
 
 const percent = (value: number): string => `${Math.round(value * 100)}%`;
 
@@ -40,6 +42,7 @@ export default class HolCombatForecast extends foundry.applications.api.Handleba
   private _actorHook: number | null = null;
   private _strategies: CombatStrategy[] = [];
   private _techniques: StrikeTechniqueSelection[] = [];
+  private _strategyParameters: StrategyParameters = {};
 
   static override DEFAULT_OPTIONS = {
     id: 'hol-combat-forecast',
@@ -62,6 +65,19 @@ export default class HolCombatForecast extends foundry.applications.api.Handleba
     super(options);
     this.attackerToken = attackerToken;
     this.defenderToken = defenderToken;
+    const { attacker, defender, distance, forecast } = this.computeForecast();
+    const boost = Math.ceil(distance - forecast.attacker.range.max);
+    const parameters = { curvedShot: { boost, attacks: 1 } };
+    if (boost < 1 || boost > 5
+      || !availableCombatStrategies(attacker, defender).some(skill => skill.key === 'curved-shot')
+      || strategyCost(attacker, 'curved-shot', parameters) > attacker.derived.charge) return;
+    this._strategies = ['curved-shot'];
+    this._strategyParameters = parameters;
+    const extended = this.computeForecast();
+    if (extended.selectionError || !extended.forecast.attacker.canAct) {
+      this._strategies = [];
+      this._strategyParameters = {};
+    }
   }
 
   /** Open a forecast for the given tokens, validating the pairing first. */
@@ -97,19 +113,21 @@ export default class HolCombatForecast extends foundry.applications.api.Handleba
     const defender = buildUnitProfile(this.defenderToken.actor!, { weaponTags });
     const distance = tokenDistance(this.attackerToken, this.defenderToken);
     const args = { attacker, defender, distance, turn: phaseRound(game.combat) || 1,
-      context: { ...rescueCombatContext(this.attackerToken.document, this.defenderToken.document), attackerStrategies: this._strategies } };
-    let forecast = buildForecast(args);
-    const strategyCost = availableCombatStrategies(attacker, defender).filter(option => this._strategies.includes(option.key))
-      .reduce((sum, option) => sum + option.cost, 0);
+      context: { ...rescueCombatContext(this.attackerToken.document, this.defenderToken.document),
+        ...performanceContext(this.attackerToken.actor!, this.defenderToken.actor!),
+        attackerStrategies: this._strategies, strategyParameters: this._strategyParameters ?? {} } };
+    const cost = this._strategies.reduce((sum, key) => sum + strategyCost(attacker, key, this._strategyParameters), 0);
     const selections = this._techniques ?? [];
-    const reserved = techniqueReservations(attacker, defender, selections, strategyCost);
+    const reserved = techniqueReservations(attacker, defender, selections, cost);
     let selectionError = '';
+    let forecast: CombatForecast;
     try {
-      validateCombatStrategies(attacker, this._strategies, defender);
-      validateTechniqueSelections(attacker, defender, forecast, selections, strategyCost);
+      validateCombatStrategies(attacker, this._strategies, defender, this._strategyParameters);
+      validateStrategyEffects(this.attackerToken.document, this.defenderToken.document, this._strategies);
       forecast = buildForecast({ ...args, context: { ...args.context, techniques: selections } });
     } catch (error) {
       selectionError = error instanceof Error ? error.message : 'Combat Art selections could not be validated.';
+      forecast = buildForecast({ ...args, context: { ...args.context, attackerStrategies: [], strategyParameters: {} } });
     }
     return { attacker, defender, distance, forecast, reserved, selectionError };
   }
@@ -206,10 +224,30 @@ export default class HolCombatForecast extends foundry.applications.api.Handleba
       phaseConfigured: (phaseState(game.combat)?.index ?? -1) >= 0,
       invalidWeapon,
       hasSelectedWeapon: weapons.some(weapon => weapon.equipped),
-      strategies: availableCombatStrategies(attacker, defender).map(skill => ({
-        ...skill, selected: this._strategies.includes(skill.key),
-        disabled: !this._strategies.includes(skill.key) && skill.cost > remaining.attacker
-      })),
+      strategies: availableCombatStrategies(attacker, defender).map(skill => {
+        const parameters = this._strategyParameters ?? {};
+        const selected = this._strategies.includes(skill.key);
+        const cost = strategyCost(attacker, skill.key, parameters);
+        const budget = remaining.attacker + (selected ? cost : 0);
+        const variable = skill.key === 'bane' || skill.key === 'curved-shot';
+        const value = skill.key === 'bane' ? parameters.bane ?? 1 : parameters.curvedShot?.boost ?? 1;
+        const attacks = parameters.curvedShot?.attacks ?? 1;
+        let reason = '';
+        try { validateStrategyEffects(this.attackerToken.document, this.defenderToken.document, [skill.key]); }
+        catch (error) { reason = error instanceof Error ? error.message : 'Strategy unavailable.'; }
+        return {
+          ...skill, cost, selected, variable, curved: skill.key === 'curved-shot',
+          reason, disabled: !selected && (!!reason || cost > remaining.attacker),
+          values: variable ? Array.from({ length: 5 }, (_, index) => {
+            const x = index + 1;
+            return { value: x, selected: x === value, disabled: (1 + x) * (skill.key === 'curved-shot' ? attacks : 1) > budget };
+          }) : [],
+          attacks: skill.key === 'curved-shot'
+            ? Array.from({ length: forecast.attacker.strikesPerAttack * (forecast.attackerFollowUp ? 2 : 1) }, (_, index) => ({
+              value: index + 1, selected: index + 1 === attacks, disabled: (1 + value) * (index + 1) > budget
+            })) : []
+        };
+      }),
       charge: remaining.attacker,
       selectionError,
       techniqueStrikes,
@@ -267,12 +305,38 @@ export default class HolCombatForecast extends foundry.applications.api.Handleba
         try {
           if (input.checked) {
             const { attacker, defender, forecast } = this.computeForecast();
-            const { cost } = validateCombatStrategies(attacker, selected, defender);
+            const { cost } = validateCombatStrategies(attacker, selected, defender, this._strategyParameters);
             validateTechniqueSelections(attacker, defender, forecast, this._techniques ?? [], cost);
           }
           this._strategies = selected;
+          if (!input.checked) {
+            this._strategyParameters ??= {};
+            if (skill.key === 'bane') delete this._strategyParameters.bane;
+            if (skill.key === 'curved-shot') delete this._strategyParameters.curvedShot;
+          }
         } catch (error) {
           ui.notifications?.warn(error instanceof Error ? error.message : 'Invalid Strategy selection.');
+        }
+        void this.render();
+      });
+    }
+    for (const select of this.element.querySelectorAll<HTMLSelectElement>('select[data-strategy-value]')) {
+      select.addEventListener('change', () => {
+        const previous = this._strategyParameters;
+        try {
+          const parameters = { ...previous };
+          const key = select.dataset['strategyValue'];
+          if (key === 'bane') parameters.bane = Number(select.value);
+          else parameters.curvedShot = {
+            boost: key === 'curved-shot' ? Number(select.value) : parameters.curvedShot?.boost ?? 1,
+            attacks: key === 'curved-attacks' ? Number(select.value) : parameters.curvedShot?.attacks ?? 1
+          };
+          this._strategyParameters = parameters;
+          const snapshot = this.computeForecast();
+          if (snapshot.selectionError) throw new Error(snapshot.selectionError);
+        } catch (error) {
+          this._strategyParameters = previous;
+          ui.notifications?.warn(error instanceof Error ? error.message : 'Invalid Strategy options.');
         }
         void this.render();
       });
@@ -296,7 +360,7 @@ export default class HolCombatForecast extends foundry.applications.api.Handleba
           else choice.skills.splice(slot, 1);
           const selected = choices.filter(value => value.skills.length);
           if (option) {
-            const { cost } = validateCombatStrategies(attacker, this._strategies, defender);
+            const { cost } = validateCombatStrategies(attacker, this._strategies, defender, this._strategyParameters);
             validateTechniqueSelections(attacker, defender, forecast, selected, cost);
           }
           this._techniques = selected;
@@ -326,6 +390,7 @@ export default class HolCombatForecast extends foundry.applications.api.Handleba
   static _onResetArts(this: HolCombatForecast): void {
     this._techniques = [];
     this._strategies = [];
+    this._strategyParameters = {};
     void this.render();
   }
 
@@ -339,9 +404,9 @@ export default class HolCombatForecast extends foundry.applications.api.Handleba
     }
     this._submittingCombat = true;
     try {
-      const { cost } = validateCombatStrategies(attacker, this._strategies, defender);
+      const { cost } = validateCombatStrategies(attacker, this._strategies, defender, this._strategyParameters);
       validateTechniqueSelections(attacker, defender, forecast, this._techniques ?? [], cost);
-      await requestCombat(this.attackerToken, this.defenderToken, this._strategies, this._techniques ?? []);
+      await requestCombat(this.attackerToken, this.defenderToken, this._strategies, this._techniques ?? [], this._strategyParameters ?? {});
       await this.close();
     } catch (error) {
       console.error('HoL | Could not request combat:', error);

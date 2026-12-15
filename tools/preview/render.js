@@ -11,9 +11,12 @@ import path from 'node:path';
 import Handlebars from 'handlebars';
 
 import { actorContext, weaponContext, refineContext, consumableContext, skillContext, forecastContext, actionMenuContext } from './fixtures.js';
+import { itemPresentation } from '../../modules/sheets/itemPresentation.ts';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(here, '..', '..');
+const drawBackSeed = JSON.parse(await readFile(path.join(repoRoot, 'data', 'seed', 'skills.json'), 'utf8'))
+  .find(skill => skill.id === 'skill.draw-back');
 export const outDir = path.join(here, 'out');
 
 Handlebars.registerHelper('includes', (array, value) => Array.isArray(array) && array.includes(value));
@@ -137,6 +140,18 @@ export const WINDOWS = [
     disabled: true
   },
   {
+    slug: 'skill-draw-back-compendium',
+    title: 'Draw Back (Player Compendium)',
+    icon: 'bolt',
+    template: 'skill-sheet.html',
+    classes: 'item-sheet skill-sheet compendium-item-readonly',
+    context: { name: drawBackSeed.name, img: skillContext.img,
+      system: { ...drawBackSeed, prerequisite: drawBackSeed.prereq, requiredCharge: 0 } },
+    width: 720,
+    height: 620,
+    disabled: true
+  },
+  {
     slug: 'skill-picker',
     title: 'Learn Skills',
     icon: 'star',
@@ -160,6 +175,29 @@ export const WINDOWS = [
     context: forecastContext,
     width: 620,
     height: 460
+  },
+  {
+    slug: 'combat-strategies',
+    title: 'Combat Strategies',
+    icon: 'khanda',
+    template: 'combat-forecast.html',
+    dir: 'apps',
+    classes: 'combat-forecast',
+    context: {
+      ...forecastContext, distance: 4, rangeHint: 'Range 2-4, target is 4 away',
+      attacker: { ...forecastContext.attacker, weapon: 'Brave Bow', attackCount: 3 },
+      defender: { ...forecastContext.defender, canAct: false, attackCount: 0 },
+      weapons: [{ id: 'bow', name: 'Brave Bow', equipped: true }],
+      order: [{ side: 'attacker', label: 'Attack' }, { side: 'attacker', label: 'Attack' }, { side: 'attacker', label: 'Follow-up' }],
+      showTechniques: false,
+      strategies: [{
+        key: 'curved-shot', name: 'Curved Shot', cost: 9, selected: true, variable: true, curved: true,
+        values: Array.from({ length: 5 }, (_, index) => ({ value: index + 1, selected: index === 1, disabled: index > 1 })),
+        attacks: Array.from({ length: 4 }, (_, index) => ({ value: index + 1, selected: index === 2, disabled: index === 3 }))
+      }, { key: 'galeforce', name: 'Galeforce', cost: 4, disabled: true, reason: 'Galeforce has already been used this phase.' }]
+    },
+    width: 620,
+    height: 620
   },
   {
     slug: 'action-menu',
@@ -306,6 +344,12 @@ export async function renderPreviews() {
   for (const win of WINDOWS) {
     const source = await readFile(path.join(repoRoot, 'templates', win.dir ?? 'sheets', win.template), 'utf8');
     const context = { ...win.context, isReadonly: Boolean(win.disabled) };
+    if (win.classes.includes('item-sheet')) {
+      const type = ['weapon', 'skill', 'consumable', 'refine'].find(type => win.classes.includes(`${type}-sheet`));
+      Object.assign(context, itemPresentation(type, context.system, { name: context.name }));
+      context.enrichedEffect = Handlebars.escapeExpression(context.system.effect ?? context.system.description ?? '');
+      context.isGM = !win.disabled;
+    }
     if (win.template === 'character-sheet.html') {
       const actions = await readFile(path.join(repoRoot, 'templates', 'apps', 'action-menu.html'), 'utf8');
       context.sheetActions = Handlebars.compile(actions)({ ...actionMenuContext, embedded: true });

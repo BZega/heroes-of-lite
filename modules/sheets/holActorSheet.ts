@@ -2,7 +2,7 @@ import { sheetTemplate, WEAPON_GROUP_LABELS } from '../constants.ts';
 import { activateSheetTabs, getDragEventData } from '../helpers.ts';
 import { buildUnitProfile, terrainChoices, STAT_FLOOR, STAT_LABELS } from '../rules.ts';
 import {
-    canEquipWeapon, checkSkillEligibility, nextSkillLevel, proficiencyAllowance, skillCapForLevel, slugForSkill, weaponProficiencies,
+    actorSkillContext, canEquipWeapon, checkSkillEligibility, nextSkillLevel, personalSkillSlot, proficiencyAllowance, skillCapForLevel, skillSlotError, slugForSkill, weaponProficiencies,
     type SkillCandidate, type SkillContext
 } from '../skills.ts';
 import { weaponTags, weaponRefines } from '../refineIndex.ts';
@@ -228,7 +228,9 @@ export default class HolActorSheet extends foundry.applications.api.HandlebarsAp
                 overCap: i >= skillCap,
                 // Slot i needs level 5*(i-1), the inverse of the cap formula.
                 unlockLevel: Math.max(1, (i - 1) * 5),
-                issue: verdict.ok ? '' : `No longer qualifies: it ${verdict.reason}.`
+                issue: !verdict.ok ? `No longer qualifies: it ${verdict.reason}.`
+                    : skill && slugForSkill(skill) === 'perform' && actor.flags?.[SYSTEM_ID]?.performStats == null
+                        ? 'Configure Perform stat drawbacks using Perform in Skills, or remove and reassign it.' : ''
             });
         }
         context['skillSlots'] = skillSlots;
@@ -555,6 +557,12 @@ export default class HolActorSheet extends foundry.applications.api.HandlebarsAp
             return;
         }
 
+        const slotError = skillSlotError(item, slotIndex, skills.map(id => id ? actor.items.get(id) : null), level);
+        if (slotError) {
+            ui.notifications.warn(slotError);
+            return;
+        }
+
         // 3) Group restriction and prerequisites.
         const context = this._skillContext({ ignoreSkillId: replacingSkillId });
         const verdict = checkSkillEligibility(item as SkillCandidate, context);
@@ -578,36 +586,17 @@ export default class HolActorSheet extends foundry.applications.api.HandlebarsAp
 
         skills[slotIndex] = skillId;
         await actor.update({ 'system.skills': skills });
+        if (actor.system.skills[slotIndex] !== skillId) return;
         ui.notifications.info(`Learned skill: ${item.name}.`);
     }
 
     /** The unit facts skill eligibility depends on, optionally ignoring one slot. */
     _skillContext({ ignoreSkillId = null }: { ignoreSkillId?: string | null } = {}): SkillContext {
         const actor = this.document as Actor;
-        const assigned = (actor.system.skills || []) as (string | null)[];
-
-        const knownSlugs = new Set<string>();
-        const known: Item[] = [];
-        let hasCombatArt = false;
-        for (const id of assigned) {
-            if (!id || id === ignoreSkillId) continue;
-            const skill = actor.items.get(id);
-            if (!skill) continue;
-            known.push(skill);
-            knownSlugs.add(slugForSkill(skill));
-            if (skill.system?.tags?.includes('combatArt') || Number(skill.system?.requiredCharge) > 0) hasCombatArt = true;
-        }
-
-        return {
-            level: Number(actor.system.level) || 1,
-            movementType: actor.system.movementType || '',
-            weaponProficiencies: this._proficiencies(known),
-            trait: String(actor.system.trait || ''),
-            knownSlugs,
-            hasCombatArt,
-            isGM: game.user.isGM,
+        return actorSkillContext(actor, {
+            ignoreSkillId, isGM: game.user.isGM,
             allowPersonal: creationPermissions(actor).personal === true
-        };
+        });
     }
 
     static async _onCreateCharacter(this: HolActorSheet): Promise<void> {
@@ -633,10 +622,11 @@ export default class HolActorSheet extends foundry.applications.api.HandlebarsAp
             return;
         }
         const skills = (actor.system.skills ?? []) as (string | null)[];
-        const performer = skills.some(id => id && slugForSkill(actor.items.get(id) ?? {}) === 'perform');
-        const slot = performer ? 2 : 1;
-        if (slot >= skillCapForLevel(actor.system.level) || skills[slot]) {
-            ui.notifications.warn(performer ? 'The Level 5 slot must be unlocked and empty for a performer personal.' : 'Remove the Level 1 free-choice skill from slot 2 before adding a personal replacement.');
+        const assigned = skills.map(id => id ? actor.items.get(id) : null);
+        const slot = personalSkillSlot(assigned);
+        const error = skillSlotError({ system: { typeGroup: 'personal' } }, slot, assigned, actor.system.level);
+        if (error || skills[slot]) {
+            ui.notifications.warn(error ?? 'The personal skill slot must be empty. Remove its current skill first.');
             return;
         }
         const result = await foundry.applications.api.DialogV2.prompt({

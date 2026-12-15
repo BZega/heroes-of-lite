@@ -101,9 +101,27 @@
         <div class="forecast-strategies">
             <label>Strategies ({{charge}} Charge)</label>
             {{#each strategies}}
+            <div class="forecast-strategy-option">
             <label><input type="checkbox" data-strategy="{{this.key}}" {{#if this.selected}}checked{{/if}} {{#if this.disabled}}disabled{{/if}}> {{this.name}}{{#if this.cost}} ({{this.cost}} Charge){{/if}}</label>
+            {{#if this.reason}}<small>{{this.reason}}</small>{{/if}}
+            {{#if this.variable}}
+            <label>X
+                <select data-strategy-value="{{this.key}}" aria-label="{{this.name}} bonus" {{#unless this.selected}}disabled{{/unless}}>
+                    {{#each this.values}}<option value="{{this.value}}" {{#if this.selected}}selected{{/if}} {{#if this.disabled}}disabled{{/if}}>+{{this.value}}</option>{{/each}}
+                </select>
+            </label>
+            {{#if this.curved}}
+            <label>Prepaid strikes
+                <select data-strategy-value="curved-attacks" aria-label="Curved Shot prepaid strikes" {{#unless this.selected}}disabled{{/unless}}>
+                    {{#each this.attacks}}<option value="{{this.value}}" {{#if this.selected}}selected{{/if}} {{#if this.disabled}}disabled{{/if}}>{{this.value}}</option>{{/each}}
+                </select>
+            </label>
+            <small>Each strike costs 1+X, paid before combat. Only prepaid strikes will occur, including Brave strikes.</small>
+            {{/if}}
+            {{/if}}
+            </div>
             {{/each}}
-            <small>Declare movement Strategies here; resolve them in any order in Skills after combat.</small>
+            <small>Declare movement Strategies here. After combat, choose their destinations in the follow-up dialog, even if attacks miss. You can also resolve them in Skills.</small>
         </div>
         {{/if}}
         {{#if showTechniques}}

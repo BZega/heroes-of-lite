@@ -41,16 +41,19 @@ export default class HolWeaponSheet extends HolItemSheetBase {
     context['system'].range ??= { min: 1, max: 1 };
     context['system'].refines ??= [{ id: '', name: '' }, { id: '', name: '' }];
 
-    const innateRefines: { id: string; name: string }[] = [];
+    const innateRefines: { id: string; name: string; description: string }[] = [];
     for (const refineId of (context['system'].innateAttributes ?? []) as string[]) {
       const refine = await findRefineById(refineId);
       if (refine && !(context['system'].weaponGroup === 'staff'
         && refine.flags?.[SYSTEM_ID]?.sourceId === 'refine.heal')) {
-        innateRefines.push({ id: refine.id, name: refine.name });
+        innateRefines.push({ id: refine.id, name: refine.name, description: await this._enrichText(refine.system.description ?? '') });
       }
     }
     context['innateRefines'] = innateRefines;
     context['innateHeal'] = context['system'].weaponGroup === 'staff';
+    context['system'].refines = await Promise.all((context['system'].refines as RefineSlot[]).map(async slot => ({
+      ...slot, description: await this._enrichText(getRefine(slot.id)?.description ?? '')
+    })));
 
     return context;
   }

@@ -4,7 +4,7 @@
         <img class="sheet-portrait" src="{{img}}" alt="{{name}}" />
         <div class="header-info">
             <div class="sheet-eyebrow">Heroes of Lite <span> / </span> Refine</div>
-            <h1 class="sheet-title"><input type="text" name="name" value="{{name}}" placeholder="Refine Name" /></h1>
+            <h1 class="sheet-title">{{#if isReadonly}}{{name}}{{else}}<input type="text" name="name" value="{{name}}" placeholder="Refine Name" />{{/if}}</h1>
             <div class="header-details">
                 <div class="inline-field">
                     <label>Category</label>
@@ -23,21 +23,25 @@
     </header>
 
     <nav class="sheet-tabs tabs">
-        <a class="item" data-tab="description">Description</a>
-        <a class="item" data-tab="weapon-groups">Weapon Groups</a>
-        <a class="item" data-tab="stat-bonuses">Stat Bonuses</a>
+        <a class="item" data-tab="description">Overview</a>
+        <a class="item" data-tab="weapon-groups">Compatibility</a>
+        <a class="item" data-tab="stat-bonuses">Bonuses</a>
     </nav>
 
     <section class="sheet-body">
         <div class="tab" data-tab="description">
-            <div class="form-group stretch">
-                <label>Description</label>
-                <textarea name="system.description" rows="12">{{system.description}}</textarea>
-            </div>
+            <dl class="item-facts">{{#each itemFacts}}<div><dt>{{this.label}}</dt><dd>{{this.value}}</dd></div>{{/each}}</dl>
+            <section class="item-requirements"><h3>Compatible weapons</h3><div class="tag-list">{{#each compatibleGroups}}<span class="hol-tag">{{this}}</span>{{else}}<span>All weapon groups</span>{{/each}}</div></section>
+            <section class="item-rule-card"><h3>Effect</h3><div class="item-prose">{{{enrichedEffect}}}</div></section>
+            {{#unless isReadonly}}<details class="item-editor"><summary>Edit effect text</summary><label>Description<textarea name="system.description" rows="7">{{system.description}}</textarea></label></details>{{/unless}}
         </div>
 
         <div class="tab" data-tab="weapon-groups">
-            <h3>Applies to Weapon Groups</h3>
+            <section class="item-requirements"><h3>Compatible weapon groups</h3>
+                <div class="tag-list">{{#each compatibleGroups}}<span class="hol-tag">{{this}}</span>{{else}}<span>All weapon groups</span>{{/each}}</div>
+                <p>Drag this Attribute into a compatible weapon's Refines tab. A weapon accepts at most two added Attributes, no duplicate Attribute, and at most one Advanced Attribute.</p>
+            </section>
+            {{#unless isReadonly}}<details class="item-editor"><summary>Edit compatible weapon groups</summary>
             <div class="checkbox-grid">
                 <label class="hol-checkbox"><input type="checkbox" name="system.appliesToWeaponGroups" value="sword" {{#if (includes system.appliesToWeaponGroups "sword")}}checked{{/if}} /> Sword</label>
                 <label class="hol-checkbox"><input type="checkbox" name="system.appliesToWeaponGroups" value="lance" {{#if (includes system.appliesToWeaponGroups "lance")}}checked{{/if}} /> Lance</label>
@@ -54,10 +58,15 @@
                 <label class="hol-checkbox"><input type="checkbox" name="system.appliesToWeaponGroups" value="shiftingStone" {{#if (includes system.appliesToWeaponGroups "shiftingStone")}}checked{{/if}} /> Shifting Stone</label>
                 <label class="hol-checkbox"><input type="checkbox" name="system.appliesToWeaponGroups" value="curse" {{#if (includes system.appliesToWeaponGroups "curse")}}checked{{/if}} /> Curse</label>
             </div>
+            </details>{{/unless}}
         </div>
 
         <div class="tab" data-tab="stat-bonuses">
-            <h3>Stat Bonuses</h3>
+            <section class="item-rule-card"><h3>Numeric bonuses</h3>
+                <dl class="item-facts">{{#each bonusRows}}<div><dt>{{this.label}}</dt><dd>{{this.value}}</dd></div>{{else}}<p>No flat numeric bonuses. This Attribute uses its written effect.</p>{{/each}}</dl>
+                <p class="hol-hint">These bonuses apply while the weapon is equipped. Conditional and non-numeric effects are described on Overview.</p>
+            </section>
+            {{#unless isReadonly}}<details class="item-editor"><summary>Edit numeric bonuses</summary>
             <div class="stat-bonus-grid">
                 <div class="stat-row"><label>Might</label><input type="number" name="system.statBonuses.might" value="{{system.statBonuses.might}}" placeholder="0" /></div>
                 <div class="stat-row"><label>Min Range</label><input type="number" name="system.statBonuses.minRange" value="{{system.statBonuses.minRange}}" placeholder="0" /></div>
@@ -73,6 +82,8 @@
                 <div class="stat-row"><label>Res</label><input type="number" name="system.statBonuses.res" value="{{system.statBonuses.res}}" placeholder="0" /></div>
                 <div class="stat-row"><label>Luck</label><input type="number" name="system.statBonuses.luck" value="{{system.statBonuses.luck}}" placeholder="0" /></div>
             </div>
+            </details>{{/unless}}
+            {{#if isGM}}<details class="item-editor"><summary>Automation metadata</summary><div class="tag-list">{{#each system.tags}}<code>{{this}}</code>{{else}}<span>No automation tags.</span>{{/each}}</div></details>{{/if}}
         </div>
     </section>
 </div>

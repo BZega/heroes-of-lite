@@ -20,8 +20,13 @@ export function techniqueCost(profile: UnitProfile, key: CombatTechnique): numbe
   return combatArtCost(profile, COSTS[key]);
 }
 
+export function combatArtsDisabled(...units: (UnitProfile | undefined)[]): boolean {
+  return units.some(unit => unit?.skillList.some(skill => skill.type === 'passive'
+    && (skill.key === 'parity' || skill.key === 'nihil')));
+}
+
 export function availableCombatTechniques(profile: UnitProfile, foe: UnitProfile): TechniqueOption[] {
-  if ([profile, foe].some(unit => unit.skillList.some(skill => skill.type === 'passive' && skill.key === 'nihil'))) return [];
+  if (combatArtsDisabled(profile, foe)) return [];
   return profile.skillList.flatMap(skill => skill.type === 'technique' && isCombatTechnique(skill.key)
     && skill.tags.includes('combatArt') && (skill.key !== 'cease-conflict' || foe.level <= profile.level)
     ? [{ key: skill.key, name: skill.name, cost: techniqueCost(profile, skill.key) }] : []);

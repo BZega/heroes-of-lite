@@ -8,6 +8,7 @@
 import { STATUS_DEFS, activeStatusKeys } from './effects/statuses.ts';
 import { skillCapForLevel } from './skills.ts';
 import { weaponRefines } from './refineIndex.ts';
+import { performPenalties } from './perform.ts';
 import type {
   AggregateStatus, DerivedStats, EquippedWeapon, KnownSkill, MovementReport, MovementType,
   StatBlock, StatKey, StatusKey, TerrainEntry, TerrainMoveClass, TerrainMoveResult, TriangleRelation,
@@ -281,9 +282,10 @@ export function buildUnitProfile(
   const status = aggregateStatuses(statuses);
   const isShocked = statuses.has('shocked');
   const injuredMod = status.combatPenalty;
+  const perform = performPenalties(actor);
 
   const sumStat = (key: StatKey, extra = 0): number =>
-    toInt(combatStats[key] ?? STAT_FLOOR[key]) + toInt(bonusStats[key]) + toInt(tempStats[key]) + extra;
+    toInt(combatStats[key] ?? STAT_FLOOR[key]) + toInt(bonusStats[key]) + toInt(tempStats[key]) + (perform[key] ?? 0) + extra;
 
   const totals: StatBlock = {
     hp:   sumStat('hp'),
@@ -441,7 +443,7 @@ export function buildUnitProfile(
     skills,
     skillList,
     skillTags: new Set(skillList.flatMap(skill => skill.tags ?? [])),
-    currentHP: system.resources?.hp?.value ?? totals.hp,
+    currentHP: Math.min(system.resources?.hp?.value ?? totals.hp, totals.hp),
     nonCombatStats: {
       ...nonCombat,
       ...allocatable,

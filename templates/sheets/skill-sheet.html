@@ -4,7 +4,7 @@
         <img class="sheet-portrait" src="{{img}}" alt="{{name}}" />
         <div class="header-info">
             <div class="sheet-eyebrow">Heroes of Lite <span> / </span> Skill</div>
-            <h1 class="sheet-title"><input type="text" name="name" value="{{name}}" placeholder="Skill Name" /></h1>
+            <h1 class="sheet-title">{{#if isReadonly}}{{name}}{{else}}<input type="text" name="name" value="{{name}}" placeholder="Skill Name" />{{/if}}</h1>
             <div class="header-details">
                 <div class="inline-field">
                     <label>Type</label>
@@ -27,39 +27,43 @@
     </header>
 
     <nav class="sheet-tabs tabs">
-        <a class="item" data-tab="effect">Effect</a>
+        <a class="item" data-tab="effect">Overview</a>
         <a class="item" data-tab="requirements">Requirements</a>
     </nav>
 
     <section class="sheet-body">
         <div class="tab" data-tab="effect">
-            <div class="form-group stretch">
-                <label>Effect</label>
-                <textarea name="system.effect" rows="12">{{system.effect}}</textarea>
-            </div>
+            <dl class="item-facts">{{#each itemFacts}}<div><dt>{{this.label}}</dt><dd>{{this.value}}</dd></div>{{/each}}</dl>
+            <section class="item-requirements">
+                <h3>Prerequisites</h3>
+                <ul>{{#each requirements}}<li>{{this}}</li>{{else}}<li>None &mdash; available to all units.</li>{{/each}}</ul>
+            </section>
+            {{#if eligibility}}<aside class="item-eligibility {{eligibility.state}}"><strong>{{eligibility.label}}</strong><p>{{eligibility.detail}}</p></aside>
+            {{else}}<p class="hol-hint">Select your unit or assign a player character to check these requirements. Drag this skill from the compendium into an unlocked skill slot.</p>{{/if}}
+            <section class="item-rule-card"><h3>Effect</h3><div class="item-prose">{{{enrichedEffect}}}</div></section>
+            <p class="item-timing">{{skillTiming}}</p>
+            {{#unless isReadonly}}<details class="item-editor"><summary>Edit effect text</summary><label>Effect<textarea name="system.effect" rows="7">{{system.effect}}</textarea></label></details>{{/unless}}
         </div>
 
         <div class="tab" data-tab="requirements">
-            <h3>Access</h3>
-            <div class="field-grid">
-                <div class="form-group">
-                    <label>Type Group</label>
-                    <input type="text" name="system.typeGroup" value="{{system.typeGroup}}" placeholder="all-access" />
-                </div>
-            </div>
-            <h3>Prerequisites</h3>
-            <div class="form-group">
-                <label>Comma separated</label>
-                <input type="text" name="system.prerequisite" value="{{join system.prerequisite ', '}}" placeholder="level:5, weapon:sword|lance|axe" />
-            </div>
-            <div class="tag-list">
-                {{#each system.prerequisite}}
-                    <span class="hol-tag">{{this}}</span>
-                {{else}}
-                    <span class="empty-text">No prerequisites</span>
-                {{/each}}
-            </div>
-            <p class="hol-hint">Supported kinds: <code>level:</code>, <code>movement:</code>, <code>skill:</code>, <code>weapon:</code>, <code>trait:</code>, <code>exclusive:</code>, <code>requires:</code>.</p>
+            <section class="item-requirements"><h3>Learning requirements</h3>
+                <p>Meet every requirement below. Alternatives on the same line are marked OR.</p>
+                <ul>{{#each requirements}}<li>{{this}}</li>{{else}}<li>No prerequisites.</li>{{/each}}</ul>
+                {{#if hasLevelRequirement}}<p class="hol-hint">Armor units qualify for level requirements five levels earlier.</p>{{/if}}
+            </section>
+            <section class="item-rule-card"><h3>When to use</h3><p>{{skillTiming}}</p>
+                <p>Skills must occupy an unlocked character slot. A unit cannot learn the same skill twice.</p>
+            </section>
+            {{#unless isReadonly}}
+            <details class="item-editor"><summary>Edit access and prerequisites</summary>
+                <label>Access group<input type="text" name="system.typeGroup" value="{{system.typeGroup}}" placeholder="all-access" /></label>
+                <label>Prerequisites (comma separated)<input type="text" name="system.prerequisite" value="{{join system.prerequisite ', '}}" placeholder="level:5, weapon:sword|lance|axe" /></label>
+                <p class="hol-hint">Advanced rule keys: level, movement, skill, weapon, trait, exclusive, requires, gmApproval and gmOnly.</p>
+            </details>
+            {{/unless}}
+            {{#if isGM}}<details class="item-editor"><summary>Automation metadata (not learning requirements)</summary>
+                <div class="tag-list">{{#each system.tags}}<code>{{this}}</code>{{else}}<span>No automation tags.</span>{{/each}}</div>
+            </details>{{/if}}
         </div>
     </section>
 </div>

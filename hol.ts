@@ -24,6 +24,9 @@ import { registerSupportAutomation } from './modules/automation/supports.ts';
 import { registerCombatAuthority } from './modules/combat/authority.ts';
 import { registerPhaseTracker } from './modules/combat/tracker.ts';
 import { registerOptionalAutomation, registerOptionalSettings } from './modules/optionalRules.ts';
+import { registerCreationAuthority } from './modules/creation.ts';
+import { registerPostCombatMovementPrompts } from './modules/combat/movementPrompt.ts';
+import { registerReflexPrompts } from './modules/combat/reflexPrompt.ts';
 import {
   registerApi,
   registerChatCommands,
@@ -117,6 +120,9 @@ Hooks.once('init', function () {
   registerTurnAutomation();
   registerSupportAutomation();
   registerCombatAuthority();
+  registerPostCombatMovementPrompts();
+  registerReflexPrompts();
+  registerCreationAuthority();
   registerPhaseTracker();
   registerMovementAutomation();
   registerRescueAutomation();

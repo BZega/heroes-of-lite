@@ -4,7 +4,7 @@
         <img class="sheet-portrait" src="{{img}}" alt="{{name}}" />
         <div class="header-info">
             <div class="sheet-eyebrow">Heroes of Lite <span> / </span> Weapon</div>
-            <h1 class="sheet-title"><input type="text" name="name" value="{{name}}" placeholder="Weapon Name" /></h1>
+            <h1 class="sheet-title">{{#if isReadonly}}{{name}}{{else}}<input type="text" name="name" value="{{name}}" placeholder="Weapon Name" />{{/if}}</h1>
             <div class="header-details">
                 <div class="inline-field">
                     <label>Group</label>
@@ -40,13 +40,15 @@
     </header>
 
     <nav class="sheet-tabs tabs">
-        <a class="item" data-tab="details">Details</a>
+        <a class="item" data-tab="details">Overview</a>
         <a class="item" data-tab="refines">Refines</a>
     </nav>
 
     <section class="sheet-body">
         <div class="tab" data-tab="details">
-            <h3>Statistics</h3>
+            <dl class="item-facts">{{#each itemFacts}}<div><dt>{{this.label}}</dt><dd>{{this.value}}</dd></div>{{/each}}</dl>
+            <section class="item-requirements"><h3>Equip requirement</h3><p>The unit must have the listed weapon proficiency. Drag the weapon into a weapon inventory slot, then equip it.</p></section>
+            {{#unless isReadonly}}<details class="item-editor"><summary>Edit weapon statistics</summary>
             <div class="field-grid">
                 <div class="form-group">
                     <label>Might</label>
@@ -65,12 +67,13 @@
                     <input type="number" name="system.range.max" value="{{system.range.max}}" placeholder="1" />
                 </div>
             </div>
+            </details>{{/unless}}
 
             <h3>Innate Attributes</h3>
             <div class="tag-list">
-                {{#if innateHeal}}<span class="hol-tag innate-attribute-tag" data-refine-id="refine.heal" title="Innate staff effect">Heal</span>{{/if}}
+                {{#if innateHeal}}<span class="hol-tag innate-attribute-tag" data-refine-id="refine.heal" title="Innate staff effect">Heal</span><p class="item-prose">Use a whole action to restore an adjacent ally's HP by Attack + Might.</p>{{/if}}
                 {{#each innateRefines}}
-                    <span class="hol-tag innate-attribute-tag" data-refine-id="{{this.id}}">{{this.name}}</span>
+                    <div class="item-attribute"><span class="hol-tag innate-attribute-tag" data-refine-id="{{this.id}}">{{this.name}}</span><div class="item-prose">{{{this.description}}}</div></div>
                 {{else}}
                     {{#unless innateHeal}}<span class="empty-text">None</span>{{/unless}}
                 {{/each}}
@@ -91,12 +94,13 @@
                             <span class="empty-slot">Drop Refine Here</span>
                         {{/if}}
                     </div>
+                    {{#if this.description}}<div class="item-prose">{{{this.description}}}</div>{{/if}}
                     <input type="hidden" name="system.refines.{{@index}}.id" value="{{this.id}}" />
                     <input type="hidden" name="system.refines.{{@index}}.name" value="{{this.name}}" />
                 </div>
                 {{/each}}
             </div>
-            <p class="hol-hint">Slot 1 accepts basic refines only. A weapon may carry at most one advanced refine.</p>
+            <section class="item-rule-card"><h3>Refinement rules</h3><p>Slot 1 accepts Basic Attributes only. A weapon may have two added Attributes, no duplicates, and at most one Advanced Attribute. Innate Attributes do not use these slots.</p><p>Drop an Attribute into an empty slot. Click its name to read its effect.</p></section>
         </div>
     </section>
 </div>

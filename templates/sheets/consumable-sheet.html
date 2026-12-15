@@ -4,7 +4,7 @@
         <img class="sheet-portrait" src="{{img}}" alt="{{name}}" />
         <div class="header-info">
             <div class="sheet-eyebrow">Heroes of Lite <span> / </span> Consumable</div>
-            <h1 class="sheet-title"><input type="text" name="name" value="{{name}}" placeholder="Consumable Name" /></h1>
+            <h1 class="sheet-title">{{#if isReadonly}}{{name}}{{else}}<input type="text" name="name" value="{{name}}" placeholder="Consumable Name" />{{/if}}</h1>
             <div class="header-details">
                 <div class="inline-field">
                     <label>Range</label>
@@ -17,7 +17,7 @@
                 </div>
                 <div class="inline-field">
                     <label>Uses</label>
-                    <input type="number" name="system.uses" value="{{system.uses}}" min="1" />
+                    <input type="number" name="system.uses" value="{{system.uses}}" min="0" />
                 </div>
                 <div class="inline-field">
                     <label>Cost (G)</label>
@@ -28,20 +28,24 @@
     </header>
 
     <nav class="sheet-tabs tabs">
-        <a class="item" data-tab="effect">Effect</a>
-        <a class="item" data-tab="stat-bonuses">Temporary Bonuses</a>
+        <a class="item" data-tab="effect">Overview</a>
+        <a class="item" data-tab="stat-bonuses">Usage &amp; bonuses</a>
     </nav>
 
     <section class="sheet-body">
         <div class="tab" data-tab="effect">
-            <div class="form-group stretch">
-                <label>Effect Description</label>
-                <textarea name="system.effect" rows="12">{{system.effect}}</textarea>
-            </div>
+            <dl class="item-facts">{{#each itemFacts}}<div><dt>{{this.label}}</dt><dd>{{this.value}}</dd></div>{{/each}}</dl>
+            <section class="item-rule-card"><h3>Effect</h3><div class="item-prose">{{{enrichedEffect}}}</div></section>
+            {{#unless isReadonly}}<details class="item-editor"><summary>Edit effect text</summary><label>Effect<textarea name="system.effect" rows="7">{{system.effect}}</textarea></label></details>{{/unless}}
         </div>
 
         <div class="tab" data-tab="stat-bonuses">
-            <h3>Temporary Stat Bonuses</h3>
+            <section class="item-rule-card"><h3>Temporary bonuses</h3>
+                <dl class="item-facts">{{#each bonusRows}}<div><dt>{{this.label}}</dt><dd>{{this.value}}</dd></div>{{else}}<p>No temporary stat bonuses. Use the item's written effect.</p>{{/each}}</dl>
+                {{#if bonusRows.length}}<p class="hol-hint">Temporary tonic bonuses last until the map ends; a new tonic replaces the previous tonic.</p>{{/if}}
+            </section>
+            <p class="hol-hint">The Overview lists the range, remaining uses and price. Using an item spends a use when its effect resolves.</p>
+            {{#unless isReadonly}}<details class="item-editor"><summary>Edit temporary bonuses</summary>
             <div class="stat-bonus-grid">
                 <div class="stat-row"><label>HP</label><input type="number" name="system.temporaryStatBonuses.hp" value="{{system.temporaryStatBonuses.hp}}" placeholder="0" /></div>
                 <div class="stat-row"><label>Atk</label><input type="number" name="system.temporaryStatBonuses.atk" value="{{system.temporaryStatBonuses.atk}}" placeholder="0" /></div>
@@ -55,6 +59,8 @@
                 <div class="stat-row"><label>Crit</label><input type="number" name="system.temporaryStatBonuses.crit" value="{{system.temporaryStatBonuses.crit}}" placeholder="0" /></div>
                 <div class="stat-row"><label>Mov</label><input type="number" name="system.temporaryStatBonuses.mov" value="{{system.temporaryStatBonuses.mov}}" placeholder="0" /></div>
             </div>
+            </details>{{/unless}}
+            {{#if isGM}}<details class="item-editor"><summary>Automation metadata</summary><div class="tag-list">{{#each system.tags}}<code>{{this}}</code>{{else}}<span>No automation tags.</span>{{/each}}</div></details>{{/if}}
         </div>
     </section>
 </div>

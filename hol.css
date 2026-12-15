@@ -36,6 +36,57 @@
   --hol-header: linear-gradient(180deg, #7a3d0e 0%, #5a2a07 100%);
 }
 
+.hol-creation .window-content {
+  max-height: 80vh;
+  overflow-y: auto;
+}
+
+.hol-creation-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
+  gap: 0.6rem;
+}
+
+.hol-creation-grid label {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+}
+
+.hol-creation-grid dd {
+  margin: 0;
+  font-weight: bold;
+}
+
+.hol-creation-summary {
+  overflow-wrap: anywhere;
+}
+
+.hol-creation-summary li p {
+  white-space: pre-wrap;
+}
+
+.hol-creation-budget {
+  display: block;
+  position: sticky;
+  top: 0;
+  padding: 0.6rem;
+  margin-bottom: 0.6rem;
+  background: var(--color-bg-option, #302831);
+  color: var(--color-text-primary, #f0f0e0);
+  border: 2px solid currentColor;
+  border-radius: 4px;
+  font-weight: bold;
+}
+
+.hol-creation-budget[data-state="invalid"] {
+  color: var(--color-level-error, #e45454);
+}
+
+.hol-creation-budget[data-state="complete"] {
+  color: var(--color-level-success, #70b47b);
+}
+
 /* --------------------------------------------------------------------------
    Window chrome
    -------------------------------------------------------------------------- */
@@ -1709,6 +1760,19 @@
   gap: 0.25rem;
 }
 
+.heroes-of-lite.hol-sheet .forecast-strategy-option {
+  display: flex;
+  flex: 1 1 240px;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem 0.6rem;
+  min-width: 0;
+}
+
+.heroes-of-lite.hol-sheet .forecast-strategy-option > label:first-child,
+.heroes-of-lite.hol-sheet .forecast-strategy-option > small { flex-basis: 100%; }
+.heroes-of-lite.hol-sheet .forecast-strategy-option select { width: 5rem; }
+
 .heroes-of-lite.hol-sheet .forecast-techniques {
   display: grid;
   gap: 0.5rem;
@@ -2892,6 +2956,97 @@
 .heroes-of-lite.hol-sheet.actor-sheet :is(.battle-inv-row.equipped, .battle-skill-entry.has-skill) {
   border-color: #b7d9ca;
   background: #edf7f2;
+}
+
+.heroes-of-lite.hol-sheet.item-sheet .item-facts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(125px, 1fr));
+  gap: 0.65rem;
+  margin: 0 0 1rem;
+}
+
+.heroes-of-lite.hol-sheet.item-sheet .item-facts > div {
+  min-width: 0;
+  padding: 0.75rem;
+  border: 1px solid var(--hol-border);
+  border-radius: 10px;
+  background: #f3f7f5;
+}
+
+.heroes-of-lite.hol-sheet.item-sheet .item-facts dt {
+  color: var(--hol-ink-soft);
+  font-size: 0.72rem;
+  font-weight: 600;
+}
+
+.heroes-of-lite.hol-sheet.item-sheet .item-facts dd {
+  margin: 0.3rem 0 0;
+  color: var(--hol-navy);
+  font-size: 1rem;
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+
+.heroes-of-lite.hol-sheet.item-sheet :is(.item-rule-card, .item-requirements, .item-eligibility) {
+  margin-bottom: 1rem;
+  padding: 1rem;
+  border: 1px solid var(--hol-border);
+  border-radius: 12px;
+  background: #fff;
+  overflow-wrap: anywhere;
+}
+
+.heroes-of-lite.hol-sheet.item-sheet .item-requirements {
+  border-left: 4px solid #6b8f91;
+  background: #edf4f2;
+}
+
+.heroes-of-lite.hol-sheet.item-sheet .item-requirements ul {
+  padding-left: 1.2rem;
+  margin: 0.4rem 0;
+}
+
+.heroes-of-lite.hol-sheet.item-sheet .item-requirements li {
+  margin: 0.4rem 0;
+  line-height: 1.5;
+}
+
+.heroes-of-lite.hol-sheet.item-sheet .item-prose {
+  white-space: pre-wrap;
+  font-size: 0.95rem;
+  line-height: 1.7;
+  overflow-wrap: anywhere;
+}
+
+.heroes-of-lite.hol-sheet.item-sheet .item-attribute {
+  flex: 1 1 100%;
+}
+
+.heroes-of-lite.hol-sheet.item-sheet .item-eligibility.eligible { border-left: 4px solid var(--hol-success); }
+.heroes-of-lite.hol-sheet.item-sheet .item-eligibility.blocked { border-left: 4px solid var(--hol-danger); }
+.heroes-of-lite.hol-sheet.item-sheet .item-eligibility p { margin: 0.35rem 0 0; }
+.heroes-of-lite.hol-sheet.item-sheet .item-timing { color: var(--hol-ink-soft); line-height: 1.5; }
+
+.heroes-of-lite.hol-sheet.item-sheet .item-editor {
+  margin: 0.8rem 0;
+  padding: 0.8rem;
+  border: 1px dashed var(--hol-border);
+  border-radius: 8px;
+}
+
+.heroes-of-lite.hol-sheet.item-sheet .item-editor summary {
+  cursor: pointer;
+  color: var(--hol-ink-soft);
+  font-weight: 600;
+}
+
+.heroes-of-lite.hol-sheet.item-sheet .item-editor label {
+  display: block;
+  margin-top: 0.8rem;
+}
+
+.heroes-of-lite.hol-sheet.item-sheet .item-editor :is(input[type="text"], textarea) {
+  width: 100%;
 }
 
 @container (max-width: 720px) {

@@ -10,7 +10,7 @@
  */
 
 import { SYSTEM_ID } from '../constants.ts';
-import type { BuffFlagData, ModifierKey, RefineRecord, StatKey, SupportRank } from '../../types/hol.ts';
+import type { BuffFlagData, ModifierKey, PerformanceBenefits, RefineRecord, StatKey, SupportRank } from '../../types/hol.ts';
 
 /** CONST.ACTIVE_EFFECT_MODES.ADD, without needing Foundry globals at import time. */
 export const MODE_ADD = 2;
@@ -113,11 +113,12 @@ export async function clearTonics(actor: Actor): Promise<boolean> {
 }
 
 export async function applyPhaseSkillBuff(
-  actor: Actor, source: Actor, skill: Item, bonuses: BonusMap, encounterId: string, phaseOwner: string
+  actor: Actor, source: Actor, skill: Item, bonuses: BonusMap, encounterId: string, phaseOwner: string,
+  performance?: keyof PerformanceBenefits
 ): Promise<void> {
   const flag: BuffFlagData = {
     kind: BUFF_KINDS.phaseSkill, key: skill.id, sourceUuid: source.uuid,
-    encounterId, phaseOwner, expires: 'phaseStart'
+    encounterId, phaseOwner, expires: 'phaseStart', ...(performance ? { performance } : {})
   };
   const previous = buffEffects(actor, BUFF_KINDS.phaseSkill).filter(effect => {
     const old = buffFlags(effect);

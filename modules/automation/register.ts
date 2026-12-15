@@ -6,7 +6,7 @@
 import { SYSTEM_ID } from '../constants.ts';
 import HolActionMenu from '../combat/actionMenu.ts';
 import HolCombatForecast from '../combat/forecast.ts';
-import { runPhaseStart } from '../combat/actions.ts';
+import { resetMapCharge, runPhaseStart } from '../combat/actions.ts';
 import { advanceStatusPhase } from '../effects/statuses.ts';
 import { clearPhaseSkillBuffs, clearTonics } from '../effects/buffs.ts';
 import { inferWeaponGroup, MAGICAL_WEAPON_GROUPS } from '../data/common.ts';
@@ -14,6 +14,7 @@ import { createTerrainTile, promptTerrainTile, promptRegionTerrain, reportMoveme
 import { phaseState } from '../combat/phaseState.ts';
 import { isCarried } from '../combat/rescueState.ts';
 import { divineRoll, manageDivineDice } from '../optionalRules.ts';
+import { withTurnLock } from '../combat/turnLock.ts';
 import {
   advanceUnitPhase, assignUnitType, configureUnitTypes, promptAssignUnitType,
   promptUnitTypes, resumeUnitPhases
@@ -241,8 +242,8 @@ async function endOfMapCleanup(combat: Combat): Promise<void> {
   const seen = new Set<string>();
   for (const combatant of combat.combatants) {
     const actor = combatant.actor;
-    if (actor?.type !== 'unit' || seen.has(actor.id)) continue;
-    seen.add(actor.id);
+    if (actor?.type !== 'unit' || seen.has(actor.uuid)) continue;
+    seen.add(actor.uuid);
 
     await clearTonics(actor);
     await clearPhaseSkillBuffs(actor, combat.id);
@@ -252,6 +253,10 @@ async function endOfMapCleanup(combat: Combat): Promise<void> {
 
 /** Run start-of-phase bookkeeping when the combat turn advances. */
 export function registerTurnAutomation() {
+  Hooks.on('combatStart', (combat: Combat) => {
+    if (!game.users.activeGM?.isSelf || (phaseState(combat)?.index ?? -1) >= 0) return;
+    return withTurnLock(() => resetMapCharge(combat));
+  });
   Hooks.on('combatTurnChange', async (combat, previous, current) => {
     if (!game.users.activeGM?.isSelf) return;
     if ((phaseState(combat)?.index ?? -1) >= 0) return;

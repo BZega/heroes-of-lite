@@ -75,6 +75,7 @@ declare global {
     readonly token: TokenDocument | null;
     readonly prototypeToken: TokenDocument;
     testUserPermission(user: GameUser, permission: string): boolean;
+    clone(data?: Record<string, unknown>, options?: { keepId?: boolean }): this;
     getActiveTokens(linked?: boolean, document?: false): Token[];
     getActiveTokens(linked: boolean, document: true): TokenDocument[];
     createEmbeddedDocuments(name: 'ActiveEffect', data: object[]): Promise<ActiveEffect[]>;
@@ -242,6 +243,7 @@ declare global {
     readonly isSelf: boolean;
     readonly targets: Set<Token>;
     readonly character: Actor | null;
+    readonly active: boolean;
   }
 
   interface Game {
@@ -250,7 +252,7 @@ declare global {
     scenes: WorldCollection<Scene>;
     packs: WorldCollection<CompendiumCollection> & { get(id: string): CompendiumCollection | undefined };
     combat: Combat | null;
-    users: { activeGM: GameUser | null; get(id: string): GameUser | undefined };
+    users: { activeGM: GameUser | null; get(id: string): GameUser | undefined; contents: GameUser[] };
     user: GameUser;
     settings: GameSettings;
     socket: {

@@ -1,7 +1,10 @@
 import { SYSTEM_ID } from '../constants.ts';
-import { STAT_FLOOR } from '../rules.ts';
+import { buildUnitProfile, STAT_FLOOR } from '../rules.ts';
 import type { DerivedStats, EquippedWeapon, StatBlock } from '../../types/hol.ts';
 import { isStabilizing, knockoutState, knockoutUpdate } from '../optionalRules.ts';
+import { choosePerformStats, readPerformStats } from '../perform.ts';
+import { slugForSkill } from '../skills.ts';
+import { combatArtCost } from '../combat/techniques.ts';
 
 export function pointUpdate(
   system: Record<string, any>, changes: Record<string, any>
@@ -49,6 +52,29 @@ export default class HeroesOfLiteActor extends Actor {
         : path.split('.').reduce<unknown>((object, key) =>
           object && typeof object === 'object' ? (object as Record<string, unknown>)[key] : undefined, changes);
       const permissions = read(`flags.${SYSTEM_ID}.creationPermissions`);
+      const slots = read('system.skills') ?? (read(`flags.${SYSTEM_ID}.performStats`) !== undefined ? this.system.skills : undefined);
+      if (Array.isArray(slots)) {
+        const embedded = Array.isArray(changes.items) ? changes.items : [];
+        const hasPerform = slots.some(id => {
+          const item = this.items.get(id) ?? embedded.find((item: Record<string, unknown>) => item._id === id);
+          return item && slugForSkill(item) === 'perform';
+        });
+        if (hasPerform) {
+          let selected = read(`flags.${SYSTEM_ID}.performStats`) ?? this.flags?.[SYSTEM_ID]?.performStats;
+          if (selected == null) {
+            selected = await choosePerformStats();
+            if (!selected) return false;
+          }
+          foundry.utils.setProperty(changes, `flags.${SYSTEM_ID}.performStats`, readPerformStats(selected));
+          const proposed = this.clone(foundry.utils.expandObject(changes), { keepId: true });
+          const maximum = buildUnitProfile(proposed).totals.hp;
+          if (Number(proposed.system.resources.hp.value) > maximum) {
+            foundry.utils.setProperty(changes, 'system.resources.hp.value', maximum);
+          }
+        } else if (this.flags?.[SYSTEM_ID]?.performStats != null) {
+          foundry.utils.setProperty(changes, `flags.${SYSTEM_ID}.performStats`, null);
+        }
+      }
       if (!user.isGM && (permissions !== undefined
         || Object.keys(changes).some(key => key.startsWith(`flags.${SYSTEM_ID}.creationPermissions.`))
         || read(`flags.${SYSTEM_ID}.-=creationPermissions`) !== undefined
@@ -58,11 +84,10 @@ export default class HeroesOfLiteActor extends Actor {
         ui.notifications.error('Only the GM may change optional-rule permissions.');
         return false;
       }
-      if (!user.isGM && this.flags?.[SYSTEM_ID]?.['creationComplete']
-        && (read(`flags.${SYSTEM_ID}.creationComplete`) === false
-          || read(`flags.${SYSTEM_ID}.creationComplete`) === null
+      if (!user.isGM
+        && (read(`flags.${SYSTEM_ID}.creationComplete`) !== undefined
           || read(`flags.${SYSTEM_ID}.-=creationComplete`) !== undefined)) {
-        ui.notifications.error('Starting grant receipts cannot be reset.');
+        ui.notifications.error('Only the GM may record or reset starting grant receipts.');
         return false;
       }
       if (this.flags?.[SYSTEM_ID]?.['creationComplete'] && read(`flags.${SYSTEM_ID}.creationComplete`) === true && changes.items) {
@@ -123,8 +148,10 @@ export default class HeroesOfLiteActor extends Actor {
 
   /** Combat Arts this unit could pay for right now. */
   get affordableCombatArts(): Item[] {
-    return this.skills.filter(skill =>
-      skill.system.isCombatArt && skill.system.requiredCharge <= this.system.charge);
+    const profile = buildUnitProfile(this);
+    return this.skills.filter(skill => skill.system.isCombatArt
+      && combatArtCost(profile, Number(skill.system.requiredCharge))
+        + (skill.system.tags?.includes('variable:X') ? 1 : 0) <= profile.derived.charge);
   }
 
   /** Hit points remaining. */

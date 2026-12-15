@@ -25,6 +25,16 @@ const healingAll = /all (?:missing )?HP/i;
 const cureAll = /removes all statuses/i;
 const curePoison = /removes poisoned/i;
 
+export async function resetMapCharge(combat: Combat): Promise<void> {
+  const seen = new Set<string>();
+  for (const entry of combat.combatants) {
+    const actor = entry.actor;
+    if (!actor || actor.type !== 'unit' || seen.has(actor.uuid)) continue;
+    seen.add(actor.uuid);
+    if (actor.system.charge) await actor.update({ 'system.charge': 0 });
+  }
+}
+
 /** Validate the self-use effects currently implemented before spending an action. */
 export function validateAutomatedConsumable(token: Token, itemId: string): void {
   const actor = token.actor;

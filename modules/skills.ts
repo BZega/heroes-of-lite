@@ -40,7 +40,7 @@ export function readSkillFields(system: Record<string, any> | undefined): {
 }
 
 /** Weapon proficiencies each weapon-restricted skill group accepts (rules p.35-37). */
-const WEAPON_GROUP_MAP: Record<string, string[]> = {
+export const WEAPON_GROUP_MAP: Record<string, string[]> = {
   'sword, lance, and axe': ['sword', 'lance', 'axe'],
   'dagger and bow': ['dagger', 'bow'],
   'anima, light, and dark': ['anima', 'light', 'dark'],
@@ -70,6 +70,21 @@ export interface SkillContext {
   hasCombatArt: boolean;
   isGM: boolean;
   allowPersonal?: boolean;
+}
+
+export function actorSkillContext(actor: Actor, options: {
+  isGM: boolean; allowPersonal: boolean; ignoreSkillId?: string | null;
+}): SkillContext {
+  const assigned = (actor.system.skills ?? []) as (string | null)[];
+  const known = assigned.filter(id => id && id !== options.ignoreSkillId)
+    .map(id => actor.items.get(id!)).filter((item): item is Item => !!item);
+  return {
+    level: Number(actor.system.level) || 1, movementType: actor.system.movementType || '',
+    weaponProficiencies: weaponProficiencies(actor.system, known),
+    trait: String(actor.system.trait || ''), knownSlugs: new Set(known.map(slugForSkill)),
+    hasCombatArt: known.some(item => item.system.tags?.includes('combatArt') || Number(item.system.requiredCharge) > 0),
+    isGM: options.isGM, allowPersonal: options.allowPersonal
+  };
 }
 
 /**
@@ -244,12 +259,40 @@ export interface SkillCandidate {
   flags?: Record<string, any>;
 }
 
+export function isPersonalSkill(skill: SkillCandidate): boolean {
+  return skill.flags?.['heroes-of-lite']?.['personal'] === true
+    || skill.system?.['typeGroup'] === 'personal'
+    || toPrereqArray(skill.system?.['prerequisite']).includes('gmApproval:personal');
+}
+
+export function personalSkillSlot(slots: readonly (SkillCandidate | null | undefined)[]): number {
+  return slots[1] && slugForSkill(slots[1]) === 'perform' ? 2 : 1;
+}
+
+/** Validate the resulting assignment, including changes to the starting Perform slot. */
+export function skillSlotError(
+  skill: SkillCandidate, index: number, slots: readonly (SkillCandidate | null | undefined)[], level: number
+): string | null {
+  if (!Number.isInteger(index) || index < 0 || index >= skillCapForLevel(level)) return 'This skill slot is locked.';
+  const proposed = [...slots];
+  proposed[index] = skill;
+  const personals = proposed.flatMap((entry, slot) => entry && isPersonalSkill(entry) ? [slot] : []);
+  if (personals.length > 1) return 'Only one personal skill may be assigned.';
+  if (personals.length && personals[0] !== personalSkillSlot(proposed)) {
+    return 'A GM-approved personal replaces the Level 1 free-choice slot, or the Level 5 slot only when Perform occupies the starting free-choice slot.';
+  }
+  return null;
+}
+
 /**
  * Can this unit hold this skill? Covers the group restriction and every
  * prerequisite clause. Slot count and duplicates are checked by the caller,
  * since they depend on which slot is being filled.
  */
 export function checkSkillEligibility(skill: SkillCandidate, context: SkillContext): { ok: true } | { ok: false; reason: string } {
+  if (isPersonalSkill(skill) && !context.isGM && !context.allowPersonal) {
+    return { ok: false, reason: 'requires GM approval for a personal skill' };
+  }
   const fields = readSkillFields(skill.system);
   const slug = slugForSkill(skill);
 

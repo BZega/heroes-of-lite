@@ -1,4 +1,7 @@
 import { activateSheetTabs } from '../helpers.ts';
+import { itemPresentation } from './itemPresentation.ts';
+import { actorSkillContext, checkSkillEligibility, skillCapForLevel, slugForSkill } from '../skills.ts';
+import { creationPermissions } from '../creation.ts';
 
 /**
  * Shared behaviour for every Heroes of Lite item sheet: identical window chrome,
@@ -36,8 +39,34 @@ export default class HolItemSheetBase extends foundry.applications.api.Handlebar
     context['system'] = item.system.toObject(false);
     context['isFromCompendium'] = !!item.pack;
     context['isReadonly'] = !!item.pack || context['editable'] === false;
+    context['isGM'] = game.user.isGM;
+    Object.assign(context, itemPresentation(item.type, context['system'], item));
+    context['enrichedEffect'] = await this._enrichText(context['system'].effect ?? context['system'].description ?? '');
+    if (item.type === 'skill') {
+      const controlled = canvas?.tokens?.controlled ?? [];
+      const actor = item.actor ?? (controlled.length === 1 ? controlled[0]?.actor : game.user.character);
+      if (actor?.isOwner && actor.type === 'unit') {
+        const facts = actorSkillContext(actor, { isGM: game.user.isGM, allowPersonal: creationPermissions(actor).personal === true });
+        const known = facts.knownSlugs.has(slugForSkill(item));
+        const verdict = checkSkillEligibility(item, facts);
+        const free = skillCapForLevel(actor.system.level) - (actor.system.skills ?? []).filter(Boolean).length;
+        context['eligibility'] = {
+          state: known ? 'known' : verdict.ok ? 'eligible' : 'blocked',
+          label: known ? 'Already learned' : verdict.ok ? 'Prerequisites met' : 'Requirements not met',
+          detail: `${actor.name}: ${known ? 'This unit already has this skill' : verdict.ok
+            ? `${Math.max(0, free)} free unlocked slot(s). Drop into a valid slot; replacement and personal-slot rules still apply`
+            : verdict.reason}.`
+        };
+      }
+    }
 
     return context;
+  }
+
+  protected async _enrichText(value: unknown): Promise<string> {
+    return foundry.applications.ux.TextEditor.implementation.enrichHTML(String(value), {
+      secrets: game.user.isGM, relativeTo: this.document
+    });
   }
 
   override _onRender(context: Record<string, any>, options: Record<string, unknown>): void {

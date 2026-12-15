@@ -11,6 +11,9 @@ import { isCarried } from './rescueState.ts';
 import { ACTION_MOVEMENTS, applySkillMovement, planActionMovement } from './skillMovement.ts';
 import type { SkillMovementPlan } from './skillMovement.ts';
 import { combatArtCost } from './techniques.ts';
+import { refreshableUnit, refreshUnit } from './actionState.ts';
+import { applyPerformance } from './performance.ts';
+import { readPerformStats } from '../perform.ts';
 
 const RALLIES: Record<string, BonusMap> = {
   'rally-offenses': { atk: 3, hit: 1 },
@@ -37,10 +40,10 @@ export function supportedActionSkills(actor: Actor): { id: string; name: string;
     .map((id: string) => actor.items.get(id))
     .filter((item: Item | undefined): item is Item => !!item && item.type === 'skill' && item.system.type === 'action')
     .filter((item: Item) => Object.hasOwn(RALLIES, skillKey(item))
-      || ['bliss', 'alert-stance', 'dark-spikes', 'gm.upheaval', 'gm.self-destruct', ...ACTION_MOVEMENTS].includes(skillKey(item)))
+      || ['perform', 'bliss', 'alert-stance', 'dark-spikes', 'gm.upheaval', 'gm.self-destruct', ...ACTION_MOVEMENTS].includes(skillKey(item)))
     .map((item: Item) => ({
       id: item.id, name: item.name, rally: Object.hasOwn(RALLIES, skillKey(item)),
-      target: Object.hasOwn(RALLIES, skillKey(item)) || skillKey(item) === 'bliss' || ACTION_MOVEMENTS.some(key => key === skillKey(item)),
+      target: Object.hasOwn(RALLIES, skillKey(item)) || ['perform', 'bliss'].includes(skillKey(item)) || ACTION_MOVEMENTS.some(key => key === skillKey(item)),
       cost: actionSkillCharge(actor, item)
     }));
 }
@@ -54,6 +57,7 @@ export interface ActionSkillPlan {
   phaseOwner: string;
   damageTargets: Actor[];
   sourceToken: TokenDocument;
+  targetToken?: TokenDocument;
   selfDestructDamage: number;
   movement?: SkillMovementPlan;
 }
@@ -79,7 +83,7 @@ export function validateActionSkills(token: Token, target: Token | null, ids: st
     throw new Error('This is a GM-only skill.');
   }
   const movement = ACTION_MOVEMENTS.some(value => value === key);
-  const needsTarget = Object.hasOwn(RALLIES, key) || key === 'bliss' || movement;
+  const needsTarget = Object.hasOwn(RALLIES, key) || key === 'bliss' || key === 'perform' || movement;
   let targetActor = actor;
   if (needsTarget) {
     if (!target?.actor || target.actor.type !== 'unit' || target.actor.uuid === actor.uuid) {
@@ -97,6 +101,11 @@ export function validateActionSkills(token: Token, target: Token | null, ids: st
     if (tokenDistance(token, target) !== 1) throw new Error('The ally must be adjacent.');
     if (buildUnitProfile(target.actor, { weaponTags }).currentHP <= 0) throw new Error('The ally is defeated.');
     targetActor = target.actor;
+    if (key === 'perform') {
+      readPerformStats(actor.flags?.[SYSTEM_ID]?.performStats);
+      if (buildUnitProfile(targetActor, { weaponTags }).skills.has('perform')) throw new Error('Perform cannot refresh another performer.');
+      refreshableUnit(target.document);
+    }
   } else if (target) {
     throw new Error('This skill does not use a targeted unit.');
   }
@@ -129,13 +138,17 @@ export function validateActionSkills(token: Token, target: Token | null, ids: st
   return { actor, target: targetActor, skills, charge, damageTargets,
     ...(movement ? { movement: planActionMovement(token.document, target!.document, key) } : {}),
     sourceToken: token.document, selfDestructDamage: Math.max(0, profile.totals.atk),
+    ...(needsTarget ? { targetToken: target!.document } : {}),
     encounterId: combat.id, phaseOwner: phase.types[phase.index]! };
 }
 
 export async function applyActionSkills(plan: ActionSkillPlan): Promise<void> {
   const { actor, target, skills, charge, damageTargets, sourceToken, selfDestructDamage, encounterId, phaseOwner } = plan;
   const key = skillKey(skills[0]!);
-  if (plan.movement) {
+  if (key === 'perform') {
+    await refreshUnit(plan.targetToken!);
+    await applyPerformance(actor, target, encounterId, phaseOwner);
+  } else if (plan.movement) {
     await applySkillMovement(sourceToken, plan.movement);
   } else if (key === 'bliss') {
     const transferred = Number(actor.system.charge) - charge;

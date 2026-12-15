@@ -14,6 +14,7 @@ import { validateTransform } from '../modules/combat/actions.ts';
 import { guidanceAvailable, offerPostCombatMovement, pendingMovement, resolveMovementSkill, teleportDestinations } from '../modules/combat/skillMovement.ts';
 import { rescueTurnKey } from '../modules/combat/rescue.ts';
 import { availableCombatStrategies, validateCombatStrategies } from '../modules/combat/strategies.ts';
+import { promptPostCombatMovement, registerPostCombatMovementPrompts } from '../modules/combat/movementPrompt.ts';
 
 const SYSTEM = 'heroes-of-lite';
 
@@ -695,6 +696,152 @@ const tests = {
       globalThis.Roll = previous.roll; globalThis.CONFIG = previous.config;
       foundry.applications.handlebars = previous.handlebars;
     }
+  },
+  'Selecting Lunge in the attack forecast automatically offers and completes the swap after hits or misses': async () => {
+    for (const result of [1, 20]) {
+      const f = fixture();
+      f.doc.x = 500;
+      const foe = f.addUnit('foe', 600, 0, 'Enemy');
+      equipSkill(f.actor, 'lunge', 'strategy');
+      f.actor.system.weaponProficiency = 'sword';
+      f.actor.system.inventory = { equipped: 'sword', weapons: ['sword'], items: [] };
+      f.actor.items.set('sword', { id: 'sword', name: 'Iron Sword', type: 'weapon',
+        system: { weaponGroup: 'sword', might: 1 } });
+      const previous = { roll: globalThis.Roll, config: globalThis.CONFIG,
+        handlebars: foundry.applications.handlebars, dialog: foundry.applications.api.DialogV2 };
+      globalThis.Roll = class {
+        constructor(formula) { this.count = Number.parseInt(formula, 10); }
+        async evaluate() { this.dice = [{ results: Array.from({ length: this.count }, () => ({ result })) }]; return this; }
+      };
+      globalThis.CONFIG = { sounds: { dice: 'dice' } };
+      foundry.applications.handlebars = { renderTemplate: async () => 'combat result' };
+      let prompts = 0;
+      foundry.applications.api.DialogV2 = { wait: async options => {
+        prompts++;
+        assert.match(options.window.title, /Post-Combat Movement/);
+        assert.match(options.content, /lunge.*Hero to \(6, 0\); foe to \(5, 0\)/);
+        assert(options.buttons.some(button => button.action === 'move'));
+        return 'lunge:0';
+      } };
+      const moved = new Promise(resolve => Hooks.on('createChatMessage', message => {
+        if (message.content?.includes('used lunge')) resolve();
+      }));
+      registerPostCombatMovementPrompts();
+      try {
+        const { default: HolCombatForecast } = await import('../modules/combat/forecast.ts');
+        const forecast = Object.assign(Object.create(HolCombatForecast.prototype),
+          { attackerToken: f.token, defenderToken: foe.token, _strategies: ['lunge'], _techniques: [],
+            async close() { this.closed = true; } });
+        assert.equal((await forecast._prepareContext()).strategies.find(skill => skill.key === 'lunge').selected, true);
+        await HolCombatForecast._onFight.call(forecast);
+        const combatRequest = f.messages.find(message => message.flags?.[SYSTEM]?.combatRequest);
+        assert.equal(await combatRequest.completed, 'deleted');
+        await moved;
+        assert.equal(prompts, 1);
+        assert.deepEqual([f.doc.x, foe.doc.x], [600, 500]);
+        assert.equal(pendingMovement(f.doc), null);
+        assert.equal(f.entry.flags[SYSTEM].wholeAction.round, 1);
+        assert.equal(movementState(f.token).used, 0);
+        assert.equal(movementState(foe.token).used, 0);
+        assert.equal(foe.actor.system.resources.hp.value < 15, result === 20);
+      } finally {
+        globalThis.Roll = previous.roll; globalThis.CONFIG = previous.config;
+        foundry.applications.handlebars = previous.handlebars;
+        foundry.applications.api.DialogV2 = previous.dialog;
+      }
+    }
+  },
+  'The movement prompt opens only on the requesting player client and sends enemy swaps through authenticated GM authority': async () => {
+    const f = fixture();
+    f.doc.x = 500;
+    const foe = f.addUnit('foe', 600, 0, 'Enemy');
+    equipSkill(f.actor, 'lunge', 'strategy');
+    f.entry.flags[SYSTEM] = { wholeAction: { round: 1, type: 'Player' } };
+    const previous = foundry.applications.api.DialogV2;
+    let prompts = 0;
+    foundry.applications.api.DialogV2 = { wait: async () => { prompts++; return 'lunge:0'; } };
+    registerPostCombatMovementPrompts();
+    try {
+      await offerPostCombatMovement(f.doc, foe.doc, ['lunge'], f.player.id);
+      assert.equal(prompts, 0, 'GM must not receive the player follow-up');
+      assert.equal(pendingMovement(f.doc).userId, f.player.id);
+      game.user = f.player; f.gm.isSelf = false;
+      const sent = new Promise(resolve => Hooks.on('createChatMessage', message => {
+        if (message.flags?.[SYSTEM]?.movementSkillRequest) resolve(message);
+      }));
+      const changes = { flags: { [SYSTEM]: { postCombatMovement: f.doc.flags[SYSTEM].postCombatMovement } } };
+      f.call('updateToken', f.doc, changes);
+      f.call('updateToken', f.doc, changes);
+      const message = await sent;
+      await new Promise(resolve => setImmediate(resolve));
+      assert.equal(prompts, 1, 'repeated hooks must not duplicate an open prompt');
+      assert.deepEqual([f.doc.x, foe.doc.x], [500, 600], 'player must not directly move the enemy');
+      assert.deepEqual(message.whisper, [f.gm.id, f.player.id]);
+      game.user = f.gm; f.gm.isSelf = true;
+      f.call('createChatMessage', message, {}, f.player.id);
+      assert.equal(await message.completed, 'deleted');
+      assert.deepEqual([f.doc.x, foe.doc.x], [600, 500]);
+      assert.equal(pendingMovement(f.doc), null);
+    } finally { foundry.applications.api.DialogV2 = previous; }
+  },
+  'Post-combat prompts explain blocked swaps, preserve Later choices and skip safely from shared sheet actions': async () => {
+    const f = fixture();
+    f.doc.x = 500;
+    const foe = f.addUnit('foe', 600, 0, 'Enemy');
+    equipSkill(f.actor, 'lunge', 'strategy');
+    await offerPostCombatMovement(f.doc, foe.doc, ['lunge']);
+    const previous = foundry.applications.api.DialogV2;
+    try {
+      f.doc.object = { checkCollision: () => true };
+      foundry.applications.api.DialogV2 = { wait: async options => {
+        assert.match(options.content, /wall blocks/);
+        assert(!options.buttons.some(button => button.action === 'move'));
+        return 'later';
+      } };
+      await promptPostCombatMovement(f.token);
+      assert.ok(pendingMovement(f.doc));
+      f.doc.object = { checkCollision: () => false };
+      equipSkill(foe.actor, 'gm.stalwart-guard', 'passive', ['immune:forcedMovement']);
+      foundry.applications.api.DialogV2 = { wait: async options => {
+        assert.match(options.content, /Stalwart Guard/);
+        assert(!options.buttons.some(button => button.action === 'move'));
+        return 'skip';
+      } };
+      await promptPostCombatMovement(f.token);
+      assert.equal(pendingMovement(f.doc), null);
+      assert.deepEqual([f.doc.x, foe.doc.x], [500, 600]);
+      foe.actor.system.skills = [];
+      await offerPostCombatMovement(f.doc, foe.doc, ['lunge']);
+      foundry.applications.api.DialogV2 = { wait: async () => 'lunge:0' };
+      const { default: HolActionMenu } = await import('../modules/combat/actionMenu.ts');
+      const panel = Object.assign(Object.create(HolActionMenu.prototype), { token: f.token });
+      await HolActionMenu._onMovementSkill.call(panel, {}, { dataset: { skillKey: 'lunge' } });
+      assert.deepEqual([f.doc.x, foe.doc.x], [600, 500]);
+      assert.equal(pendingMovement(f.doc), null);
+    } finally { foundry.applications.api.DialogV2 = previous; }
+  },
+  'Multiple post-combat declarations reopen with current destinations and resolve in the chosen order': async () => {
+    const f = fixture();
+    f.doc.x = 500;
+    const foe = f.addUnit('foe', 600, 0, 'Enemy');
+    for (const skill of ['lunge', 'knock-back']) equipSkill(f.actor, skill, 'strategy');
+    await offerPostCombatMovement(f.doc, foe.doc, ['lunge', 'knock-back']);
+    const previous = foundry.applications.api.DialogV2;
+    let prompts = 0;
+    foundry.applications.api.DialogV2 = { wait: async options => {
+      prompts++;
+      if (prompts === 1) return 'knock-back:0';
+      assert.equal(prompts, 2);
+      assert(!options.content.includes('value="knock-back:0"'));
+      assert.match(options.content, /Hero to \(6, 0\)/);
+      return 'lunge:0';
+    } };
+    try {
+      await promptPostCombatMovement(f.token);
+      assert.equal(prompts, 2);
+      assert.deepEqual([f.doc.x, foe.doc.x], [600, 700]);
+      assert.equal(pendingMovement(f.doc), null);
+    } finally { foundry.applications.api.DialogV2 = previous; }
   },
   'Post-combat movement also works without a tracker and ordinary free movement forfeits remaining choices': async () => {
     const f = fixture();

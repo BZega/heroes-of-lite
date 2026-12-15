@@ -3,13 +3,14 @@ import { buildUnitProfile } from '../rules.ts';
 import { weaponTags, weaponRefines } from '../refineIndex.ts';
 import { syncRefineEffects } from '../effects/buffs.ts';
 import { applyCombatResult, diceNeeded, rollDicePool, tokenDistance } from './apply.ts';
-import { buildForecast, resolveCombat } from './engine.ts';
+import { buildForecast } from './engine.ts';
+import { resolveReflexCombat } from './reflexCombat.ts';
 import { activeUnit, availableWholeAction, finishUnitTurn, halfActionsUsed, spendHalfAction, spendWholeAction } from './actionState.ts';
 import { toggleTransform, useConsumable, validateAutomatedConsumable, validateTransform, waitAction } from './actions.ts';
 import { onBeforeAction } from './skillLifecycle.ts';
 import { withTurnLock } from './turnLock.ts';
 import { applyActionSkills, validateActionSkills } from './actionSkills.ts';
-import { validateCombatStrategies } from './strategies.ts';
+import { readStrategyParameters, validateCombatStrategies } from './strategies.ts';
 import { canEquipWeapon } from '../skills.ts';
 import { phaseRound, phaseState } from './phaseState.ts';
 import { applyStaffEffect, validateStaffEffect } from './staff.ts';
@@ -20,8 +21,10 @@ import { assertRescueAvailable, isCarried } from './rescueState.ts';
 import { offerPostCombatMovement, pendingMovement, resolveMovementSkill } from './skillMovement.ts';
 import type { MovementSkillRequest } from './skillMovement.ts';
 import { isCombatTechnique } from './techniques.ts';
-import type { StrikeTechniqueSelection } from '../../types/hol.ts';
-import { reviewDivineDice } from '../optionalRules.ts';
+import type { StrategyParameters, StrikeTechniqueSelection } from '../../types/hol.ts';
+import { approveTriangleAttack, applyStrategyEffects, validateStrategyEffects } from './strategyEffects.ts';
+import { consumePerformance, performanceContext } from './performance.ts';
+import { assertPerformConfigured } from '../perform.ts';
 
 interface CombatRequest {
   sceneId: string;
@@ -29,6 +32,7 @@ interface CombatRequest {
   defenderId: string;
   strategies: string[];
   techniques: StrikeTechniqueSelection[];
+  strategyParameters: unknown;
 }
 
 interface TokenRequest {
@@ -119,6 +123,8 @@ interface ActionSkillRequest extends TokenRequest {
 interface StaffRequest extends TokenRequest {
   targetId: string;
   effect: string;
+  technique?: string;
+  strategy?: string;
 }
 
 let pendingRequests = Promise.resolve();
@@ -129,7 +135,7 @@ function readRequest(value: unknown): CombatRequest | null {
   if (typeof data.sceneId !== 'string' || !data.sceneId
     || typeof data.attackerId !== 'string' || !data.attackerId
     || typeof data.defenderId !== 'string' || !data.defenderId) return null;
-  if (data.strategies !== undefined && (!Array.isArray(data.strategies) || data.strategies.length > 6
+  if (data.strategies !== undefined && (!Array.isArray(data.strategies) || data.strategies.length > 13
     || !data.strategies.every(key => typeof key === 'string' && !!key))) return null;
   const techniques: StrikeTechniqueSelection[] = [];
   if (data.techniques !== undefined) {
@@ -145,7 +151,7 @@ function readRequest(value: unknown): CombatRequest | null {
     }
   }
   return { sceneId: data.sceneId, attackerId: data.attackerId, defenderId: data.defenderId,
-    strategies: data.strategies ?? [], techniques };
+    strategies: data.strategies ?? [], techniques, strategyParameters: data.strategyParameters };
 }
 
 function readTokenRequest(value: unknown): TokenRequest | null {
@@ -193,18 +199,22 @@ function readStaffRequest(value: unknown): StaffRequest | null {
   const data = value as Record<string, unknown>;
   if (typeof data.targetId !== 'string' || !data.targetId
     || typeof data.effect !== 'string' || !data.effect) return null;
-  return { ...token, targetId: data.targetId, effect: data.effect };
+  if (data.technique !== undefined && typeof data.technique !== 'string') return null;
+  if (data.strategy !== undefined && typeof data.strategy !== 'string') return null;
+  return { ...token, targetId: data.targetId, effect: data.effect, technique: data.technique, strategy: data.strategy };
 }
 
 /** Rebuild the exchange from the GM's current documents, never from client-supplied results. */
 export async function resolveAuthoritativeCombat(
-  attackerToken: Token, defenderToken: Token, requester: GameUser, choices: string[] = [], techniques: StrikeTechniqueSelection[] = []
+  attackerToken: Token, defenderToken: Token, requester: GameUser, choices: string[] = [], techniques: StrikeTechniqueSelection[] = [],
+  parameters: StrategyParameters = {}
 ): Promise<void> {
-  return withTurnLock(() => resolveCombatLocked(attackerToken, defenderToken, requester, choices, techniques));
+  return withTurnLock(() => resolveCombatLocked(attackerToken, defenderToken, requester, choices, techniques, parameters));
 }
 
 async function resolveCombatLocked(
-  attackerToken: Token, defenderToken: Token, requester: GameUser, choices: string[], techniques: StrikeTechniqueSelection[]
+  attackerToken: Token, defenderToken: Token, requester: GameUser, choices: string[], techniques: StrikeTechniqueSelection[],
+  parameters: StrategyParameters
 ): Promise<void> {
   if (!game.users.activeGM?.isSelf) throw new Error('Only the active GM can resolve combat.');
   const attackerActor = attackerToken.actor;
@@ -214,7 +224,7 @@ async function resolveCombatLocked(
   }
   if (attackerToken.id === defenderToken.id) throw new Error('A unit cannot attack itself.');
   onBeforeAction(attackerToken, requester);
-  if (techniques.length && attackerActor.uuid === defenderActor.uuid) {
+  if ((techniques.length || choices.length) && attackerActor.uuid === defenderActor.uuid) {
     throw new Error('Combat Arts require distinct actors; these linked tokens share HP and Charge.');
   }
   if (techniques.some(choice => choice.side === 'defender') && !defenderActor.testUserPermission(requester, 'OWNER')) {
@@ -225,6 +235,7 @@ async function resolveCombatLocked(
     throw new Error('Target the defending unit before attacking.');
   }
   for (const actor of [attackerActor, defenderActor]) {
+    assertPerformConfigured(actor);
     const id = actor.system.inventory?.equipped;
     if (!id) continue;
     const weapon = actor.items.get(id);
@@ -234,46 +245,37 @@ async function resolveCombatLocked(
   }
   const attacker = buildUnitProfile(attackerActor, { weaponTags });
   const defender = buildUnitProfile(defenderActor, { weaponTags });
-  const { strategies, cost } = validateCombatStrategies(attacker, choices, defender);
+  const { strategies, cost } = validateCombatStrategies(attacker, choices, defender, parameters);
+  validateStrategyEffects(attackerToken.document, defenderToken.document, strategies);
   const forecast = buildForecast({ attacker, defender, distance: tokenDistance(attackerToken, defenderToken),
     turn: phaseRound(game.combat) || 1,
-    context: { ...rescueCombatContext(attackerToken.document, defenderToken.document), attackerStrategies: strategies, techniques } });
+    context: { ...rescueCombatContext(attackerToken.document, defenderToken.document),
+      ...performanceContext(attackerActor, defenderActor), attackerStrategies: strategies, strategyParameters: parameters, techniques } });
   if (!forecast.attacker.canAct) throw new Error('The attacker cannot attack with its current weapon at that range.');
+  if (strategies.includes('triangle-attack')) {
+    await approveTriangleAttack(attackerToken.document, defenderToken.document);
+    onBeforeAction(attackerToken, requester);
+  }
 
   await spendWholeAction(attackerToken);
   if (cost) await attackerActor.update({ 'system.charge': attacker.derived.charge - cost });
-  const snapshots = [attackerActor, defenderActor].map(actor => JSON.stringify(actor.system));
   const dice = diceNeeded(forecast);
   let roll: Roll | null = null;
   let next = (): number => { throw new Error('This combat ends before an accuracy roll can be made.'); };
-  let values: number[] = [];
-  if (dice) ({ next, roll, values } = await rollDicePool(dice));
+  if (dice) ({ next, roll } = await rollDicePool(dice));
   const hp = {
     attacker: { hp: attacker.currentHP, maxHp: attacker.totals.hp },
     defender: { hp: defender.currentHP, maxHp: defender.totals.hp }
   };
-  let result = resolveCombat(forecast, hp, next);
-  while (game.settings.get(SYSTEM_ID, 'divineDice')) {
-    const labels = result.log.flatMap((entry, strike) => entry.dice.map((_, die) =>
-      `${entry.side === 'attacker' ? attackerToken.name : defenderToken.name}, strike ${strike + 1}, die ${die + 1}`));
-    const used = values.slice(0, labels.length);
-    const changed = await reviewDivineDice(used, labels, 'Combat', !!attackerToken.document.hidden || !!defenderToken.document.hidden);
-    if (!changed) break;
-    values = [...changed, ...values.slice(used.length)];
-    let index = 0;
-    result = resolveCombat(forecast, hp, () => {
-      const value = values[index++];
-      if (value === undefined) throw new Error('Divine Dice exhausted the combat pool.');
-      return value;
-    });
-  }
-  if ([attackerActor, defenderActor].some((actor, index) => JSON.stringify(actor.system) !== snapshots[index])) {
-    throw new Error('A unit changed while combat rolls were being reviewed. Check the exchange, spent actions and Charge before retrying.');
-  }
+  const { result, applyAllies } = await resolveReflexCombat(attackerToken, defenderToken, { attacker, defender },
+    forecast, hp, next, techniques, cost);
+  await applyAllies();
   await applyCombatResult({
     attackerToken, defenderToken, forecast, profiles: { attacker, defender }, result, roll
   });
-  await offerPostCombatMovement(attackerToken.document, defenderToken.document, strategies);
+  await consumePerformance(attackerActor, defenderActor, result);
+  await applyStrategyEffects(attackerToken.document, defenderToken.document, strategies, result);
+  await offerPostCombatMovement(attackerToken.document, defenderToken.document, strategies, requester.id);
 }
 
 export async function resolveAuthoritativeWait(token: Token, requester: GameUser): Promise<void> {
@@ -349,11 +351,11 @@ export async function resolveAuthoritativeActionSkill(
 }
 
 export async function resolveAuthoritativeStaffEffect(
-  token: Token, target: Token, effect: string, requester: GameUser
+  token: Token, target: Token, effect: string, requester: GameUser, technique?: string, strategy?: string
 ): Promise<void> {
   return withTurnLock(async () => {
     onBeforeAction(token, requester);
-    const plan = validateStaffEffect(token, target, effect, requester);
+    const plan = validateStaffEffect(token, target, effect, requester, technique, strategy);
     await spendWholeAction(token);
     await applyStaffEffect(plan);
   });
@@ -368,7 +370,7 @@ async function processRequest(userId: string, request: CombatRequest): Promise<v
   const attacker = canvas.tokens.placeables.find(token => token.id === request.attackerId);
   const defender = canvas.tokens.placeables.find(token => token.id === request.defenderId);
   if (!attacker || !defender) throw new Error('One or both combatants are no longer on the scene.');
-  await resolveAuthoritativeCombat(attacker, defender, user, request.strategies, request.techniques);
+  await resolveAuthoritativeCombat(attacker, defender, user, request.strategies, request.techniques, readStrategyParameters(request.strategyParameters));
 }
 
 async function processTokenAction(userId: string, request: TokenRequest, action: 'Wait' | 'Transform' | 'Activate'): Promise<void> {
@@ -428,7 +430,7 @@ async function processStaffEffect(userId: string, request: StaffRequest): Promis
   const token = canvas.tokens.placeables.find(entry => entry.id === request.attackerId);
   const target = canvas.tokens.placeables.find(entry => entry.id === request.targetId);
   if (!token || !target) throw new Error('One or both units are no longer on the scene.');
-  await resolveAuthoritativeStaffEffect(token, target, request.effect, user);
+  await resolveAuthoritativeStaffEffect(token, target, request.effect, user, request.technique, request.strategy);
 }
 
 async function processMovement(userId: string, request: MovementRequest): Promise<void> {
@@ -654,7 +656,7 @@ export async function requestActionSkill(token: Token, target: Token | null, ski
   });
 }
 
-export async function requestStaffEffect(token: Token, target: Token, effect: string): Promise<void> {
+export async function requestStaffEffect(token: Token, target: Token, effect: string, technique?: string, strategy?: string): Promise<void> {
   const gm = game.users.activeGM;
   if (!gm) throw new Error('An active GM is required to resolve staff effects.');
   if (!token.actor?.isOwner) throw new Error('You do not control that unit.');
@@ -664,12 +666,13 @@ export async function requestStaffEffect(token: Token, target: Token, effect: st
   await ChatMessage.create({
     content: '<p>Staff effect requested; awaiting the active GM.</p>',
     whisper: [gm.id, game.user.id],
-    flags: { [SYSTEM_ID]: { staffRequest: { sceneId: scene.id, attackerId: token.id, targetId: target.id, effect } } }
+    flags: { [SYSTEM_ID]: { staffRequest: { sceneId: scene.id, attackerId: token.id, targetId: target.id, effect, technique, strategy } } }
   });
 }
 
 /** Ask the active GM to resolve a combat using a server-created, authenticated chat request. */
-export async function requestCombat(attacker: Token, defender: Token, strategies: string[] = [], techniques: StrikeTechniqueSelection[] = []): Promise<void> {
+export async function requestCombat(attacker: Token, defender: Token, strategies: string[] = [], techniques: StrikeTechniqueSelection[] = [],
+  strategyParameters: StrategyParameters = {}): Promise<void> {
   const gm = game.users.activeGM;
   if (!gm) throw new Error('An active GM is required to resolve combat.');
   if (!attacker.actor?.isOwner) throw new Error('You do not control the attacking unit.');
@@ -682,7 +685,7 @@ export async function requestCombat(attacker: Token, defender: Token, strategies
     whisper: [gm.id, game.user.id],
     flags: {
       [SYSTEM_ID]: {
-        combatRequest: { sceneId: scene.id, attackerId: attacker.id, defenderId: defender.id, strategies, techniques }
+        combatRequest: { sceneId: scene.id, attackerId: attacker.id, defenderId: defender.id, strategies, techniques, strategyParameters }
       }
     }
   });
