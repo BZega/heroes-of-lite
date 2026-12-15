@@ -1,6 +1,7 @@
 import { SYSTEM_ID } from '../constants.ts';
 import { STAT_FLOOR } from '../rules.ts';
 import type { DerivedStats, EquippedWeapon, StatBlock } from '../../types/hol.ts';
+import { isStabilizing, knockoutState, knockoutUpdate } from '../optionalRules.ts';
 
 export function pointUpdate(
   system: Record<string, any>, changes: Record<string, any>
@@ -44,6 +45,40 @@ export function pointUpdate(
 export default class HeroesOfLiteActor extends Actor {
   override async _preUpdate(changes: Record<string, any>, options: Record<string, unknown>, user: GameUser): Promise<boolean | void> {
     if (this.type === 'unit') {
+      const read = (path: string): unknown => Object.hasOwn(changes, path) ? changes[path]
+        : path.split('.').reduce<unknown>((object, key) =>
+          object && typeof object === 'object' ? (object as Record<string, unknown>)[key] : undefined, changes);
+      const permissions = read(`flags.${SYSTEM_ID}.creationPermissions`);
+      if (!user.isGM && (permissions !== undefined
+        || Object.keys(changes).some(key => key.startsWith(`flags.${SYSTEM_ID}.creationPermissions.`))
+        || read(`flags.${SYSTEM_ID}.-=creationPermissions`) !== undefined
+        || read(`flags.${SYSTEM_ID}.knockout`) !== undefined
+        || read(`flags.${SYSTEM_ID}.-=knockout`) !== undefined
+        || Object.keys(changes).some(key => key.startsWith(`flags.${SYSTEM_ID}.knockout.`)))) {
+        ui.notifications.error('Only the GM may change optional-rule permissions.');
+        return false;
+      }
+      if (!user.isGM && this.flags?.[SYSTEM_ID]?.['creationComplete']
+        && (read(`flags.${SYSTEM_ID}.creationComplete`) === false
+          || read(`flags.${SYSTEM_ID}.creationComplete`) === null
+          || read(`flags.${SYSTEM_ID}.-=creationComplete`) !== undefined)) {
+        ui.notifications.error('Starting grant receipts cannot be reset.');
+        return false;
+      }
+      if (this.flags?.[SYSTEM_ID]?.['creationComplete'] && read(`flags.${SYSTEM_ID}.creationComplete`) === true && changes.items) {
+        ui.notifications.error('Starting grants cannot be claimed again.');
+        return false;
+      }
+      const hp = read('system.resources.hp.value');
+      if (typeof hp === 'number') {
+        const state = knockoutState(this);
+        if (hp > 0 && state && !isStabilizing(this)) {
+          ui.notifications.warn(state.removed ? 'This unit has been removed from the party.' : 'Stabilize the unit before restoring HP.');
+          return false;
+        }
+        const next = knockoutUpdate(this, hp);
+        if (next) foundry.utils.setProperty(changes, `flags.${SYSTEM_ID}.knockout`, next);
+      }
       const result = pointUpdate(this.system, changes);
       if (result.error) {
         ui.notifications?.warn(result.error);

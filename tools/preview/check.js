@@ -150,6 +150,22 @@ async function run() {
       layout.forEach(problem => failures.push(`${win.slug}: ${problem}`));
       consoleErrors.forEach(error => failures.push(`${win.slug}: console error - ${error}`));
 
+      if (win.slug === 'actor-normal' || win.slug === 'actor-battle') {
+        for (const action of ['rescue', 'take', 'stabilize', 'wait', 'terrain']) {
+          if (!(await page.locator(`.sheet-unit-actions [data-action="${action}"]`).isVisible())) {
+            failures.push(`${win.slug}: shared ${action} action is missing or hidden`);
+          }
+        }
+        if (!(await page.locator('[data-action="learnSkills"]').isVisible())) failures.push(`${win.slug}: skill picker is inaccessible`);
+        const gmSettings = await page.locator('[data-action="optionalRules"]').count();
+        if (gmSettings !== (win.slug === 'actor-normal' ? 1 : 0)) failures.push(`${win.slug}: GM-only optional rules visibility is incorrect`);
+      }
+
+      if (win.slug === 'skill-picker') {
+        if (await page.locator('[data-action="learn"]').count() !== 2) failures.push('skill-picker: eligible skills are missing');
+        if (!(await page.locator('[data-filter="search"]').isVisible())) failures.push('skill-picker: search is inaccessible');
+      }
+
       if (win.slug === 'combat-forecast') {
         const rows = page.locator('.forecast-technique-row.order-attacker');
         if (await rows.count() !== 4) failures.push('combat-forecast: Brave/follow-up strike Technique rows are missing');

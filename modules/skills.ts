@@ -69,6 +69,7 @@ export interface SkillContext {
   knownSlugs: Set<string>;
   hasCombatArt: boolean;
   isGM: boolean;
+  allowPersonal?: boolean;
 }
 
 /**
@@ -170,8 +171,9 @@ function checkClause(
       if (value !== 'combatArt') return `a supported requirement (found "${kind}:${value}")`;
       return context.hasCombatArt || 'at least one Combat Art';
     case 'gmOnly':
-    case 'gmApproval':
       return context.isGM || 'the Game Master to assign it';
+    case 'gmApproval':
+      return context.isGM || context.allowPersonal && value === 'personal' || 'the Game Master to assign it';
     default:
       return `a supported prerequisite (found "${kind}${value ? `:${value}` : ''}")`;
   }

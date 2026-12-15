@@ -2,7 +2,7 @@
     <header class="command-header">
         <img src="{{img}}" alt="" />
         <div><strong>{{name}}</strong><small>HP {{hp}} / {{maxHp}} &middot; Charge {{charge}}</small></div>
-        <button type="button" class="command-icon" data-action="openSheet" title="Open sheet" aria-label="Open sheet"><i class="fas fa-user"></i></button>
+        {{#unless embedded}}<button type="button" class="command-icon" data-action="openSheet" title="Open sheet" aria-label="Open sheet"><i class="fas fa-user"></i></button>{{/unless}}
     </header>
     {{#if carryingName}}<p class="action-notice">Carrying {{carryingName}}</p>{{/if}}
     {{#if actionReason}}<p class="action-notice">{{actionReason}}</p>{{/if}}
@@ -15,6 +15,7 @@
         <button type="button" data-action="folder" data-folder="items" aria-expanded="{{#if (eq folder 'items')}}true{{else}}false{{/if}}"><i class="fas fa-flask"></i><span>Items</span></button>
         <button type="button" data-action="rescue" {{#unless canRescue}}disabled{{/unless}} title="{{rescueReason}}"><i class="fas fa-hands-holding"></i><span>Rescue</span></button>
         <button type="button" data-action="take" {{#unless canTake}}disabled{{/unless}} title="{{takeReason}}"><i class="fas fa-hand-holding-hand"></i><span>Take</span></button>
+        <button type="button" data-action="stabilize" {{#unless canStabilize}}disabled{{/unless}} title="Target an adjacent KO ally; costs a whole action"><i class="fas fa-kit-medical"></i><span>Stabilize</span></button>
         {{#if carryingName}}<button type="button" data-action="drop" {{#unless canDrop}}disabled{{/unless}} title="Place the rescued unit in an adjacent space"><i class="fas fa-person-circle-check"></i><span>Drop</span></button>{{/if}}
         <button type="button" data-action="wait" {{#unless canWait}}disabled{{/unless}} title="{{waitReason}}"><i class="fas fa-hourglass-half"></i><span>Wait</span></button>
         {{#if isShifter}}<button type="button" data-action="transform" {{#unless canTransform}}disabled{{/unless}} title="{{transformReason}}"><i class="fas fa-paw"></i><span>{{#if isTransformed}}Untransform{{else}}Transform{{/if}}</span></button>{{/if}}

@@ -23,6 +23,7 @@ import { registerRescueAutomation } from './modules/combat/rescue.ts';
 import { registerSupportAutomation } from './modules/automation/supports.ts';
 import { registerCombatAuthority } from './modules/combat/authority.ts';
 import { registerPhaseTracker } from './modules/combat/tracker.ts';
+import { registerOptionalAutomation, registerOptionalSettings } from './modules/optionalRules.ts';
 import {
   registerApi,
   registerChatCommands,
@@ -107,6 +108,8 @@ Hooks.once('init', function () {
   });
 
   registerKeybindings();
+  registerOptionalSettings();
+  registerOptionalAutomation();
   registerActionSelection();
   registerChatCommands();
   registerSceneControls();

@@ -13,12 +13,19 @@ import { hasTransformationWeapon, validateTransform } from '../combat/actions.ts
 import { phaseState } from '../combat/phaseState.ts';
 import { rescueState } from '../combat/rescueState.ts';
 import type { StatBlock, StatKey, StatusKey, SupportRank } from '../../types/hol.ts';
+import HolActionMenu from '../combat/actionMenu.ts';
+import { SYSTEM_ID, appTemplate } from '../constants.ts';
+import { creationPermissions, escapeHTML, openCreation } from '../creation.ts';
+import SkillPicker from './skillPicker.ts';
+import { manageDivineDice } from '../optionalRules.ts';
+import { openStartingShop } from './startingShop.ts';
 
 export default class HolActorSheet extends foundry.applications.api.HandlebarsApplicationMixin(foundry.applications.sheets.ActorSheetV2) {
     private _inventoryCleaned = false;
     private _battleModeActive = false;
     private _attackListeners?: AbortController;
     private _transformHooks: { name: string; id: number }[] = [];
+    private _sheetActions?: HolActionMenu;
     _activeTabId?: string;
 
     static override DEFAULT_OPTIONS: Record<string, any> = {
@@ -47,7 +54,13 @@ export default class HolActorSheet extends foundry.applications.api.HandlebarsAp
             toggleBattleMode: this._onToggleBattleMode,
             openEmbeddedItem: this._onOpenEmbeddedItem,
             toggleStatus: this._onToggleStatus,
-            setActiveSupport: this._onSetActiveSupport
+            setActiveSupport: this._onSetActiveSupport,
+            createCharacter: this._onCreateCharacter,
+            learnSkills: this._onLearnSkills,
+            optionalRules: this._onOptionalRules,
+            personalSkill: this._onPersonalSkill,
+            startingShop: this._onStartingShop,
+            divineDice: this._onDivineDice
         }
     };
 
@@ -65,6 +78,21 @@ export default class HolActorSheet extends foundry.applications.api.HandlebarsAp
         context['img'] = actor.img;
         context['canEditPortrait'] = actor.isOwner;
         context['type'] = actor.type;
+        context['isGM'] = game.user.isGM;
+        context['creationComplete'] = !!actor.flags?.[SYSTEM_ID]?.['creationComplete'];
+        context['canLearnSkills'] = actor.isOwner && !!actor.system.weaponProficiency && !!actor.system.movementType && !!actor.system.size;
+        context['canPersonalSkill'] = actor.isOwner && (game.user.isGM || creationPermissions(actor).personal);
+        context['canStartingShop'] = actor.isOwner && (creationPermissions(actor).purchases || creationPermissions(actor).weapons);
+        context['divineDiceEnabled'] = !!game.settings.get(SYSTEM_ID, 'divineDice');
+        const actionToken = actor.isOwner ? this._transformationToken() : null;
+        if (actionToken) {
+            if (this._sheetActions?.token !== actionToken) {
+                this._sheetActions = new HolActionMenu(actionToken);
+                this._sheetActions.embeddedRefresh = () => this.render();
+            }
+            context['sheetActions'] = await foundry.applications.handlebars.renderTemplate(
+                appTemplate('action-menu.html'), { ...await this._sheetActions._prepareContext(), embedded: true });
+        }
 
         // Work against a copy so writes in this method do NOT mutate the live actor.
         const sourceSystem = context['system'] || actor.system;
@@ -252,20 +280,21 @@ export default class HolActorSheet extends foundry.applications.api.HandlebarsAp
         super._onRender(context, options);
         if (!this._transformHooks.length) {
             const refresh = (): void => {
-                const actor = this.document as Actor;
-                if (hasTransformationWeapon(actor) || Number(actor.system.gauge) > 0) void this.render();
+                void this.render();
             };
             this._transformHooks = [
                 { name: 'controlToken', id: Hooks.on('controlToken', (token: Token) => {
                     if (token.actor?.uuid === this.document.uuid) void this.render();
                 }) },
                 { name: 'updateToken', id: Hooks.on('updateToken', (token: TokenDocument, changes: Record<string, unknown>) => {
-                    if (token.actor?.uuid !== this.document.uuid) return;
-                    const flags = changes.flags as DocumentFlags | undefined;
-                    if (Object.hasOwn(changes, 'flags.heroes-of-lite.rescue') || Object.hasOwn(flags?.['heroes-of-lite'] ?? {}, 'rescue')) {
-                        void this.render();
-                    }
+                    refresh();
                 }) },
+                { name: 'targetToken', id: Hooks.on('targetToken', refresh) },
+                { name: 'holOptionalRulesChanged', id: Hooks.on('holOptionalRulesChanged', refresh) },
+                { name: 'createCombatant', id: Hooks.on('createCombatant', refresh) },
+                { name: 'deleteCombatant', id: Hooks.on('deleteCombatant', refresh) },
+                { name: 'updateItem', id: Hooks.on('updateItem', refresh) },
+                { name: 'updateActor', id: Hooks.on('updateActor', refresh) },
                 { name: 'updateCombat', id: Hooks.on('updateCombat', refresh) },
                 { name: 'updateCombatant', id: Hooks.on('updateCombatant', (combatant: Combatant) => {
                     if (combatant.actor?.uuid === this.document.uuid) refresh();
@@ -273,6 +302,21 @@ export default class HolActorSheet extends foundry.applications.api.HandlebarsAp
             ];
         }
         this._activateAttackButtons();
+        this.element.querySelector<HTMLElement>('.sheet-unit-actions')?.addEventListener('click', event => {
+            const button = (event.target as Element).closest<HTMLElement>('[data-action]');
+            if (!button || button.hasAttribute('disabled')) return;
+            event.preventDefault();
+            event.stopImmediatePropagation();
+            const token = this._transformationToken();
+            if (!token || token !== this._sheetActions?.token) {
+                ui.notifications.warn('Select exactly one token for this character before using unit actions.');
+                return;
+            }
+            void this._sheetActions.dispatch(button.dataset['action'] ?? '', event, button).catch(error => {
+                console.error('HoL | Sheet action failed:', error);
+                ui.notifications.error(error instanceof Error ? error.message : 'Sheet action failed.');
+            });
+        }, { capture: true });
         activateSheetTabs(this);
         this._activateDragDrop();
         this._updateBattleHPBar();
@@ -502,7 +546,8 @@ export default class HolActorSheet extends foundry.applications.api.HandlebarsAp
         // 2) Duplicate check — each skill can only be taken once (rules p.15)
         const dup = actor.items.find(i =>
             i.type === 'skill' &&
-            i.name === item.name &&
+            (i.name === item.name || slugForSkill(i) === slugForSkill(item)) &&
+            skills.includes(i.id) &&
             i.id !== replacingSkillId
         );
         if (dup) {
@@ -520,7 +565,8 @@ export default class HolActorSheet extends foundry.applications.api.HandlebarsAp
 
         // ---- All checks passed: embed and assign ----
         let skillId: string;
-        const existingItem = actor.items.find(i => i.type === 'skill' && i.name === item.name);
+        const existingItem = actor.items.find(i => i.type === 'skill'
+            && (i.name === item.name || slugForSkill(i) === slugForSkill(item)));
         if (existingItem) {
             skillId = existingItem.id;
         } else {
@@ -559,8 +605,105 @@ export default class HolActorSheet extends foundry.applications.api.HandlebarsAp
             trait: String(actor.system.trait || ''),
             knownSlugs,
             hasCombatArt,
-            isGM: game.user.isGM
+            isGM: game.user.isGM,
+            allowPersonal: creationPermissions(actor).personal === true
         };
+    }
+
+    static async _onCreateCharacter(this: HolActorSheet): Promise<void> {
+        try { await openCreation(this.document as Actor); }
+        catch (error) {
+            console.error('HoL | Character creation failed:', error);
+            ui.notifications.error(error instanceof Error ? error.message : 'Character creation failed.');
+        }
+    }
+
+    static async _onLearnSkills(this: HolActorSheet): Promise<void> {
+        try { await SkillPicker.open(this); }
+        catch (error) {
+            console.error('HoL | Could not open skill picker:', error);
+            ui.notifications.error(error instanceof Error ? error.message : 'Could not open skill picker.');
+        }
+    }
+
+    static async _onPersonalSkill(this: HolActorSheet): Promise<void> {
+        const actor = this.document as Actor;
+        if (!actor.isOwner || (!game.user.isGM && !creationPermissions(actor).personal)) {
+            ui.notifications.error('The GM must enable personal skills first.');
+            return;
+        }
+        const skills = (actor.system.skills ?? []) as (string | null)[];
+        const performer = skills.some(id => id && slugForSkill(actor.items.get(id) ?? {}) === 'perform');
+        const slot = performer ? 2 : 1;
+        if (slot >= skillCapForLevel(actor.system.level) || skills[slot]) {
+            ui.notifications.warn(performer ? 'The Level 5 slot must be unlocked and empty for a performer personal.' : 'Remove the Level 1 free-choice skill from slot 2 before adding a personal replacement.');
+            return;
+        }
+        const result = await foundry.applications.api.DialogV2.prompt({
+            window: { title: 'GM-Approved Personal Skill' },
+            content: '<p>A personal replaces the Level 1 free-choice skill (or Level 5 for Perform). The GM must approve the design. Written effects require manual adjudication unless they use supported system tags.</p><label>Name<input name="name" required></label><label>Background and effect<textarea name="effect" required></textarea></label>',
+            ok: { label: 'Add Personal', callback: (_event: Event, button: HTMLButtonElement) =>
+                Object.fromEntries(new FormData(button.form!).entries()) }
+        });
+        if (!result || typeof result !== 'object') return;
+        const values = result as Record<string, unknown>;
+        if (!String(values.name).trim() || !String(values.effect).trim()) { ui.notifications.warn('Enter a name and effect.'); return; }
+        const [item] = await actor.createEmbeddedDocuments('Item', [{
+            name: String(values.name).trim(), type: 'skill', img: 'icons/svg/book.svg',
+            system: { type: 'passive', typeGroup: 'personal', prerequisite: ['gmApproval:personal'], effect: String(values.effect) },
+            flags: { [SYSTEM_ID]: { personal: true } }
+        }]);
+        if (item) await this._addSkillToActor(item, slot);
+    }
+
+    static async _onOptionalRules(this: HolActorSheet): Promise<void> {
+        if (!game.user.isGM) { ui.notifications.error('Only the GM may edit optional rules.'); return; }
+        const actor = this.document as Actor;
+        const permissions = creationPermissions(actor);
+        const choices = {
+            personal: 'Allow GM-approved personal skill (replaces the free-choice starting skill)',
+            higherLevel: 'Allow higher-level creation at the current sheet level',
+            purchases: 'Allow additional starting consumable purchases',
+            weapons: 'Allow additional starting weapons (joining mid-campaign)'
+        };
+        const worldChoices = {
+            divineDice: 'Divine Dice (party-wide shared 1, 10 and 20)',
+            classicMode: 'Classic Mode (party-wide KO deadline and removal)',
+            classicMapOnly: 'Classic variant: remove only for the current map'
+        };
+        const result = await foundry.applications.api.DialogV2.prompt({
+            window: { title: 'Optional Rules - GM Only' },
+            content: Object.entries(choices).map(([key, label]) => `<label><input type="checkbox" name="${key}" ${permissions[key as keyof typeof permissions] ? 'checked' : ''}> ${escapeHTML(label)}</label>`).join('')
+                + '<h3>Party-wide Optional Rules</h3><p>These affect the whole world, not just this character.</p>'
+                + Object.entries(worldChoices).map(([key, label]) => `<label><input type="checkbox" name="${key}" ${game.settings.get(SYSTEM_ID, key) ? 'checked' : ''}> ${escapeHTML(label)}</label>`).join(''),
+            ok: { label: 'Save Permissions', callback: (_event: Event, button: HTMLButtonElement) =>
+                Object.fromEntries([...Object.keys(choices), ...Object.keys(worldChoices)].map(key => [key, new FormData(button.form!).has(key)])) }
+        });
+        if (result && typeof result === 'object') {
+            const values = result as Record<string, boolean>;
+            await actor.setFlag(SYSTEM_ID, 'creationPermissions', {
+                ...Object.fromEntries(Object.keys(choices).map(key => [key, !!values[key]])),
+                startingLevel: values.higherLevel ? actor.system.level : 1
+            });
+            for (const key of Object.keys(worldChoices)) await game.settings.set(SYSTEM_ID, key, !!values[key]);
+            await this.render();
+        }
+    }
+
+    static async _onStartingShop(this: HolActorSheet): Promise<void> {
+        try { await openStartingShop(this.document as Actor); }
+        catch (error) {
+            console.error('HoL | Starting purchase failed:', error);
+            ui.notifications.error(error instanceof Error ? error.message : 'Starting purchase failed.');
+        }
+    }
+
+    static async _onDivineDice(this: HolActorSheet): Promise<void> {
+        try { await manageDivineDice(); }
+        catch (error) {
+            console.error('HoL | Divine Dice failed:', error);
+            ui.notifications.error(error instanceof Error ? error.message : 'Divine Dice failed.');
+        }
     }
 
     /**

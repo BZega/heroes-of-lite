@@ -42,6 +42,79 @@ copies, so replace those manually from the refreshed compendiums if desired.
 Back up the world and packs before replacing any character items or seeded edits.
 Blank weapon or refine costs mean the rules do not specify a price.
 
+Character creation and skill selection
+
+On an empty character, click **Character Creation**. The five-step, resumable
+workflow covers proficiency/movement/size, combat points, non-combat points,
+skills, and review. Completing it once grants **1,000 Gold, one Herb and the
+canonical basic proficiency weapon**, equips that weapon and assigns the
+movement bonus plus qualifying starting skills. It enforces 12 combat points
+(+3 per additional level), 6 non-combat points, stat caps and distinct skills.
+Closing a step preserves the last completed step; grants happen only on review.
+Characters already holding Gold, skills or items are never overwritten: finish
+those characters through the normal sheet instead.
+
+Players start at level 1 unless the GM sets the sheet level and enables
+**Optional Rules (GM) > Higher-level creation**. This records the authorized
+starting level rather than trusting later player level edits. Higher-level
+skills qualify at their respective unlock levels, not just the final level.
+Choose earned level 7/17/27 weapon Attributes on the weapon's Refines section
+after creation, following the normal attribute limits.
+
+**Learn Skills** opens after level, movement, size and proficiency are present.
+Search by name/effect, filter by skill type, and click Learn to fill the next
+unlocked slot. The list refreshes after each addition, including newly satisfied
+skill prerequisites, and excludes duplicates, ineligible skills and GM catalogs.
+Drag-and-drop is unchanged. Personal skills require the GM's per-character
+permission and replace the Level 1 free-choice skill (Level 5 for Perform).
+The wizard can collect their name/effect; the sheet can add a personal into the
+appropriate empty slot. Custom written effects require GM adjudication unless
+implemented by supported system tags. This permission never unlocks GM-only or
+other GM-approval skills.
+
+The GM-only **Optional Rules** dialog also controls starting purchases and
+additional starting weapons. Enabled options reveal the corresponding player
+buttons. Starting purchases deduct the printed Gold price; they are not free.
+Disable these permissions after setup. Character actions now appear above the
+tabs in **both normal and battle mode**, reusing the selected-token menu's
+handlers and availability checks. Select exactly one token when this actor has
+multiple tokens on the scene; no-token sheets show instructions instead.
+
+Optional rulesets
+
+The same GM-only dialog includes clearly labeled **party-wide** Divine Dice,
+Classic Mode and the map-only Classic variant; these are also System Settings.
+They are not independent pools/rules on each character.
+
+With Divine Dice enabled, the active GM reviews system combat/staff accuracy
+rolls before results apply, confirming the party's requested replacement with
+Divine 1, 10 or 20. Only actually rolled strikes are offered; replacing a result
+recomputes the exchange, including accuracy, criticals, healing and KOs.
+The three dice are shared and spent once until recharge. Original physical rolls
+remain in chat alongside explicit substitution announcements. Hidden encounters'
+replacement details are GM-only. **Party Divine Dice** or `/hol divine` shows the
+pool; the GM advances sessions there, automatically recharging every 3 sessions
+(configurable), or uses the explicit recharge override. For other additive
+rolls, `/hol divine-roll 1d20+3` requests a GM-resolved roll and displays the adjusted
+total; non-additive formulas and rolls from other modules still require manual
+GM adjudication.
+
+Classic Mode records a KO before statuses are cleared. A KO while Injured
+removes the unit immediately; another KO must be stabilized before the same
+phase starts in the following round (one full round). Native initiative uses
+the current combatant's next turn. Removal is recorded, never destructive:
+permanent removals cannot regain HP; map-only removals recover on encounter
+deletion. An existing KO outside an encounter has no running turn deadline.
+Ordinary healing cannot substitute for stabilization in Classic Mode.
+
+Target an adjacent KO ally and choose **Stabilize**. The acting unit spends its
+whole action; other controlled adjacent allies may contribute, with staff
+proficiency counting double, up to strength 4. Every helper must have its whole
+action available in the current configured phase. The target returns at 1 HP
+with Injured for 4 minus strength turns (none at strength 4), without marking its
+turn as spent. Encounter deletion clears statuses and restores surviving and
+map-removed units to full HP; permanently removed units are left untouched.
+
 One-time scene setup
 Create terrain. On the Tiles layer, use **Create Terrain Tile** (mountain-sun
 icon, GM only). Choose a terrain, its size in grid spaces, and optionally an

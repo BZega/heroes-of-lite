@@ -21,6 +21,7 @@ import { offerPostCombatMovement, pendingMovement, resolveMovementSkill } from '
 import type { MovementSkillRequest } from './skillMovement.ts';
 import { isCombatTechnique } from './techniques.ts';
 import type { StrikeTechniqueSelection } from '../../types/hol.ts';
+import { reviewDivineDice } from '../optionalRules.ts';
 
 interface CombatRequest {
   sceneId: string;
@@ -241,14 +242,34 @@ async function resolveCombatLocked(
 
   await spendWholeAction(attackerToken);
   if (cost) await attackerActor.update({ 'system.charge': attacker.derived.charge - cost });
+  const snapshots = [attackerActor, defenderActor].map(actor => JSON.stringify(actor.system));
   const dice = diceNeeded(forecast);
   let roll: Roll | null = null;
   let next = (): number => { throw new Error('This combat ends before an accuracy roll can be made.'); };
-  if (dice) ({ next, roll } = await rollDicePool(dice));
-  const result = resolveCombat(forecast, {
+  let values: number[] = [];
+  if (dice) ({ next, roll, values } = await rollDicePool(dice));
+  const hp = {
     attacker: { hp: attacker.currentHP, maxHp: attacker.totals.hp },
     defender: { hp: defender.currentHP, maxHp: defender.totals.hp }
-  }, next);
+  };
+  let result = resolveCombat(forecast, hp, next);
+  while (game.settings.get(SYSTEM_ID, 'divineDice')) {
+    const labels = result.log.flatMap((entry, strike) => entry.dice.map((_, die) =>
+      `${entry.side === 'attacker' ? attackerToken.name : defenderToken.name}, strike ${strike + 1}, die ${die + 1}`));
+    const used = values.slice(0, labels.length);
+    const changed = await reviewDivineDice(used, labels, 'Combat', !!attackerToken.document.hidden || !!defenderToken.document.hidden);
+    if (!changed) break;
+    values = [...changed, ...values.slice(used.length)];
+    let index = 0;
+    result = resolveCombat(forecast, hp, () => {
+      const value = values[index++];
+      if (value === undefined) throw new Error('Divine Dice exhausted the combat pool.');
+      return value;
+    });
+  }
+  if ([attackerActor, defenderActor].some((actor, index) => JSON.stringify(actor.system) !== snapshots[index])) {
+    throw new Error('A unit changed while combat rolls were being reviewed. Check the exchange, spent actions and Charge before retrying.');
+  }
   await applyCombatResult({
     attackerToken, defenderToken, forecast, profiles: { attacker, defender }, result, roll
   });

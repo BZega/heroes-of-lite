@@ -7,6 +7,7 @@ import { withTurnLock } from './turnLock.ts';
 import { onPhaseEnd, onPhaseStart } from './skillLifecycle.ts';
 import type { PhaseState } from './phaseState.ts';
 import { isCarried } from './rescueState.ts';
+import { expireKnockouts } from '../optionalRules.ts';
 
 function requireGM(combat: Combat | null): asserts combat is Combat {
   if (!game.users.activeGM?.isSelf) throw new Error('Only the active GM can manage phases.');
@@ -121,6 +122,7 @@ async function advanceUnitPhaseLocked(combat: Combat): Promise<void> {
   };
 
   await combat.setFlag(SYSTEM_ID, 'phases', { ...next, blocked: true });
+  await expireKnockouts(combat, type, round);
   if (state.index >= 0) await onPhaseEnd(combat, actors.values(), state.types[state.index]!);
   for (const actor of actors.values()) await clearPhaseSkillBuffs(actor, combat.id, 'phaseStart', type);
   for (const actor of members) record(actor, await runPositivePhaseStart(actor, combat));

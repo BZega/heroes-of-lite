@@ -1,0 +1,20 @@
+<div class="hol-sheet-inner skill-picker-inner">
+    <p>{{remaining}} unlocked skill slots available. Only eligible, unknown skills are listed. Learning a skill updates the list, including newly unlocked prerequisites.</p>
+    <div class="skill-picker-filters">
+        <input type="search" data-filter="search" value="{{query}}" placeholder="Search names or effects (press Enter or leave field)" aria-label="Search skills" />
+        <select data-filter="type" aria-label="Skill type">
+            <option value="">All types</option>
+            <option value="passive" {{#if (eq kind "passive")}}selected{{/if}}>Passive</option>
+            <option value="action" {{#if (eq kind "action")}}selected{{/if}}>Action</option>
+            <option value="strategy" {{#if (eq kind "strategy")}}selected{{/if}}>Strategy</option>
+            <option value="technique" {{#if (eq kind "technique")}}selected{{/if}}>Technique</option>
+            <option value="reflex" {{#if (eq kind "reflex")}}selected{{/if}}>Reflex</option>
+        </select>
+    </div>
+    {{#each skills}}
+    <article class="hol-panel skill-choice">
+        <div><strong>{{name}}</strong> <small>{{type}}{{#if charge}} &middot; {{charge}} Charge{{/if}}</small><p>{{effect}}</p></div>
+        <button type="button" data-action="learn" data-skill="{{id}}" {{#unless ../remaining}}disabled{{/unless}}>Learn</button>
+    </article>
+    {{else}}<p>No qualifying skills match these filters.</p>{{/each}}
+</div>

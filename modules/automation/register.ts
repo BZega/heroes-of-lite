@@ -13,6 +13,7 @@ import { inferWeaponGroup, MAGICAL_WEAPON_GROUPS } from '../data/common.ts';
 import { createTerrainTile, promptTerrainTile, promptRegionTerrain, reportMovement, syncSceneTerrain } from './terrain.ts';
 import { phaseState } from '../combat/phaseState.ts';
 import { isCarried } from '../combat/rescueState.ts';
+import { divineRoll, manageDivineDice } from '../optionalRules.ts';
 import {
   advanceUnitPhase, assignUnitType, configureUnitTypes, promptAssignUnitType,
   promptUnitTypes, resumeUnitPhases
@@ -89,7 +90,9 @@ export function registerApi(): void {
     assignUnitType,
     advanceUnitPhase,
     resumeUnitPhases,
-    repairWeaponGroups
+    repairWeaponGroups,
+    divineRoll,
+    divineDice: manageDivineDice
   };
 }
 
@@ -137,6 +140,14 @@ export function registerActionSelection(): void {
 export function registerChatCommands() {
   Hooks.on('chatMessage', (chatLog, message) => {
     const command = message.trim().toLowerCase();
+    if (command === '/hol divine') {
+      void manageDivineDice().catch(reportPhaseError);
+      return false;
+    }
+    if (command.startsWith('/hol divine-roll ')) {
+      void divineRoll(message.trim().slice('/hol divine-roll '.length)).catch(reportPhaseError);
+      return false;
+    }
     if (command === '/hol' || command === '/actions') {
       HolActionMenu.open();
       return false;

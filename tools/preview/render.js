@@ -137,6 +137,20 @@ export const WINDOWS = [
     disabled: true
   },
   {
+    slug: 'skill-picker',
+    title: 'Learn Skills',
+    icon: 'star',
+    template: 'skill-picker.html',
+    dir: 'apps',
+    classes: 'skill-picker',
+    context: { remaining: 1, skills: [
+      { id: 'skill.shove', name: 'Shove', type: 'action', effect: 'Push an adjacent ally one space.' },
+      { id: 'skill.sol', name: 'Sol', type: 'technique', charge: 3, effect: 'Restore HP equal to half the damage dealt by this strike.' }
+    ] },
+    width: 640,
+    height: 620
+  },
+  {
     slug: 'combat-forecast',
     title: 'Combat Forecast',
     icon: 'khanda',
@@ -291,7 +305,15 @@ export async function renderPreviews() {
 
   for (const win of WINDOWS) {
     const source = await readFile(path.join(repoRoot, 'templates', win.dir ?? 'sheets', win.template), 'utf8');
-    const body = Handlebars.compile(source)({ ...win.context, isReadonly: Boolean(win.disabled) });
+    const context = { ...win.context, isReadonly: Boolean(win.disabled) };
+    if (win.template === 'character-sheet.html') {
+      const actions = await readFile(path.join(repoRoot, 'templates', 'apps', 'action-menu.html'), 'utf8');
+      context.sheetActions = Handlebars.compile(actions)({ ...actionMenuContext, embedded: true });
+      context.canLearnSkills = true;
+      context.isGM = win.slug === 'actor-normal';
+      context.divineDiceEnabled = true;
+    }
+    const body = Handlebars.compile(source)(context);
     await writeFile(path.join(outDir, `${win.slug}.html`), page(win, body), 'utf8');
   }
   await writeFile(path.join(outDir, 'index.html'), indexPage, 'utf8');

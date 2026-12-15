@@ -20,6 +20,7 @@ import { carriedUnit } from './rescueState.ts';
 import { rescueDropSpaces, rescueTurnKey, validateRescueAction } from './rescue.ts';
 import { guidanceAvailable, pendingMovement, postMovementPlans, TELEPORT_MOVEMENTS, teleportDestinations } from './skillMovement.ts';
 import type { MovementSkillRequest } from './skillMovement.ts';
+import { requestStabilize } from '../optionalRules.ts';
 
 interface MenuPosition {
   left: number;
@@ -41,6 +42,22 @@ export default class HolActionMenu extends foundry.applications.api.HandlebarsAp
   private _refreshTimer: ReturnType<typeof setTimeout> | null = null;
   private _refreshQueue = Promise.resolve();
   private _closed = false;
+  embeddedRefresh?: () => Promise<unknown>;
+
+  refresh(): void {
+    void (this.embeddedRefresh ? this.embeddedRefresh() : this.render()).catch(error => {
+      console.error('HoL | Could not refresh unit actions:', error);
+      ui.notifications.error('Could not refresh unit actions. See the console.');
+    });
+  }
+
+  async dispatch(action: string, event: Event, element: HTMLElement): Promise<void> {
+    if (!this.token.actor?.isOwner) throw new Error('You do not control this unit.');
+    const handler: ((this: HolActionMenu, event: Event, element: HTMLElement) => void | Promise<void>) | undefined =
+      HolActionMenu.DEFAULT_OPTIONS.actions[action as keyof typeof HolActionMenu.DEFAULT_OPTIONS.actions];
+    if (!handler) throw new Error('Unknown unit action.');
+    await handler.call(this, event, element);
+  }
   private static _active: HolActionMenu | null = null;
   private static _savedPosition: { userId: string; position: MenuPosition } | null = null;
   private static _positionWrite = Promise.resolve();
@@ -61,6 +78,7 @@ export default class HolActionMenu extends foundry.applications.api.HandlebarsAp
       rescue: HolActionMenu._onRescue,
       drop: HolActionMenu._onDrop,
       take: HolActionMenu._onTake,
+      stabilize: HolActionMenu._onStabilize,
       wait: HolActionMenu._onWait,
       openSheet: HolActionMenu._onOpenSheet,
       folder: HolActionMenu._onFolder,
@@ -307,6 +325,7 @@ export default class HolActionMenu extends foundry.applications.api.HandlebarsAp
       rescueReason,
       canDrop: canAct && !!passenger,
       canTake: canAct && !takeReason,
+      canStabilize: canAct && target?.actor?.type === 'unit' && target.actor.system.resources.hp.value === 0 && distance === 1,
       takeReason,
       attackHint: !weapon ? 'No weapon equipped'
         : !actor.items.get(weapon.id) || !canEquipWeapon(actor, actor.items.get(weapon.id)!) ? 'Equip a proficient weapon'
@@ -342,7 +361,7 @@ export default class HolActionMenu extends foundry.applications.api.HandlebarsAp
       if (item.type !== 'consumable') throw new Error('This item cannot be used automatically.');
       if ((phaseState(game.combat)?.index ?? -1) >= 0) await requestConsumable(this.token, itemId);
       else await useConsumable(this.token, itemId, this.target ?? this.token);
-      void this.render();
+      this.refresh();
     } catch (error) {
       console.error('HoL | Could not use consumable:', error);
       ui.notifications?.error(error instanceof Error ? error.message : 'Could not use consumable. See the console.');
@@ -385,7 +404,7 @@ export default class HolActionMenu extends foundry.applications.api.HandlebarsAp
         }
       }
       await requestActionSkill(this.token, target, ids);
-      void this.render();
+      this.refresh();
     } catch (error) {
       console.error('HoL | Could not request action skill:', error);
       ui.notifications?.error(error instanceof Error ? error.message : 'Could not request action skill. See the console.');
@@ -462,7 +481,7 @@ export default class HolActionMenu extends foundry.applications.api.HandlebarsAp
   static async _onTransform(this: HolActionMenu): Promise<void> {
     try {
       await confirmTransform(this.token);
-      void this.render();
+      this.refresh();
     } catch (error) {
       console.error('HoL | Could not transform:', error);
       ui.notifications?.error(error instanceof Error ? error.message : 'Could not transform. See the console.');
@@ -482,6 +501,14 @@ export default class HolActionMenu extends foundry.applications.api.HandlebarsAp
   static async _onTake(this: HolActionMenu): Promise<void> {
     try { await requestRescue(this.token, this.target, 'take'); }
     catch (error) { HolActionMenu._rescueError(error); }
+  }
+
+  static async _onStabilize(this: HolActionMenu): Promise<void> {
+    try { await requestStabilize(this.token, this.target); }
+    catch (error) {
+      console.error('HoL | Stabilization failed:', error);
+      ui.notifications.error(error instanceof Error ? error.message : 'Stabilization failed.');
+    }
   }
 
   static async _onDrop(this: HolActionMenu): Promise<void> {
@@ -504,7 +531,7 @@ export default class HolActionMenu extends foundry.applications.api.HandlebarsAp
       if (typeof index !== 'number' || !spaces[index]) throw new Error('Choose a valid drop space.');
       await requestRescue(this.token, null, 'drop', spaces[index]);
     } catch (error) { HolActionMenu._rescueError(error); }
-    void this.render();
+    this.refresh();
   }
 
   static async _onWait(this: HolActionMenu): Promise<void> {
@@ -523,7 +550,7 @@ export default class HolActionMenu extends foundry.applications.api.HandlebarsAp
   static _onFolder(this: HolActionMenu, _event: Event, element: HTMLElement): void {
     const folder = element.dataset['folder'] ?? '';
     this._folder = this._folder === folder ? '' : folder;
-    void this.render();
+    this.refresh();
   }
 
   private _sceneUsesActor(actor: Actor | null | undefined): boolean {
@@ -534,7 +561,7 @@ export default class HolActionMenu extends foundry.applications.api.HandlebarsAp
   static async _onEquip(this: HolActionMenu, _event: Event, element: HTMLElement): Promise<void> {
     try {
       await requestEquipment(this.token, element.dataset['equipped'] === 'true' ? '' : element.dataset['itemId'] ?? '');
-      void this.render();
+      this.refresh();
     } catch (error) {
       console.error('HoL | Could not change equipment:', error);
       ui.notifications?.error(error instanceof Error ? error.message : 'Could not change equipment. See the console.');
@@ -544,7 +571,7 @@ export default class HolActionMenu extends foundry.applications.api.HandlebarsAp
   static async _onTerrain(this: HolActionMenu): Promise<void> {
     try {
       this._folder = '';
-      void this.render();
+      this.refresh();
       const actor = this.token.actor;
       if (!actor?.isOwner) throw new Error('You do not control this unit.');
       const profile = buildUnitProfile(actor, { weaponTags });

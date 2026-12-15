@@ -99,7 +99,8 @@ function fixture() {
     async setFlag(scope, key, value) { assignPaths(this, { [`flags.${scope}.${key}`]: value }); } };
   scene.tokens.push(doc);
   globalThis.canvas = { scene, grid: scene.grid, tokens: { placeables: [token], controlled: [token] }, tiles: { activate() {} } };
-  globalThis.game = { combat, user: gm, scenes: [scene], userId: gm.id, users: { activeGM: gm, get: id => id === gm.id ? gm : player } };
+  globalThis.game = { combat, user: gm, scenes: [scene], userId: gm.id, users: { activeGM: gm, get: id => id === gm.id ? gm : player },
+    settings: { get: () => false } };
   const messages = [];
   globalThis.ChatMessage = { getSpeaker: () => ({}), async create(data) {
     let finish;

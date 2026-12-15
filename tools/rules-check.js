@@ -33,7 +33,7 @@ globalThis.foundry = {
   },
   utils: { deepClone: value => structuredClone(value) }
 };
-globalThis.game = { actors: new Map(), user: { isGM: true } };
+globalThis.game = { actors: new Map(), user: { isGM: true, targets: new Set() }, settings: { get: () => false } };
 
 const { default: HolActorSheet } = await import('../modules/sheets/holActorSheet.ts');
 const { default: HolSkillSheet } = await import('../modules/sheets/holSkillSheet.ts');
@@ -682,10 +682,10 @@ const tests = {
       await assert.rejects(resolveAuthoritativeConsumable(token, 'barrier', owner), /self-use/);
       assert.equal(entry.flags['heroes-of-lite'], undefined);
 
-      await HolActionMenu._onUseItem.call({ token, render: async () => {} }, {}, { dataset: { itemId: 'herb' } });
+      await HolActionMenu._onUseItem.call({ token, refresh() {} }, {}, { dataset: { itemId: 'herb' } });
       assert.equal(created.length, 0);
       foundry.applications.api.DialogV2.confirm = async () => true;
-      await HolActionMenu._onUseItem.call({ token, render: async () => {} }, {}, { dataset: { itemId: 'herb' } });
+      await HolActionMenu._onUseItem.call({ token, refresh() {} }, {}, { dataset: { itemId: 'herb' } });
       assert.deepEqual(created[0].flags['heroes-of-lite'].consumableRequest,
         { sceneId: 'map', attackerId: 'hero', itemId: 'herb' });
       const completed = new Promise(resolve => {
@@ -944,7 +944,7 @@ const tests = {
 
   'Action folders toggle and insufficient Charge is reported before requesting a skill': async () => {
     const { default: HolActionMenu } = await import('../modules/combat/actionMenu.ts');
-    const menu = { _folder: '', render: async () => {} };
+    const menu = { _folder: '', refresh() {} };
     const folder = name => HolActionMenu._onFolder.call(menu, {}, { dataset: { folder: name } });
     folder('skills');
     assert.equal(menu._folder, 'skills');
@@ -1043,7 +1043,7 @@ const tests = {
       await assert.rejects(resolveAuthoritativeActionSkill(tokens[0], tokens[1], ['rally-offenses', 'bliss'], owner), /Only Rally/);
       assert.equal(entries[0].flags['heroes-of-lite'], undefined);
 
-      await HolActionMenu._onActionSkill.call({ token: tokens[0], target: tokens[1], render: async () => {} }, {},
+      await HolActionMenu._onActionSkill.call({ token: tokens[0], target: tokens[1], refresh() {} }, {},
         { dataset: { skillId: 'rally-offenses' } });
       assert.deepEqual(messages[0].flags['heroes-of-lite'].actionSkillRequest.skillIds, ['rally-offenses', 'rally-movement']);
       const finished = new Promise(resolve => handler({
@@ -1190,8 +1190,10 @@ const tests = {
         if (key.startsWith('system.') && !key.slice(7).includes('.')) actor.system[key.slice(7)] = value;
       }
     };
-    const token = { name: 'Shifter', actor, document: { uuid: 'Scene.map.Token.shifter' } };
-    const previous = { canvas: globalThis.canvas, combat: game.combat, dialog: foundry.applications.api.DialogV2 };
+    const token = { name: 'Shifter', actor, document: { uuid: 'Scene.map.Token.shifter', actor } };
+    const previous = { canvas: globalThis.canvas, combat: game.combat, dialog: foundry.applications.api.DialogV2,
+      handlebars: foundry.applications.handlebars };
+    foundry.applications.handlebars = { renderTemplate: async () => '<div>Unit actions</div>' };
     globalThis.canvas = { tokens: { controlled: [token] } };
     globalThis.ChatMessage = { create: async () => ({}), getSpeaker: () => ({}) };
     game.combat = null;
@@ -1221,6 +1223,7 @@ const tests = {
       globalThis.canvas = previous.canvas;
       game.combat = previous.combat;
       foundry.applications.api.DialogV2 = previous.dialog;
+      foundry.applications.handlebars = previous.handlebars;
     }
   },
 
@@ -1290,10 +1293,10 @@ const tests = {
     try {
       foundry.applications.api.DialogV2 = { confirm: async () => false };
       registerCombatAuthority();
-      await HolActionMenu._onTransform.call({ token, render: async () => {} });
+      await HolActionMenu._onTransform.call({ token, refresh() {} });
       assert.equal(created.length, 0);
       foundry.applications.api.DialogV2.confirm = async () => true;
-      await HolActionMenu._onTransform.call({ token, render: async () => {} });
+      await HolActionMenu._onTransform.call({ token, refresh() {} });
       assert.deepEqual(created[0].whisper, ['gm', 'owner']);
       assert.deepEqual(created[0].flags['heroes-of-lite'].transformRequest, { sceneId: 'map', attackerId: 'shifter' });
       const completed = new Promise(resolve => {
@@ -2372,6 +2375,315 @@ const tests = {
   }
 };
 
+async function withCreationFixture(run) {
+  const previous = { game: globalThis.game, ui: globalThis.ui, dialog: foundry.applications.api.DialogV2 };
+  const catalog = [];
+  for (const [file, type] of [['skills', 'skill'], ['weapons', 'weapon'], ['consumables', 'consumable']]) {
+    const seeds = JSON.parse(await readFile(new URL(`../data/seed/${file}.json`, import.meta.url), 'utf8'));
+    catalog.push(...seeds.filter(seed => !seed.prereq?.includes('gmOnly')).map(seed => {
+      const data = { name: seed.name, type, system: { ...seed, prerequisite: seed.prereq ?? [] },
+        flags: { 'heroes-of-lite': { sourceId: seed.id } } };
+      return { ...data, id: seed.id, toObject: () => structuredClone(data) };
+    }));
+  }
+  const settings = new Map([['divineDice', false], ['classicMode', false], ['classicMapOnly', false],
+    ['divineRecharge', 3], ['divineState', { session: 1, recharged: 1, used: [] }]]);
+  const gm = { id: 'gm', isGM: true, isSelf: true };
+  globalThis.game = { ...previous.game, user: { id: 'player', isGM: false, targets: new Set() }, combat: null,
+    users: { activeGM: gm, get: id => id === 'gm' ? gm : game.user },
+    settings: { get: (_scope, key) => settings.get(key), set: async (_scope, key, value) => settings.set(key, value) },
+    packs: new Map(['hol-skills', 'hol-weapons', 'hol-consumables'].map(name =>
+      [`heroes-of-lite.${name}`, { getDocuments: async () => catalog.filter(item =>
+        item.type === (name === 'hol-skills' ? 'skill' : name === 'hol-weapons' ? 'weapon' : 'consumable')) }])) };
+  const warnings = [];
+  globalThis.ui = { notifications: { error: text => warnings.push(text), warn: text => warnings.push(text), info() {} } };
+  const actor = sheetFor({ weaponProficiency: 'sword' }).document;
+  const items = [];
+  Object.assign(actor, { uuid: 'Actor.creation', id: 'creation', isOwner: true, flags: {},
+    items: { get: id => items.find(item => item.id === id), map: fn => items.map(fn),
+      find: fn => items.find(fn), some: fn => items.some(fn), get size() { return items.length; },
+      [Symbol.iterator]: () => items[Symbol.iterator]() },
+    async update(changes) {
+      for (const [path, value] of Object.entries(changes)) {
+        if (path === 'items') {
+          for (const data of value) {
+            const existing = items.find(item => item.id === data._id);
+            if (existing) Object.assign(existing, data);
+            else items.push({ ...structuredClone(data), id: data._id, toObject() {
+              const { toObject, ...data } = this; return structuredClone(data);
+            } });
+          }
+          continue;
+        }
+        const keys = path.split('.');
+        let current = actor;
+        for (const key of keys.slice(0, -1)) current = current[key] ??= {};
+        current[keys.at(-1)] = structuredClone(value);
+      }
+      return actor;
+    },
+    async setFlag(scope, key, value) { await actor.update({ [`flags.${scope}.${key}`]: value }); }
+  });
+  const draft = { step: 0, level: 1, movementType: 'infantry', weaponProficiency: 'sword', size: 'medium',
+    stats: { hp: 20, atk: 8, spd: 5, dex: 3, def: 3, res: 3, luck: 3 },
+    nonCombat: { strength: 3, intellect: 3, perception: 0, charisma: 0 },
+    skills: ['skill.shove', 'skill.draw-back'] };
+  try { await run({ catalog, actor, draft, items, settings, warnings, gm }); }
+  finally {
+    globalThis.game = previous.game; globalThis.ui = previous.ui; foundry.applications.api.DialogV2 = previous.dialog;
+  }
+}
+
+tests['Guided creation enforces exact allocations, movement bonus, slot count and starting-level authorization'] = async () => {
+  const { validateCreation } = await import('../modules/creation.ts');
+  await withCreationFixture(async ({ actor, draft, catalog }) => {
+    assert.doesNotThrow(() => validateCreation(draft, actor, catalog));
+    for (const changes of [
+      { stats: { ...draft.stats, atk: 9 } }, { stats: { ...draft.stats, atk: 7 } },
+      { nonCombat: { ...draft.nonCombat, charisma: 1 } }, { skills: ['skill.shove', 'skill.shove'] },
+      { skills: ['skill.sol', 'skill.draw-back'] }, { skills: ['skill.shove', 'skill.sol'] },
+      { level: 5 }
+    ]) assert.throws(() => validateCreation({ ...draft, ...changes }, actor, catalog));
+    actor.flags = { 'heroes-of-lite': { creationPermissions: { higherLevel: true, startingLevel: 1 } } };
+    actor.system.level = 25;
+    assert.throws(() => validateCreation({ ...draft, level: 5 }, actor, catalog), /authorize/);
+    const personal = { ...draft, skills: ['skill.shove', 'personal.custom'], personal: { name: 'Custom', effect: 'GM-adjudicated effect.' } };
+    assert.throws(() => validateCreation(personal, actor, catalog), /GM-approved/);
+    actor.flags['heroes-of-lite'].creationPermissions.personal = true;
+    assert.doesNotThrow(() => validateCreation(personal, actor, catalog));
+  });
+};
+
+tests['Creation grants the canonical free weapon, Herb and 1000 Gold once without resetting existing characters'] = async () => {
+  const { STARTING_WEAPONS, finalizeCreation, sourceId } = await import('../modules/creation.ts');
+  for (const [group, weaponId] of Object.entries(STARTING_WEAPONS)) {
+    await withCreationFixture(async ({ actor, draft, catalog, items }) => {
+      draft.weaponProficiency = group;
+      await finalizeCreation(actor, draft, catalog);
+      assert.equal(actor.system.money, 1000);
+      assert.equal(actor.system.resources.hp.value, 20);
+      assert.equal(actor.system.inventory.weapons.length, 1);
+      assert.equal(sourceId(actor.items.get(actor.system.inventory.equipped)), weaponId);
+      assert.equal(sourceId(actor.items.get(actor.system.inventory.items[0])), 'consumable.herb');
+      assert.deepEqual(actor.system.skills.map(id => sourceId(actor.items.get(id))), draft.skills);
+      assert.equal(items.length, 4);
+      await assert.rejects(() => finalizeCreation(actor, draft, catalog), /already/);
+      assert.equal(actor.system.money, 1000);
+      assert.equal(items.length, 4);
+    });
+  }
+  await withCreationFixture(async ({ actor, draft, catalog }) => {
+    actor.system.money = 5;
+    await assert.rejects(() => finalizeCreation(actor, draft, catalog), /empty inventory/);
+    assert.equal(actor.system.money, 5);
+    assert.equal(actor.flags['heroes-of-lite']?.creationComplete, undefined);
+  });
+};
+
+tests['Creation workflow saves a resumable draft, follows the five steps and commits only at review'] = async () => {
+  const { openCreation } = await import('../modules/creation.ts');
+  await withCreationFixture(async ({ actor, draft }) => {
+    let responses = [
+      { level: '1', movementType: 'infantry', weaponProficiency: 'sword', size: 'medium' },
+      null
+    ];
+    foundry.applications.api.DialogV2 = { prompt: async () => responses.shift() };
+    await openCreation(actor);
+    assert.equal(actor.flags['heroes-of-lite'].creationDraft.step, 1);
+    assert.equal(actor.system.money, 0);
+    responses = [draft.stats, draft.nonCombat, { skill0: 'skill.shove' },
+      { skill0: 'skill.shove', skill1: 'skill.draw-back' }, {}];
+    await openCreation(actor);
+    assert.equal(actor.flags['heroes-of-lite'].creationComplete, true);
+    assert.equal(actor.flags['heroes-of-lite'].creationDraft, null);
+    assert.equal(actor.system.money, 1000);
+  });
+};
+
+tests['Skill picker lists only eligible unknown skills and personal approval never unlocks GM-only skills'] = async () => {
+  const { default: SkillPicker } = await import('../modules/sheets/skillPicker.ts');
+  const { checkSkillEligibility } = await import('../modules/skills.ts');
+  await withCreationFixture(async ({ actor, catalog }) => {
+    const sheet = Object.create(HolActorSheet.prototype);
+    Object.defineProperty(sheet, 'document', { value: actor });
+    const picker = new SkillPicker(sheet);
+    picker.catalog = catalog.filter(item => item.type === 'skill');
+    let context = await picker._prepareContext();
+    assert(context.skills.some(item => item.id === 'skill.shove'));
+    assert(!context.skills.some(item => item.id === 'skill.sol'));
+    actor.system.movementType = 'flier';
+    context = await picker._prepareContext();
+    assert(!context.skills.some(item => item.id === 'skill.shove'));
+    assert(context.skills.some(item => item.id === 'skill.canter'));
+    const facts = { ...sheet._skillContext(), allowPersonal: true };
+    assert.equal(checkSkillEligibility({ system: { prerequisite: ['gmApproval:personal'] } }, facts).ok, true);
+    assert.equal(checkSkillEligibility({ system: { prerequisite: ['gmOnly'] } }, facts).ok, false);
+    assert.equal(checkSkillEligibility({ system: { prerequisite: ['gmApproval'] } }, facts).ok, false);
+  });
+};
+
+tests['Approved embedded personal skills can be assigned, but known or renamed copies cannot duplicate a skill'] = async () => {
+  await withCreationFixture(async ({ actor, items, warnings }) => {
+    actor.flags = { 'heroes-of-lite': { creationPermissions: { personal: true } } };
+    const personal = { id: 'personal', name: 'Personal Skill', type: 'skill',
+      system: { prerequisite: ['gmApproval:personal'] }, flags: { 'heroes-of-lite': { sourceId: 'skill.custom-personal' } } };
+    items.push(personal);
+    const sheet = Object.create(HolActorSheet.prototype);
+    Object.defineProperty(sheet, 'document', { value: actor });
+    await sheet._addSkillToActor(personal, 1);
+    assert.equal(actor.system.skills[1], 'personal');
+    await sheet._addSkillToActor({ ...personal, name: 'Renamed copy' }, 0);
+    assert.equal(actor.system.skills[0], undefined);
+    assert.match(warnings.at(-1), /already known/);
+  });
+};
+
+tests['Players cannot change optional permissions, reset grant receipts or directly rewrite Classic KO state'] = async () => {
+  const { default: UnitActor } = await import('../modules/documents/holActor.ts');
+  await withCreationFixture(async ({ actor }) => {
+    for (const changes of [
+      { 'flags.heroes-of-lite.creationPermissions.personal': true },
+      { flags: { 'heroes-of-lite': { creationPermissions: { personal: true } } } },
+      { 'flags.heroes-of-lite.knockout': null }
+    ]) assert.equal(await UnitActor.prototype._preUpdate.call(actor, changes, {}, game.user), false);
+    actor.flags = { 'heroes-of-lite': { creationComplete: true } };
+    assert.equal(await UnitActor.prototype._preUpdate.call(actor, { 'flags.heroes-of-lite.creationComplete': false }, {}, game.user), false);
+  });
+};
+
+tests['Classic Mode captures Injured before KO cleanup and expires unresolved KOs one full round later'] = async () => {
+  const { knockoutUpdate, expireKnockouts } = await import('../modules/optionalRules.ts');
+  await withCreationFixture(async ({ actor, settings }) => {
+    assert.equal(knockoutUpdate(actor, 0), null);
+    settings.set('classicMode', true);
+    const combat = { id: 'classic', round: 2, combatant: { id: 'enemy' }, combatants: [] };
+    game.combat = combat;
+    let state = knockoutUpdate(actor, 0);
+    assert.deepEqual(state, { encounter: 'classic', round: 2, phase: 'enemy', removed: '' });
+    actor.effects.push({ id: 'injured', disabled: false, ...statusEffectData('injured') });
+    assert.equal(knockoutUpdate(actor, 0).removed, 'permanent');
+    settings.set('classicMapOnly', true);
+    assert.equal(knockoutUpdate(actor, 0).removed, 'map');
+    actor.effects.length = 0;
+    actor.system.resources.hp.value = 0;
+    await actor.setFlag('heroes-of-lite', 'knockout', state);
+    combat.combatants.push({ actor, hidden: true });
+    const previousChat = globalThis.ChatMessage;
+    const messages = [];
+    globalThis.ChatMessage = { create: async data => messages.push(data) };
+    try {
+      await expireKnockouts(combat, 'player', 3);
+      assert.equal(actor.flags['heroes-of-lite'].knockout.removed, '');
+      await expireKnockouts(combat, 'enemy', 2);
+      assert.equal(actor.flags['heroes-of-lite'].knockout.removed, '');
+      await expireKnockouts(combat, 'enemy', 3);
+      assert.equal(actor.flags['heroes-of-lite'].knockout.removed, 'map');
+      assert.deepEqual(messages[0].whisper, ['gm']);
+      await expireKnockouts(combat, 'enemy', 4);
+      assert.equal(messages.length, 1);
+    } finally { globalThis.ChatMessage = previousChat; }
+  });
+};
+
+tests['Divine Dice recomputes combat before applying HP and spends shared dice only once'] = async () => {
+  const { resolveAuthoritativeCombat } = await import('../modules/combat/authority.ts');
+  await withTechniqueEncounter(async ({ attacker, defender, owner, hero, foe }) => {
+    const previous = { settings: game.settings, dialog: foundry.applications.api.DialogV2 };
+    const settings = new Map([['divineDice', true], ['divineState', { session: 1, recharged: 1, used: [] }]]);
+    game.settings = { get: (_scope, key) => settings.get(key), set: async (_scope, key, value) => settings.set(key, value) };
+    let prompts = 0;
+    foundry.applications.api.DialogV2 = { prompt: async () => ++prompts === 1 ? { index: 0, value: 1 } : { value: 0 } };
+    try {
+      await resolveAuthoritativeCombat(attacker, defender, owner);
+      assert.equal(foe.system.resources.hp.value, 94, 'first strike misses after replacement; follow-up still hits');
+      assert.deepEqual(settings.get('divineState').used, [1]);
+      assert.equal(hero.system.charge, 7);
+    } finally { game.settings = previous.settings; foundry.applications.api.DialogV2 = previous.dialog; }
+  });
+};
+
+tests['Stabilization validates every whole-action helper, doubles staff contribution and restores an unspent KO ally'] = async () => {
+  const { stabilizeUnits } = await import('../modules/optionalRules.ts');
+  await withCreationFixture(async ({ actor, gm }) => {
+    actor.system.resources.hp.value = 0;
+    actor.createEmbeddedDocuments = async (type, entries) => {
+      assert.equal(type, 'ActiveEffect');
+      const created = entries.map((entry, index) => ({ ...entry, id: `effect${index}` }));
+      actor.effects.push(...created);
+      return created;
+    };
+    const helperActor = sheetFor({ weaponProficiency: 'staff' }).document;
+    Object.assign(helperActor, { uuid: 'Actor.helper', testUserPermission: () => true });
+    const scene = { id: 'stabilize', grid: { size: 100 }, tokens: [] };
+    const target = { actor, id: 'target', document: { id: 'target', uuid: 'Scene.stabilize.Token.target', actor, parent: scene, x: 100, y: 0, width: 1, height: 1, flags: {} } };
+    const helper = { actor: helperActor, id: 'helper', document: { id: 'helper', uuid: 'Scene.stabilize.Token.helper', actor: helperActor, parent: scene, x: 0, y: 0, width: 1, height: 1, flags: {} } };
+    scene.tokens.push(target.document, helper.document);
+    const helperEntry = { id: 'helper-entry', actor: helperActor, token: helper.document, flags: {},
+      async setFlag(scope, key, value) { this.flags[scope] ??= {}; this.flags[scope][key] = value; } };
+    const targetEntry = { id: 'target-entry', actor, token: target.document, flags: {} };
+    game.combat = { id: 'stabilize', round: 1, flags: { 'heroes-of-lite': {
+      phases: { types: ['Player', 'Enemy'], assignments: { 'helper-entry': 'Player', 'target-entry': 'Player' },
+        index: 0, round: 1, activationRequired: true }
+    } }, combatants: [helperEntry, targetEntry] };
+    const previousChat = globalThis.ChatMessage;
+    globalThis.ChatMessage = { create: async () => ({}) };
+    try {
+      helperEntry.flags['heroes-of-lite'] = { halfActions: { round: 1, type: 'Player', count: 1 } };
+      await assert.rejects(() => stabilizeUnits([helper], target, gm), /whole action/);
+      assert.equal(actor.system.resources.hp.value, 0);
+      helperEntry.flags = {};
+      await assert.rejects(() => stabilizeUnits([helper, helper], target, gm), /distinct/);
+      await stabilizeUnits([helper], target, gm);
+      assert.equal(actor.system.resources.hp.value, 1);
+      assert.equal(actor.effects[0].flags['heroes-of-lite'].status.remaining, 2);
+      assert.equal(helperEntry.flags['heroes-of-lite'].wholeAction.round, 1);
+      assert.equal(targetEntry.flags['heroes-of-lite'], undefined, 'stabilized unit retains its unused turn');
+    } finally { globalThis.ChatMessage = previousChat; }
+  });
+};
+
+tests['GM-authorized starting purchases charge Gold atomically and reject disallowed or unaffordable purchases'] = async () => {
+  const { buyStartingItem } = await import('../modules/sheets/startingShop.ts');
+  await withCreationFixture(async ({ actor, catalog }) => {
+    const previousRandom = foundry.utils.randomID;
+    foundry.utils.randomID = () => 'purchase00000000';
+    const herb = catalog.find(item => item.id === 'consumable.herb');
+    actor.system.money = 1000;
+    try {
+      await assert.rejects(() => buyStartingItem(actor, herb), /authorized/);
+      await actor.setFlag('heroes-of-lite', 'creationPermissions', { purchases: true });
+      await buyStartingItem(actor, herb);
+      assert.equal(actor.system.money, 1000 - herb.system.costG);
+      assert.equal(actor.items.get(actor.system.inventory.items[0]).name, 'Herb');
+      const weapon = catalog.find(item => item.id === 'weapon.sword.iron');
+      await assert.rejects(() => buyStartingItem(actor, weapon), /authorized/);
+      actor.system.money = 0;
+      await assert.rejects(() => buyStartingItem(actor, herb), /Not enough Gold/);
+      assert.equal(actor.items.size, 1);
+    } finally { foundry.utils.randomID = previousRandom; }
+  });
+};
+
+tests['Divine Dice recharge uses sessions, preserves partial pools and is GM-only'] = async () => {
+  const { manageDivineDice, reviewDivineDice } = await import('../modules/optionalRules.ts');
+  await withCreationFixture(async ({ settings, gm }) => {
+    settings.set('divineDice', true);
+    settings.set('divineState', { session: 1, recharged: 1, used: [20] });
+    foundry.applications.api.DialogV2 = { prompt: async () => ({ session: true, recharge: false }) };
+    await manageDivineDice();
+    assert.equal(settings.get('divineState').session, 1, 'players cannot advance sessions');
+    game.user = gm;
+    await manageDivineDice();
+    await manageDivineDice();
+    assert.deepEqual(settings.get('divineState').used, [20]);
+    await manageDivineDice();
+    assert.deepEqual(settings.get('divineState'), { session: 4, recharged: 4, used: [] });
+    settings.set('divineState', { session: 4, recharged: 4, used: [20] });
+    foundry.applications.api.DialogV2.prompt = async () => ({ index: 0, value: 20 });
+    await assert.rejects(() => reviewDivineDice([5], ['accuracy'], 'Test'), /Invalid/);
+  });
+};
+
 let failed = 0;
 for (const [name, run] of Object.entries(tests)) {
   try {
@@ -2379,7 +2691,7 @@ for (const [name, run] of Object.entries(tests)) {
     console.log(`  ok  ${name}`);
   } catch (error) {
     failed++;
-    console.error(`  FAIL ${name}\n       ${error.message}`);
+    console.error(`  FAIL ${name}\n       ${error.stack}`);
   }
 }
 

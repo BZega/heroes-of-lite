@@ -4,6 +4,7 @@ import { getRefine, weaponRefines, weaponTags } from '../refineIndex.ts';
 import { buildUnitProfile } from '../rules.ts';
 import { canEquipWeapon } from '../skills.ts';
 import { rollDicePool, tokenDocumentDistance } from './apply.ts';
+import { reviewDivineDice } from '../optionalRules.ts';
 import { accuracyMode } from './engine.ts';
 import { unitPhase } from './phaseState.ts';
 import { alliedTypes } from './skillLifecycle.ts';
@@ -128,8 +129,13 @@ export async function applyStaffEffect(plan: StaffPlan): Promise<void> {
     });
     const pool = await rollDicePool(mode === 'normal' ? 1 : 2);
     roll = pool.roll;
-    const dice = [pool.next()];
+    let dice = [pool.next()];
     if (mode !== 'normal') dice.push(pool.next());
+    while (true) {
+      const replacement = await reviewDivineDice(dice, dice.map((_, index) => `${token.name}: staff accuracy die ${index + 1}`), 'Staff', !!token.document.hidden || !!target.document.hidden);
+      if (!replacement) break;
+      dice = replacement;
+    }
     const value = mode === 'advantage' ? Math.max(...dice) : mode === 'disadvantage' ? Math.min(...dice) : dice[0]!;
     const hit = value + profile.derived.hit > targetProfile.derived.avoid;
     const applied = hit && await applyStatus(targetActor, effect.key, {

@@ -26,6 +26,17 @@
         </button>
     </header>
 
+    <div class="sheet-workflow-bar">
+        {{#unless creationComplete}}<button type="button" data-action="createCharacter"><i class="fas fa-wand-magic-sparkles"></i> Character Creation</button>{{/unless}}
+        <button type="button" data-action="learnSkills" {{#unless canLearnSkills}}disabled{{/unless}} title="Choose level, movement, size and proficiency first">Learn Skills</button>
+        {{#if canPersonalSkill}}<button type="button" data-action="personalSkill">Personal Skill</button>{{/if}}
+        {{#if canStartingShop}}<button type="button" data-action="startingShop">Starting Purchases</button>{{/if}}
+        {{#if divineDiceEnabled}}<button type="button" data-action="divineDice">Party Divine Dice</button>{{/if}}
+        {{#if isGM}}<button type="button" data-action="optionalRules">Optional Rules (GM)</button>{{/if}}
+    </div>
+    <section class="sheet-unit-actions" aria-label="Character actions">
+        {{#if sheetActions}}{{{sheetActions}}}{{else}}<p class="hol-hint">Place this character on the scene and select exactly one of its tokens to use movement, combat, skills, staff effects, items, Rescue, Take, Drop, transformation and Wait here.</p>{{/if}}
+    </section>
     {{!-- ==================== NORMAL MODE ==================== --}}
     <div class="normal-mode-wrapper">
         <nav class="sheet-tabs tabs">
