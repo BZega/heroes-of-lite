@@ -1709,6 +1709,41 @@
   gap: 0.25rem;
 }
 
+.heroes-of-lite.hol-sheet .forecast-techniques {
+  display: grid;
+  gap: 0.5rem;
+  max-height: 340px;
+  overflow-y: auto;
+  padding: 0.6rem;
+  border: 1px solid var(--hol-border);
+  border-radius: var(--hol-radius);
+}
+
+.heroes-of-lite.hol-sheet .forecast-charge-pools,
+.heroes-of-lite.hol-sheet .forecast-technique-row {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.heroes-of-lite.hol-sheet .forecast-technique-row > span,
+.heroes-of-lite.hol-sheet .forecast-technique-choices {
+  display: grid;
+  min-width: 0;
+  gap: 0.25rem;
+}
+
+.heroes-of-lite.hol-sheet .forecast-techniques small {
+  color: var(--hol-ink-soft);
+}
+
+.heroes-of-lite.hol-sheet .forecast-charge-pools meter,
+.heroes-of-lite.hol-sheet .forecast-technique-choices select {
+  width: 100%;
+  min-width: 0;
+}
+
 .heroes-of-lite.hol-sheet .forecast-footer .hol-hint {
   margin: 0;
 }
@@ -2118,6 +2153,11 @@
   list-style: none;
   margin: 0.4rem 0;
   padding: 0 0.6rem;
+}
+
+.hol-chat-card .strike-arts {
+  display: block;
+  overflow-wrap: anywhere;
 }
 
 .hol-chat-card .strike {

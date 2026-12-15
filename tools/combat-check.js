@@ -9,9 +9,11 @@ import { buildForecast, resolveCombat, accuracyMode, rollChance, requiredRoll, e
 import { diceNeeded, rollDicePool } from '../modules/combat/apply.ts';
 import { triangleRelation } from '../modules/rules.ts';
 import { validateCombatStrategies } from '../modules/combat/strategies.ts';
+import { availableCombatTechniques, validateTechniqueSelections } from '../modules/combat/techniques.ts';
 
 const refineSeeds = JSON.parse(await readFile(new URL('../data/seed/refines.json', import.meta.url), 'utf8'));
 const refineTags = id => refineSeeds.find(refine => refine.id === `refine.${id}`).tags;
+const skillSeeds = JSON.parse(await readFile(new URL('../data/seed/skills.json', import.meta.url), 'utf8'));
 
 /** Minimal stand-in for `buildUnitProfile` output. */
 function profile({
@@ -48,7 +50,140 @@ const fixedRolls = values => {
   return () => values[index++] ?? 10;
 };
 
+function withTechniques(unit, keys, charge = 30) {
+  unit.derived.charge = charge;
+  for (const key of keys) {
+    const seed = skillSeeds.find(seed => seed.id === `skill.${key}`);
+    assert.ok(seed, key);
+    unit.skillList.push({ ...seed, key });
+  }
+  return unit;
+}
+
+function techniqueCombat(attacker, defender, choices) {
+  const forecast = buildForecast({ attacker, defender, context: { techniques: choices } });
+  const result = resolveCombat(forecast, { attacker: { hp: attacker.currentHP, maxHp: attacker.totals.hp },
+    defender: { hp: defender.currentHP, maxHp: defender.totals.hp } }, () => 10);
+  return { forecast, result };
+}
+
 const tests = {
+  'Each Brave and follow-up strike has independent Technique effects and Charge costs': () => {
+    const keys = ['sol', 'luna', 'ignis', 'astra'];
+    const attacker = withTechniques(profile({ spd: 10, currentHP: 10, tags: ['effect:brave'] }), keys, 12);
+    const defender = profile({ group: null, def: 9, hp: 300 });
+    const { forecast, result } = techniqueCombat(attacker, defender,
+      keys.map((key, strike) => ({ side: 'attacker', strike, skills: [key] })));
+    assert.equal(forecast.attacker.attackCount, 4);
+    assert.deepEqual(result.log.map(entry => entry.damage), [7, 12, 9, 14]);
+    assert.deepEqual(result.log.map(entry => entry.chargeSpent), [3, 3, 3, 3]);
+    assert.deepEqual(result.chargeSpent, { attacker: 12, defender: 0 });
+    assert.equal(result.hp.attacker, 13);
+    assert.equal(forecast.attacker.damage, 7);
+  },
+  'Different Techniques stack on one strike and Quickened Pulse discounts each activation': () => {
+    const attacker = withTechniques(profile({ currentHP: 10 }), ['sol', 'luna', 'astra'], 6);
+    attacker.skillList.push(skill('Quickened Pulse', []));
+    const { result } = techniqueCombat(attacker, profile({ group: null, def: 9, hp: 100 }),
+      [{ side: 'attacker', strike: 0, skills: ['sol', 'luna', 'astra'] }]);
+    assert.equal(result.log[0].damage, 24);
+    assert.equal(result.hp.attacker, 22);
+    assert.equal(result.chargeSpent.attacker, 6);
+  },
+  'Attack Techniques apply the correct mitigation and rounded stat bonuses': () => {
+    const expected = { 'sorcery-blade': 13, luna: 12, eclipse: 16, 'dragon-fang': 12,
+      'finesse-blade': 11, ignis: 9, glacies: 9, astra: 14, aether: 12 };
+    for (const [key, damage] of Object.entries(expected)) {
+      const { result } = techniqueCombat(withTechniques(profile(), [key]), profile({ group: null, def: 9, res: 3, hp: 100 }),
+        [{ side: 'attacker', strike: 0, skills: [key] }]);
+      assert.equal(result.log[0].damage, damage, key);
+    }
+    const { result } = techniqueCombat(withTechniques(profile(), ['luna', 'aether']), profile({ group: null, def: 9, hp: 100 }),
+      [{ side: 'attacker', strike: 0, skills: ['luna', 'aether'] }]);
+    assert.equal(result.log[0].damage, 12, 'Luna and Aether describe the same half mitigation, not quarter mitigation');
+  },
+  'Effectiveness Techniques triple Might once, honor shields, and do not affect later strikes': () => {
+    const pairs = { knightkneeler: ['Furred', 'furflaying'], helmsplitter: ['Scaled', 'scalerending'],
+      grounder: ['Winged', 'wingclipping'], 'bane-of-monsters': ['Fiendish', 'fiendslaying'] };
+    for (const [key, [trait, shield]] of Object.entries(pairs)) {
+      const attacker = withTechniques(profile({ spd: 10 }), [key]);
+      const defender = profile({ group: null, def: 9, hp: 100, traits: [trait] });
+      let result = techniqueCombat(attacker, defender, [{ side: 'attacker', strike: 0, skills: [key] }]).result;
+      assert.deepEqual(result.log.map(entry => entry.damage), [19, 7], key);
+      defender.skillList.push(skill('Shield', [`immune:effective:${shield}`]));
+      result = techniqueCombat(attacker, defender, [{ side: 'attacker', strike: 0, skills: [key] }]).result;
+      assert.deepEqual(result.log.map(entry => entry.damage), [7, 7], key);
+    }
+  },
+  'Vengeance uses HP at the strike, including damage from Vantage': () => {
+    const attacker = withTechniques(profile(), ['vengeance']);
+    const defender = profile({ hp: 100, currentHP: 40, atk: 12, def: 9,
+      skillList: [skill('Vantage', ['condition:hp<=50%', 'priority:attackFirst'])] });
+    const { result } = techniqueCombat(attacker, defender, [{ side: 'attacker', strike: 0, skills: ['vengeance'] }]);
+    assert.equal(result.log[0].side, 'defender');
+    assert.equal(result.log[0].damage, 13);
+    assert.equal(result.log[1].damage, 13);
+  },
+  'Misses spend Technique Charge; KO-skipped strikes do not, and Sol heals actual HP damage only': () => {
+    const attacker = withTechniques(profile({ currentHP: 10, spd: 10, tags: ['effect:brave'] }), ['sol', 'luna'], 6);
+    const { result } = techniqueCombat(attacker, profile({ group: null, hp: 1 }),
+      [{ side: 'attacker', strike: 0, skills: ['sol'] }, { side: 'attacker', strike: 3, skills: ['luna'] }]);
+    assert.equal(result.log.length, 1);
+    assert.equal(result.chargeSpent.attacker, 3);
+    assert.equal(result.hp.attacker, 10);
+    const forecast = buildForecast({ attacker: withTechniques(profile(), ['sol'], 3), defender: profile({ group: null }),
+      context: { techniques: [{ side: 'attacker', strike: 0, skills: ['sol'] }] } });
+    const miss = resolveCombat(forecast, { attacker: { hp: 10, maxHp: 30 }, defender: { hp: 30, maxHp: 30 } }, () => 1);
+    assert.equal(miss.log[0].hit, false);
+    assert.equal(miss.chargeSpent.attacker, 3);
+    assert.equal(miss.hp.attacker, 10);
+  },
+  'Sol and Aether healing is reversed by Poison Body and can end the exchange': () => {
+    for (const key of ['sol', 'aether']) {
+      const attacker = withTechniques(profile({ currentHP: 5 }), [key]);
+      const defender = profile({ hp: 100, group: 'bow', skillList: [skill('Poison Body', ['override:enemyLifesteal:reverse'])] });
+      const { result } = techniqueCombat(attacker, defender, [{ side: 'attacker', strike: 0, skills: [key] }]);
+      assert.equal(result.hp.attacker, 0, key);
+      assert.equal(result.log.length, 1, key);
+      assert.equal(result.log[0].healed, -5, key);
+    }
+  },
+  'Technique reservations share Strategy Charge, reject duplicates and stale strikes, and honor Nihil': () => {
+    const attacker = withTechniques(profile(), ['sol'], 3);
+    attacker.skillList.push(skill('Gamble', ['combatArt'], { type: 'strategy' }));
+    const defender = profile();
+    const forecast = buildForecast({ attacker, defender });
+    const choices = [{ side: 'attacker', strike: 0, skills: ['sol'] }];
+    assert.throws(() => validateTechniqueSelections(attacker, defender, forecast, choices, 1), /Not enough Charge/);
+    assert.throws(() => validateTechniqueSelections(attacker, defender, forecast, [{ ...choices[0], skills: ['sol', 'sol'] }]), /different Techniques/);
+    assert.throws(() => validateTechniqueSelections(attacker, defender, forecast, [{ ...choices[0], strike: 4 }]), /strike order/);
+    defender.skillList.push(skill('Nihil', []));
+    assert.deepEqual(availableCombatTechniques(attacker, defender), []);
+    assert.throws(() => validateTechniqueSelections(attacker, defender, forecast, choices), /Nihil/);
+  },
+  'Defenders can use Techniques on counters and follow-ups, without leaking effects between strikes': () => {
+    const defender = withTechniques(profile({ spd: 12, hp: 100 }), ['luna', 'astra'], 6);
+    const { result } = techniqueCombat(profile({ hp: 100, spd: 5, def: 9 }), defender,
+      [{ side: 'defender', strike: 0, skills: ['luna'] }, { side: 'defender', strike: 1, skills: ['astra'] }]);
+    assert.deepEqual(result.log.filter(entry => entry.side === 'defender').map(entry => entry.damage), [12, 14]);
+    assert.equal(result.chargeSpent.defender, 6);
+  },
+  'Cease Conflict validates levels, disarms without rolling and releases later reserved Charge': () => {
+    const attacker = withTechniques(profile({ spd: 10, level: 20, tags: ['status:poisoned'] }), ['cease-conflict', 'sol'], 5);
+    const defender = profile({ level: 10 });
+    const forecast = buildForecast({ attacker, defender,
+      context: { techniques: [{ side: 'attacker', strike: 0, skills: ['cease-conflict'] },
+        { side: 'attacker', strike: 1, skills: ['sol'] }] } });
+    assert.equal(diceNeeded(forecast), 0);
+    const result = resolveCombat(forecast, { attacker: { hp: 30, maxHp: 30 }, defender: { hp: 30, maxHp: 30 } },
+      () => { throw new Error('Cease Conflict must not roll accuracy.'); });
+    assert.equal(result.unequipped, 'defender');
+    assert.equal(result.chargeSpent.attacker, 2);
+    assert.deepEqual(result.postCombat, []);
+    assert.deepEqual(result.hp, { attacker: 30, defender: 30 });
+    defender.level = 21;
+    assert.equal(availableCombatTechniques(attacker, defender).some(option => option.key === 'cease-conflict'), false);
+  },
   'Multiple selected Strategies share the available Charge': () => {
     const attacker = profile({ skillList: [
       skill('Gamble', ['combatArt'], { type: 'strategy' }),

@@ -22,13 +22,20 @@
     <ol class="hol-chat-strikes">
         {{#each strikes}}
         <li class="strike {{this.side}} {{#if this.hit}}is-hit{{else}}is-miss{{/if}} {{#if this.crit}}is-crit{{/if}}">
-            <span class="strike-label">{{this.actorName}} &mdash; {{this.label}}</span>
+            <span class="strike-label">{{this.actorName}} &mdash; {{this.label}}
+                {{#if this.techniques}}<small class="strike-arts">{{#each this.techniques}}{{this}}{{#unless @last}}, {{/unless}}{{/each}} ({{this.chargeSpent}} Charge)</small>{{/if}}
+            </span>
+            {{#if this.combatEnded}}
+            <span class="strike-result">Combat ends; opponent's weapon unequipped.</span>
+            {{else}}
             <span class="strike-roll">
                 {{this.diceText}}{{#if this.modeLabel}} <em>{{this.modeLabel}}</em>{{/if}} &rarr; {{this.total}}
             </span>
             <span class="strike-result">
                 {{#if this.hit}}{{#if this.crit}}CRIT {{/if}}{{this.damage}} dmg{{else}}Miss{{/if}}
+                {{#if this.healed}}<small class="strike-arts">HP change: {{this.healed}}</small>{{/if}}
             </span>
+            {{/if}}
         </li>
         {{/each}}
     </ol>

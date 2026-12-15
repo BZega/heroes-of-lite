@@ -7,9 +7,9 @@ import { weaponTags } from '../refineIndex.ts';
 import { canEquipWeapon } from '../skills.ts';
 import { clearStatusesOnKO, cureStatuses } from '../effects/statuses.ts';
 import { applyTonic, tonicEffectData } from '../effects/buffs.ts';
-import { tokenDistance } from './apply.ts';
 import { phaseRound, phaseState } from './phaseState.ts';
 import { availableWholeAction, halfActionsUsed } from './actionState.ts';
+import { assertRescueAvailable } from './rescueState.ts';
 
 const announce = (token: Token, flavor: string): Promise<ChatMessage> => ChatMessage.create({
   speaker: ChatMessage.getSpeaker({ token: token.document }),
@@ -108,6 +108,7 @@ export function hasTransformationWeapon(actor: Actor): boolean {
 }
 
 export function validateTransform(token: Token): void {
+  assertRescueAvailable(token.document);
   const actor = token.actor;
   if (!actor) throw new Error('The acting token has no unit.');
   const profile = buildUnitProfile(actor, { weaponTags });
@@ -158,30 +159,6 @@ export async function toggleTransform(token: Token): Promise<void> {
   await announce(token, transforming
     ? `transforms. <strong>Gauge ${gauge}</strong>.`
     : 'returns to their untransformed state.');
-}
-
-/** A unit can rescue anyone whose Con is lower than their Aid (rules p.25). */
-export async function rescueTarget(token: Token, targetToken?: Token | null): Promise<void> {
-  if (!targetToken) {
-    ui.notifications?.warn('Target the ally you want to rescue.');
-    return;
-  }
-  if (!token.actor || !targetToken.actor) return;
-
-  const rescuer = buildUnitProfile(token.actor, { weaponTags });
-  const rescuee = buildUnitProfile(targetToken.actor, { weaponTags });
-  const distance = tokenDistance(token, targetToken);
-
-  if (distance > 1) {
-    ui.notifications?.warn(`${targetToken.name} must be adjacent to be rescued.`);
-    return;
-  }
-  if (rescuer.derived.aid <= rescuee.derived.con) {
-    ui.notifications?.warn(`Aid ${rescuer.derived.aid} is not greater than ${targetToken.name}'s Con ${rescuee.derived.con}.`);
-    return;
-  }
-
-  await announce(token, `rescues <strong>${targetToken.name}</strong> (Aid ${rescuer.derived.aid} vs Con ${rescuee.derived.con}). While carrying, this unit takes Disadvantage on attacks and foes take Advantage against them.`);
 }
 
 export async function waitAction(token: Token): Promise<void> {

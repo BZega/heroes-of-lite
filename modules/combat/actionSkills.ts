@@ -7,6 +7,10 @@ import { tokenDistance, tokenDocumentDistance } from './apply.ts';
 import { alliedTypes } from './skillLifecycle.ts';
 import { phaseState, unitPhase } from './phaseState.ts';
 import type { BonusMap } from '../effects/buffs.ts';
+import { isCarried } from './rescueState.ts';
+import { ACTION_MOVEMENTS, applySkillMovement, planActionMovement } from './skillMovement.ts';
+import type { SkillMovementPlan } from './skillMovement.ts';
+import { combatArtCost } from './techniques.ts';
 
 const RALLIES: Record<string, BonusMap> = {
   'rally-offenses': { atk: 3, hit: 1 },
@@ -15,7 +19,7 @@ const RALLIES: Record<string, BonusMap> = {
   'rally-movement': { mov: 1 }
 };
 
-function skillKey(item: Item): string {
+export function skillKey(item: Item): string {
   return String(item.flags?.[SYSTEM_ID]?.['skillKey'] ?? item.flags?.[SYSTEM_ID]?.['sourceId']
     ?? item.name.toLowerCase().replace(/\s+/g, '-')).replace(/^skill\./, '');
 }
@@ -25,8 +29,7 @@ export function actionSkillCharge(actor: Actor, skill: Item): number {
   const base = key === 'bliss' ? 1 : key === 'alert-stance' ? 3
     : key === 'dark-spikes' || key === 'gm.upheaval' ? 4 : 0;
   const profile = buildUnitProfile(actor, { weaponTags });
-  return base >= 3 && profile.skillList.some(entry => entry.key === 'quickened-pulse' && entry.type === 'passive')
-    ? base - 1 : base;
+  return combatArtCost(profile, base);
 }
 
 export function supportedActionSkills(actor: Actor): { id: string; name: string; rally: boolean; target: boolean; cost: number }[] {
@@ -34,10 +37,10 @@ export function supportedActionSkills(actor: Actor): { id: string; name: string;
     .map((id: string) => actor.items.get(id))
     .filter((item: Item | undefined): item is Item => !!item && item.type === 'skill' && item.system.type === 'action')
     .filter((item: Item) => Object.hasOwn(RALLIES, skillKey(item))
-      || ['bliss', 'alert-stance', 'dark-spikes', 'gm.upheaval', 'gm.self-destruct'].includes(skillKey(item)))
+      || ['bliss', 'alert-stance', 'dark-spikes', 'gm.upheaval', 'gm.self-destruct', ...ACTION_MOVEMENTS].includes(skillKey(item)))
     .map((item: Item) => ({
       id: item.id, name: item.name, rally: Object.hasOwn(RALLIES, skillKey(item)),
-      target: Object.hasOwn(RALLIES, skillKey(item)) || skillKey(item) === 'bliss',
+      target: Object.hasOwn(RALLIES, skillKey(item)) || skillKey(item) === 'bliss' || ACTION_MOVEMENTS.some(key => key === skillKey(item)),
       cost: actionSkillCharge(actor, item)
     }));
 }
@@ -52,6 +55,7 @@ export interface ActionSkillPlan {
   damageTargets: Actor[];
   sourceToken: TokenDocument;
   selfDestructDamage: number;
+  movement?: SkillMovementPlan;
 }
 
 /** Validate every choice against the active GM's current documents before spending. */
@@ -74,12 +78,14 @@ export function validateActionSkills(token: Token, target: Token | null, ids: st
   if ((key === 'gm.upheaval' || key === 'gm.self-destruct') && !requester.isGM) {
     throw new Error('This is a GM-only skill.');
   }
-  const needsTarget = Object.hasOwn(RALLIES, key) || key === 'bliss';
+  const movement = ACTION_MOVEMENTS.some(value => value === key);
+  const needsTarget = Object.hasOwn(RALLIES, key) || key === 'bliss' || movement;
   let targetActor = actor;
   if (needsTarget) {
     if (!target?.actor || target.actor.type !== 'unit' || target.actor.uuid === actor.uuid) {
       throw new Error('Target a different adjacent ally.');
     }
+    if (isCarried(target.document)) throw new Error('A carried unit is not on the battlefield.');
     if (!requester.isGM && !Array.from(requester.targets).some(entry => entry.id === target.id)) {
       throw new Error('Target the ally before using the action skill.');
     }
@@ -103,7 +109,7 @@ export function validateActionSkills(token: Token, target: Token | null, ids: st
     if (!sourcePhase) throw new Error('The acting unit must be in this encounter.');
     const seen = new Set<string>(key === 'gm.self-destruct' ? [actor.uuid] : []);
     for (const document of scene.tokens) {
-      if (document.actor?.type !== 'unit') continue;
+      if (document.actor?.type !== 'unit' || isCarried(document)) continue;
       if (document.uuid === token.document.uuid) continue;
       if (key !== 'gm.self-destruct') {
         const targetPhase = unitPhase(combat, document);
@@ -121,6 +127,7 @@ export function validateActionSkills(token: Token, target: Token | null, ids: st
   const charge = actionSkillCharge(actor, skills[0]!);
   if (profile.derived.charge < charge) throw new Error('Not enough Charge to use this skill.');
   return { actor, target: targetActor, skills, charge, damageTargets,
+    ...(movement ? { movement: planActionMovement(token.document, target!.document, key) } : {}),
     sourceToken: token.document, selfDestructDamage: Math.max(0, profile.totals.atk),
     encounterId: combat.id, phaseOwner: phase.types[phase.index]! };
 }
@@ -128,7 +135,9 @@ export function validateActionSkills(token: Token, target: Token | null, ids: st
 export async function applyActionSkills(plan: ActionSkillPlan): Promise<void> {
   const { actor, target, skills, charge, damageTargets, sourceToken, selfDestructDamage, encounterId, phaseOwner } = plan;
   const key = skillKey(skills[0]!);
-  if (key === 'bliss') {
+  if (plan.movement) {
+    await applySkillMovement(sourceToken, plan.movement);
+  } else if (key === 'bliss') {
     const transferred = Number(actor.system.charge) - charge;
     await target.update({ 'system.charge': Number(target.system.charge) + transferred });
     await actor.update({ 'system.charge': 0 });

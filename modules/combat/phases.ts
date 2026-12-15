@@ -6,6 +6,7 @@ import { phaseState } from './phaseState.ts';
 import { withTurnLock } from './turnLock.ts';
 import { onPhaseEnd, onPhaseStart } from './skillLifecycle.ts';
 import type { PhaseState } from './phaseState.ts';
+import { isCarried } from './rescueState.ts';
 
 function requireGM(combat: Combat | null): asserts combat is Combat {
   if (!game.users.activeGM?.isSelf) throw new Error('Only the active GM can manage phases.');
@@ -96,7 +97,8 @@ async function advanceUnitPhaseLocked(combat: Combat): Promise<void> {
     throw new Error('Clear phase-owned statuses before starting custom phases, then reapply them after the first phase begins.');
   }
 
-  const occupied = new Set(actorTypes.values());
+  const occupied = new Set(combatants.filter(entry => !isCarried(entry.token!)).map(entry => state.assignments[entry.id]!));
+  if (!occupied.size) throw new Error('No units are currently on the battlefield.');
   let index = state.index;
   let round = state.index < 0 ? 1 : state.round;
   do {
@@ -106,7 +108,8 @@ async function advanceUnitPhaseLocked(combat: Combat): Promise<void> {
   const next: PhaseState = { ...state, index, round, activationRequired: true };
   const type = state.types[index]!;
   const members = Array.from(actors.entries())
-    .filter(([id]) => actorTypes.get(id) === type).map(([, actor]) => actor);
+    .filter(([id]) => actorTypes.get(id) === type && combatants.some(entry =>
+      entry.actor?.uuid === id && !isCarried(entry.token!))).map(([, actor]) => actor);
   const notes = new Map<string, { entries: string[]; hidden: boolean }>();
   const isHidden = (actor: Actor): boolean => combatants.some(entry =>
     entry.actor?.uuid === actor.uuid && (entry.hidden || entry.token?.hidden));

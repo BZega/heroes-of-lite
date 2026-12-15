@@ -81,6 +81,68 @@ const weapon = (id, might, weaponGroup = 'sword') => ({
   id, type: 'weapon', system: { might, weaponGroup }
 });
 
+async function withTechniqueEncounter(run) {
+  const previous = { game: globalThis.game, canvas: globalThis.canvas, hooks: globalThis.Hooks,
+    chat: globalThis.ChatMessage, roll: globalThis.Roll, config: globalThis.CONFIG, ui: globalThis.ui,
+    handlebars: foundry.applications.handlebars };
+  const seeds = JSON.parse(await readFile(new URL('../data/seed/skills.json', import.meta.url), 'utf8'));
+  const arts = ['sol', 'luna', 'astra', 'cease-conflict'].map(key => {
+    const seed = seeds.find(seed => seed.id === `skill.${key}`);
+    return { id: key, name: seed.name, type: 'skill', system: seed, flags: { 'heroes-of-lite': { sourceId: seed.id } } };
+  });
+  const actor = (id, speed) => {
+    const actor = sheetFor({ level: 25, charge: 6, skills: arts.map(art => art.id), weaponProficiency: 'sword',
+      stats: { hp: 100, atk: 3, spd: speed, dex: 3, def: 3, res: 3, luck: 3 },
+      resources: { hp: { value: id === 'hero' ? 10 : 100 } },
+      inventory: { equipped: 'w', weapons: ['w'], items: [] }
+    }, [weapon('w', 6), ...arts]).document;
+    Object.assign(actor, { id, uuid: `Actor.${id}`, name: id, isOwner: id === 'hero',
+      testUserPermission: user => user.isGM || user.id === id,
+      async update(changes) {
+        for (const [path, value] of Object.entries(changes)) {
+          const keys = path.split('.');
+          let node = this;
+          for (const key of keys.slice(0, -1)) node = node[key] ??= {};
+          node[keys.at(-1)] = structuredClone(value);
+        }
+      } });
+    return actor;
+  };
+  const hero = actor('hero', 8), foe = actor('foe', 3);
+  const scene = { id: 'techniques', grid: { size: 100 }, tokens: [] };
+  const token = (actor, x) => ({ id: actor.id, name: actor.name, actor, scene,
+    document: { id: actor.id, uuid: `Scene.techniques.Token.${actor.id}`, actor, parent: scene,
+      x, y: 0, width: 1, height: 1, flags: {}, texture: {} } });
+  const attacker = token(hero, 0), defender = token(foe, 100);
+  scene.tokens.push(attacker.document, defender.document);
+  const owner = { id: 'hero', isGM: false, targets: new Set([defender]) };
+  const gm = { id: 'gm', isGM: true, isSelf: true };
+  const handlers = new Map(), messages = [], warnings = [];
+  globalThis.game = { ...previous.game, combat: null, user: owner, users: { activeGM: gm, get: id => id === owner.id ? owner : gm } };
+  globalThis.canvas = { scene, grid: scene.grid, tokens: { placeables: [attacker, defender] } };
+  globalThis.Hooks = { on: (name, handler) => { handlers.set(name, handler); return 1; }, off() {} };
+  globalThis.ui = { notifications: { warn: text => warnings.push(text), error: text => warnings.push(text) } };
+  globalThis.CONFIG = { sounds: { dice: 'dice' } };
+  globalThis.Roll = class {
+    constructor(formula) { this.count = Number.parseInt(formula, 10); }
+    async evaluate() { this.dice = [{ results: Array.from({ length: this.count }, () => ({ result: 10 })) }]; return this; }
+  };
+  globalThis.ChatMessage = { getSpeaker: () => ({}), async create(data) {
+    let finish;
+    const message = { ...data, completed: new Promise(resolve => { finish = resolve; }),
+      async delete() { finish('deleted'); }, async update(changes) { Object.assign(this, changes); finish('failed'); } };
+    messages.push(message);
+    return message;
+  } };
+  foundry.applications.handlebars = { renderTemplate: async () => 'combat result' };
+  try { await run({ hero, foe, attacker, defender, owner, gm, messages, handlers, warnings }); }
+  finally {
+    globalThis.game = previous.game; globalThis.canvas = previous.canvas; globalThis.Hooks = previous.hooks;
+    globalThis.ChatMessage = previous.chat; globalThis.Roll = previous.roll; globalThis.CONFIG = previous.config;
+    globalThis.ui = previous.ui; foundry.applications.handlebars = previous.handlebars;
+  }
+}
+
 async function withSeedRefines(run) {
   const { buildRefineIndex } = await import('../modules/refineIndex.ts');
   const previous = { items: game.items, packs: game.packs };
@@ -387,7 +449,7 @@ const tests = {
       const choice = new EventTarget();
       choice.dataset = { strategy: 'gamble' };
       choice.checked = true;
-      forecast.element = { querySelector: () => null, querySelectorAll: () => [choice] };
+      forecast.element = { querySelector: () => null, querySelectorAll: selector => selector === 'input[data-strategy]' ? [choice] : [] };
       forecast.render = async () => forecast;
       forecast.close = async () => {};
       try {
@@ -422,6 +484,90 @@ const tests = {
     }
   },
 
+  'Technique dropdowns reserve and release Charge locally, stack per strike, and save actual costs through GM authority': async () => withTechniqueEncounter(async f => {
+    const { default: HolCombatForecast } = await import('../modules/combat/forecast.ts');
+    const { registerCombatAuthority } = await import('../modules/combat/authority.ts');
+    const forecast = new HolCombatForecast(f.attacker, f.defender);
+    forecast.render = async () => forecast;
+    forecast.close = async () => {};
+    const choose = (strike, slot, value) => {
+      const select = new EventTarget();
+      select.dataset = { techniqueSide: 'attacker', techniqueStrike: String(strike), techniqueSlot: String(slot) };
+      select.value = value;
+      forecast.element = { querySelector: () => null, querySelectorAll: selector => selector === 'select[data-technique-side]' ? [select] : [] };
+      forecast._onRender({}, {});
+      select.dispatchEvent(new Event('change'));
+    };
+    choose(0, 0, 'sol');
+    let context = await forecast._prepareContext();
+    assert.deepEqual(context.chargePools.map(pool => pool.remaining), [3, 6]);
+    assert.equal(f.hero.system.charge, 6);
+    assert.equal(context.techniqueStrikes.find(row => row.side === 'defender').canEdit, false);
+    choose(0, 1, 'luna');
+    assert.equal((await forecast._prepareContext()).chargePools[0].remaining, 0);
+    choose(1, 0, 'astra');
+    assert.match(f.warnings.at(-1), /Not enough Charge/);
+    choose(0, 0, '');
+    assert.equal((await forecast._prepareContext()).chargePools[0].remaining, 3);
+    choose(0, 0, '');
+    assert.equal((await forecast._prepareContext()).chargePools[0].remaining, 6);
+    await HolCombatForecast._onCancel.call(forecast);
+    assert.equal(f.hero.system.charge, 6);
+    choose(0, 0, 'sol');
+    choose(1, 0, 'luna');
+    registerCombatAuthority();
+    await HolCombatForecast._onFight.call(forecast);
+    const request = f.messages[0];
+    assert.deepEqual(request.flags['heroes-of-lite'].combatRequest.techniques, [
+      { side: 'attacker', strike: 0, skills: ['sol'] }, { side: 'attacker', strike: 1, skills: ['luna'] }
+    ]);
+    assert.equal(f.hero.system.charge, 6);
+    f.handlers.get('createChatMessage')(request, {}, f.owner.id);
+    assert.equal(await request.completed, 'deleted');
+    assert.equal(f.hero.system.charge, 1, '6 initial - 6 actual Technique cost + 1 earned');
+    assert.equal(f.foe.system.charge, 7);
+  }),
+  'Live Charge or strike-order changes block stale Technique plans until selections are cleared': async () => withTechniqueEncounter(async f => {
+    const { default: HolCombatForecast } = await import('../modules/combat/forecast.ts');
+    const forecast = new HolCombatForecast(f.attacker, f.defender);
+    forecast._techniques = [{ side: 'attacker', strike: 1, skills: ['sol'] }];
+    f.hero.system.charge = 2;
+    let context = await forecast._prepareContext();
+    assert.match(context.selectionError, /Not enough Charge/);
+    assert.equal(context.chargePools[0].remaining, 0);
+    assert.equal(context.outOfRange, true);
+    await HolCombatForecast._onFight.call(forecast);
+    assert.equal(f.messages.length, 0);
+    f.hero.system.charge = 6; f.hero.system.stats.spd = 3;
+    context = await forecast._prepareContext();
+    assert.match(context.selectionError, /strike order/);
+    forecast.render = async () => forecast;
+    HolCombatForecast._onResetArts.call(forecast);
+    assert.equal((await forecast._prepareContext()).selectionError, '');
+  }),
+  'The GM revalidates Technique ownership and funds, releases KO-skipped costs, and applies Cease Conflict disarming': async () => withTechniqueEncounter(async f => {
+    const { resolveAuthoritativeCombat } = await import('../modules/combat/authority.ts');
+    const choices = [{ side: 'defender', strike: 0, skills: ['sol'] }];
+    await assert.rejects(resolveAuthoritativeCombat(f.attacker, f.defender, f.owner, [], choices), /defender's owner/);
+    assert.equal(f.hero.system.charge, 6);
+    f.hero.system.charge = 2;
+    await assert.rejects(resolveAuthoritativeCombat(f.attacker, f.defender, f.gm, [],
+      [{ side: 'attacker', strike: 0, skills: ['sol'] }]), /Not enough Charge/);
+    assert.equal(f.foe.system.resources.hp.value, 100);
+    f.hero.system.charge = 6;
+    f.foe.system.resources.hp.value = 1;
+    await resolveAuthoritativeCombat(f.attacker, f.defender, f.owner, [],
+      [{ side: 'attacker', strike: 0, skills: ['sol'] }, { side: 'attacker', strike: 1, skills: ['luna'] }]);
+    assert.equal(f.hero.system.charge, 4);
+    f.foe.system.resources.hp.value = 100;
+    await resolveAuthoritativeCombat(f.attacker, f.defender, f.gm, [], choices);
+    assert.equal(f.foe.system.charge, 5, '7 after previous combat - 3 Technique + 1 earned');
+    f.hero.system.charge = 6;
+    await resolveAuthoritativeCombat(f.attacker, f.defender, f.gm, [],
+      [{ side: 'attacker', strike: 0, skills: ['cease-conflict'] }]);
+    assert.equal(f.foe.system.inventory.equipped, '');
+    assert.equal(f.hero.system.charge, 5);
+  }),
   'Clicking a sheet attack button invokes the attack handler once after rerenders': () => {
     const sheet = sheetFor({});
     const button = new EventTarget();
@@ -510,7 +656,7 @@ const tests = {
       actor.effects.push(...data.map(effect => ({ id: 'tonic-effect', disabled: false, ...effect })));
     };
     const scene = { id: 'map' };
-    const token = { id: 'hero', name: 'Hero', actor, document: { uuid: 'Scene.map.Token.hero', parent: scene } };
+    const token = { id: 'hero', name: 'Hero', actor, document: { uuid: 'Scene.map.Token.hero', actor, parent: scene } };
     const entry = { id: 'c1', actor, token: token.document, flags: {},
       update: updateCombatantFlags,
       async setFlag(scope, key, value) { this.flags[scope] ??= {}; this.flags[scope][key] = structuredClone(value); } };
@@ -668,7 +814,7 @@ const tests = {
     const { default: HolActionMenu } = await import('../modules/combat/actionMenu.ts');
     const actor = sheetFor({}).document;
     actor.uuid = 'Actor.hero'; actor.isOwner = true;
-    const token = { id: 'hero', name: 'Hero', actor, document: { uuid: 'Token.hero' } };
+    const token = { id: 'hero', name: 'Hero', actor, document: { uuid: 'Token.hero', actor } };
     const entry = { id: 'c1', actor, token: token.document, flags: {} };
     const phases = { types: ['Player'], assignments: { c1: 'Player' }, index: 0, round: 1, activationRequired: true };
     const combat = { combatants: [entry], flags: { 'heroes-of-lite': { phases } } };
@@ -1125,7 +1271,7 @@ const tests = {
     };
     const scene = { id: 'map' };
     const token = { id: 'shifter', name: 'Shifter', actor: shifter,
-      document: { uuid: 'Scene.map.Token.shifter', parent: scene } };
+      document: { uuid: 'Scene.map.Token.shifter', actor: shifter, parent: scene } };
     const entry = { id: 'c1', actor: shifter, token: token.document, flags: {},
       update: updateCombatantFlags,
       async setFlag(scope, key, value) { this.flags[scope] ??= {}; this.flags[scope][key] = structuredClone(value); } };

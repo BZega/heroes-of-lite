@@ -101,10 +101,43 @@
         <div class="forecast-strategies">
             <label>Strategies ({{charge}} Charge)</label>
             {{#each strategies}}
-            <label><input type="checkbox" data-strategy="{{this.key}}" {{#if this.selected}}checked{{/if}}> {{this.name}} ({{this.cost}} Charge)</label>
+            <label><input type="checkbox" data-strategy="{{this.key}}" {{#if this.selected}}checked{{/if}} {{#if this.disabled}}disabled{{/if}}> {{this.name}}{{#if this.cost}} ({{this.cost}} Charge){{/if}}</label>
             {{/each}}
+            <small>Declare movement Strategies here; resolve them in any order in Skills after combat.</small>
         </div>
         {{/if}}
+        {{#if showTechniques}}
+        <section class="forecast-techniques" aria-label="Per-strike Combat Arts">
+            <strong>Techniques &middot; per strike</strong>
+            <div class="forecast-charge-pools">
+                {{#each chargePools}}
+                <label>{{this.name}}: <b>{{this.remaining}} / {{this.current}} Charge</b> ({{this.reserved}} reserved)
+                    <meter min="0" max="{{this.maximum}}" value="{{this.remaining}}" aria-label="{{this.name}} available Charge"></meter>
+                </label>
+                {{/each}}
+            </div>
+            {{#each techniqueStrikes}}
+            <div class="forecast-technique-row order-{{this.side}}">
+                <span><b>{{this.name}} &middot; {{this.label}} {{this.number}}</b>
+                    <small>{{#if this.endsCombat}}Ends combat; unequips opponent{{else}}{{this.damage}} dmg &middot; {{this.hitChance}} hit{{/if}}</small>
+                </span>
+                <div class="forecast-technique-choices">
+                    {{#if this.canEdit}}
+                    {{#each this.slots}}
+                    <select data-technique-side="{{this.side}}" data-technique-strike="{{this.strike}}" data-technique-slot="{{this.slot}}" aria-label="{{../name}} {{../label}} {{../number}} Technique">
+                        {{#each this.options}}<option value="{{this.key}}" {{#if this.selected}}selected{{/if}} {{#if this.disabled}}disabled{{/if}}>{{this.name}}{{#if this.key}} ({{this.cost}} Charge){{/if}}</option>{{/each}}
+                    </select>
+                    {{else}}<small>No affordable Technique</small>{{/each}}
+                    {{else}}<small>Defender owner / GM controls these Techniques</small>{{/if}}
+                </div>
+            </div>
+            {{/each}}
+            <small>Stack different Techniques before each strike. Reservations do not change the sheet until combat resolves.
+                Misses spend Charge; attacks skipped by a KO do not. Damage previews use current HP.</small>
+        </section>
+        {{/if}}
+        {{#if selectionError}}<p class="action-notice">{{selectionError}}</p>
+        <button type="button" class="hol-button" data-action="resetArts">Clear Combat Art selections</button>{{/if}}
         <p class="hol-hint">{{rangeHint}}</p>
         <div class="forecast-buttons">
             <button type="button" class="hol-button" data-action="cancel">Cancel</button>

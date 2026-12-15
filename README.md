@@ -88,8 +88,52 @@ Use Item — one button per consumable in your inventory, showing remaining uses
 Action Skills — equipped Rally skills, Bliss, Alert Stance, Dark Spikes, and GM
 Upheaval and Self-Destruct are available during configured phases. When using a
 Rally, choose any additional Rally skills to apply to the same adjacent ally.
+Movement skills — equip Shove, Smite, Reposition, Draw Back or Pivot, target an
+adjacent ally, then select **Skills → Use**. The tokens actually move; this spends
+the user's whole action, not either unit's movement budget. Smite pushes two
+spaces, or one if only its second space is blocked. Illegal placements spend
+no action. Movement respects occupied spaces, walls, scene bounds, and the moved
+unit's terrain restrictions, and refreshes terrain after placement.
+
+Declare Hit and Run, Lunge, Knock Back and Drag Back in the attack forecast
+**before combat**. Afterward, use **Skills → Resolve** in any order, once per
+declared Strategy, even after the whole action is spent. Choose a direction when
+needed. Skip remaining Strategies, move normally/Canter, or Wait to close this
+window. These Strategies cost no Charge; Nihil prevents them. Stalwart Guard
+blocks enemy-caused displacement, not allied repositioning or the opponent's own
+Hit and Run.
+
+Escape Route and Wings of Mercy offer **Skills → Move** during configured
+encounters: target an ally and choose a free adjacent destination. Escape Route
+requires the user at half HP or less; Wings of Mercy requires that of the ally.
+Eligible Infantry/Armor also see a borrowed Guidance option when within an
+allied provider's current Movement range; target that provider. These teleports
+consume all remaining normal Movement without spending an action. They bypass
+intervening obstacles, but never occupied, off-map or impassable landing spaces.
+
 Transform / Untransform — shifters only.
-Rescue — legacy announcement only; resolve manually in configured phases.
+Rescue — pick up an adjacent unit with Con strictly lower than the rescuer's Aid
+(whole action). A unit can carry only one other unit; nested rescues are rejected.
+Take — target an adjacent allied carrier to transfer their passenger to your unit
+(half action, checked against your unit's Aid).
+Drop — while carrying, choose a free, passable adjacent space in the placement
+dialog (whole action). Drop respects occupied spaces, walls and scene boundaries.
+Carried units are hidden on the map and removed from the visible tracker, cannot
+move or act, cannot be targeted by combat/staff/area effects, and do not provide
+positional supports or phase-start auras. Their encounter record, phase assignment
+and native ordering are preserved rather than deleted. Dropping restores the
+token and tracker row, marks the unit Done for the current round, and permits
+activation again on the following round. Pre-existing hidden tokens stay hidden.
+Carrying gives Disadvantage on the carrier's attacks and Advantage to attacks
+against them, with normal cancellation of Advantage and Disadvantage. Savior
+waives these penalties; Shining Armor waives them while the passenger has at most
+one-quarter HP. Defender's +2 Def/Res and Deliverer's +2 Movement apply while carrying.
+Rescue/Drop still allow Canter before selecting Wait.
+If the carrier reaches 0 HP (including manual HP edits), the active GM automatically
+drops their passenger into a free adjacent space without spending movement or an
+action. If none exists, the passenger is placed on the fallen carrier's space and
+the GM receives a warning. Rescue, Take and Drop are validated by the active GM,
+and only the actual unit outcomes remain in chat.
 Wait — ends the activated unit's turn in a configured phase, even after its
 actions are spent. The GM advances the phase manually using `/hol next`.
 Open Sheet.
@@ -108,6 +152,37 @@ Other half actions still require manual tracking.
 
 Choose any equipped Gamble or Deep Bite Strategies in the forecast before
 attacking; their combined Charge is spent by the GM when combat begins.
+Attack Techniques are selected **per individual strike**, not for the whole
+exchange (rules, Skills / Combat Arts). The forecast lists every Brave,
+follow-up and counter strike with its own dropdowns. Select a Technique to
+reserve its Charge; select None to release it. Another dropdown appears when
+you can afford to stack a different Technique on the same strike. Each
+Technique can be selected once on a given strike and reused on later strikes.
+The two Charge meters include all Technique reservations and the initiator's
+Strategy costs. Previewing or cancelling never spends Charge on the sheet.
+
+Automated attack Techniques: Sorcery Blade, Knightkneeler, Helmsplitter, Grounder,
+Bane of Monsters, Astra, Sol, Luna, Dragon Fang, Finesse Blade, Ignis, Glacies,
+Vengeance, Eclipse, Aether, and Cease Conflict. Staff support Techniques such as
+Revitalize and Heavenly Light are not ordinary attack choices. Nihil prevents
+Techniques; Quickened Pulse discounts each eligible activation. Fractional
+bonuses and mitigation round down. Stat/missing-HP bonuses enter strike damage
+before critical multiplication; Astra doubles the resulting damage. Luna and
+Aether both specify half mitigation, so combining them does not quarter it.
+Vengeance uses the user's HP when its strike occurs; Sol/Aether heal half the
+HP damage actually inflicted, with Poison Body reversing their healing.
+
+The sheet is updated only when the GM resolves combat: each strike that occurs
+spends its selected Charge even on a miss; strikes skipped because of a KO
+release their reservations. Normal earned post-combat Charge is then added.
+Defender Techniques require ownership of that unit, and the GM can configure
+both sides in a forecast; players cannot spend another unit's Charge.
+Cease Conflict requires an equal-or-lower-level foe, is selected alone on its
+strike, immediately unequips the foe and ends the exchange without an accuracy
+roll. Remaining reserved Techniques are not charged. If live data changes make
+a plan invalid, Attack is disabled with an explanation and a Clear selections
+button.
+
 Click Attack to request the exchange. The active GM must be connected and viewing
 the combat scene; their client checks the attacking unit's ownership, recomputes
 the forecast, rolls the exchange, applies the results, and posts a combat card.
@@ -140,7 +215,7 @@ can apply Poison and their other debilitating refines together on a qualifying
 hit. Cheap, Close, and Sealed cannot be removed or replaced through the weapon sheet.
 
 Still manual: choosing where to move tokens, choosing Combat Arts during
-combat, unsupported action skills, rescue positioning, and anything narrative.
+combat, unsupported action skills, and anything narrative.
 
 Phase bookkeeping
 Create an encounter and add its units, then use the combat tracker:
@@ -163,8 +238,8 @@ The active GM must be connected and viewing the encounter's scene to process
 activation and actions. Phases use the system's own turn counter, not Foundry's
 initiative order. In an existing configured encounter, unit activation starts
 when the GM next advances the phase. The commands `/hol phases`, `/hol assign`,
-and `/hol next` remain available. Token movement is not yet locked to the
-active unit or tracked against its movement allowance; enforce it manually.
+and `/hol next` remain available. Movement and Rescue/Drop/Take are checked
+against the active unit and its available movement/actions.
 
 Existing phase-owned statuses must be cleared before starting custom phases
 and reapplied after the first phase starts. If a phase is interrupted, check

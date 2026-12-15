@@ -5,6 +5,7 @@ import { buildUnitProfile } from '../rules.ts';
 import { tokenDocumentDistance } from './apply.ts';
 import { availableWholeAction } from './actionState.ts';
 import { applyMutualDisables, evaluateSkills } from './skillEffects.ts';
+import { isCarried } from './rescueState.ts';
 import type {
   CombatContext, CombatForecast, CombatLogEntry, CombatSide, ForecastSide,
   PostCombatEntry, SkillModifiers, StatusKey, UnitProfile
@@ -66,9 +67,11 @@ export function onBeforeStrike(profile: ForecastSide, rng: () => number): {
 }
 
 /** Apply existing strike and defensive modifiers before HP is reduced. */
-export function onIncomingDamage(profile: ForecastSide, foe: ForecastSide, targetHp: number, crit: boolean): number {
+export function onIncomingDamage(profile: ForecastSide, foe: ForecastSide, targetHp: number, crit: boolean, sourceHp = 0, sourceMaxHp = 0): number {
   const multiplier = crit && !profile.critNegatedByFoe ? profile.critMultiplier : 1;
-  let damage = profile.halvesRemainingHP ? Math.max(0, Math.floor(targetHp / 2)) : profile.damage * multiplier;
+  const bonus = profile.vengeance ? Math.floor(Math.max(0, sourceMaxHp - sourceHp) / 2) : 0;
+  let damage = (profile.halvesRemainingHP ? Math.max(0, Math.floor(targetHp / 2)) : (profile.damage + bonus) * multiplier)
+    * (profile.techniqueMultiplier ?? 1);
   const floor = foe.mods?.minDamage ?? 0;
   if (floor) damage = Math.max(floor, damage);
   if (profile.tags.has('limit:noLethal')) damage = Math.min(damage, Math.max(0, targetHp - 1));
@@ -96,6 +99,7 @@ export function onAfterCombat(
     const foe: CombatSide = side === 'attacker' ? 'defender' : 'attacker';
     const profile = forecast[side];
     if (!profile.canAct) continue;
+    if (log.some(entry => entry.combatEnded) && !log.some(entry => entry.side === side && !entry.combatEnded)) continue;
 
     if (profile.postCombatDamage && hp[foe] > 0) {
       hp[foe] = Math.max(0, hp[foe] - profile.postCombatDamage);
@@ -146,7 +150,7 @@ export async function onPhaseStart(
 ): Promise<{ actor: Actor; source: Actor; text: string }[]> {
   const units: PhaseUnit[] = [];
   for (const entry of combat.combatants) {
-    if (entry.actor?.type !== 'unit' || !entry.token) continue;
+    if (entry.actor?.type !== 'unit' || !entry.token || isCarried(entry.token)) continue;
     const assigned = assignments[entry.id];
     if (!assigned) throw new Error('Assign every unit in the encounter to a unit type first.');
     units.push({ actor: entry.actor, token: entry.token, type: assigned });

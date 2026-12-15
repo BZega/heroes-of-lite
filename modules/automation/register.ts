@@ -12,6 +12,7 @@ import { clearPhaseSkillBuffs, clearTonics } from '../effects/buffs.ts';
 import { inferWeaponGroup, MAGICAL_WEAPON_GROUPS } from '../data/common.ts';
 import { createTerrainTile, promptTerrainTile, promptRegionTerrain, reportMovement, syncSceneTerrain } from './terrain.ts';
 import { phaseState } from '../combat/phaseState.ts';
+import { isCarried } from '../combat/rescueState.ts';
 import {
   advanceUnitPhase, assignUnitType, configureUnitTypes, promptAssignUnitType,
   promptUnitTypes, resumeUnitPhases
@@ -245,7 +246,7 @@ export function registerTurnAutomation() {
     if ((phaseState(combat)?.index ?? -1) >= 0) return;
     const combatant = combat.combatants.get(current?.combatantId);
     const actor = combatant?.actor;
-    if (actor?.type !== 'unit') return;
+    if (actor?.type !== 'unit' || (combatant?.token && isCarried(combatant.token))) return;
 
     const previousDisposition = combat.combatants.get(previous?.combatantId)?.token?.disposition ?? null;
     const disposition = combatant.token?.disposition ?? null;

@@ -8,6 +8,8 @@ import { accuracyMode } from './engine.ts';
 import { unitPhase } from './phaseState.ts';
 import { alliedTypes } from './skillLifecycle.ts';
 import type { UnitProfile } from '../../types/hol.ts';
+import { isCarried } from './rescueState.ts';
+import { rescueCombatContext } from './rescue.ts';
 
 type StaffEffectKey = 'heal' | 'restore' | 'berserk' | 'broken' | 'shocked' | 'silenced';
 interface StaffEffect {
@@ -50,6 +52,7 @@ interface StaffPlan {
 }
 
 export function validateStaffEffect(token: Token, target: Token, key: string, requester: GameUser): StaffPlan {
+  if (isCarried(token.document) || isCarried(target.document)) throw new Error('A carried unit is not on the battlefield.');
   const actor = token.actor;
   const targetActor = target.actor;
   if (!actor || !targetActor || targetActor.type !== 'unit' || actor.uuid === targetActor.uuid) {
@@ -119,7 +122,10 @@ export async function applyStaffEffect(plan: StaffPlan): Promise<void> {
     const cured = await cureStatuses(targetActor);
     result = cured.length ? `cures ${cured.join(', ')}` : 'cures no statuses';
   } else {
-    const mode = accuracyMode(profile.derived.hit, targetProfile.derived.avoid);
+    const rescue = rescueCombatContext(token.document, target.document);
+    const mode = accuracyMode(profile.derived.hit, targetProfile.derived.avoid, {
+      forceAdvantage: !!rescue.defenderRescuePenalty, forceDisadvantage: !!rescue.attackerRescuePenalty
+    });
     const pool = await rollDicePool(mode === 'normal' ? 1 : 2);
     roll = pool.roll;
     const dice = [pool.next()];

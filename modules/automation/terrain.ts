@@ -3,6 +3,7 @@ import { TERRAIN, terrainChoices, buildUnitProfile, movementReport } from '../ru
 import { weaponTags } from '../refineIndex.ts';
 import { applyStatus } from '../effects/statuses.ts';
 import { unitPhase } from '../combat/phaseState.ts';
+import { isCarried } from '../combat/rescueState.ts';
 
 const FLAG = 'terrain';
 
@@ -71,7 +72,7 @@ export function terrainForToken(token: TokenDocument): string {
 
 export async function syncTokenTerrain(token: TokenDocument): Promise<void> {
   const actor = token.actor;
-  if (actor?.type !== 'unit') return;
+  if (actor?.type !== 'unit' || isCarried(token)) return;
   const key = terrainForToken(token);
   if (actor.system.terrain !== key) await actor.update({ 'system.terrain': key });
   const terrain = TERRAIN[key]!;

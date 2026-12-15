@@ -18,7 +18,23 @@ export type DamageType = 'physical' | 'magical';
 export type SupportRank = 'C' | 'B' | 'A' | 'S';
 export type StatusKey = 'poisoned' | 'silenced' | 'berserk' | 'broken' | 'shocked' | 'injured';
 export type SkillType = 'technique' | 'action' | 'strategy' | 'reflex' | 'passive';
+export type CombatStrategy = 'gamble' | 'deep-bite' | 'hit-and-run' | 'lunge' | 'knock-back' | 'drag-back';
 export type CombatSide = 'attacker' | 'defender';
+export type CombatTechnique = 'sorcery-blade' | 'cease-conflict' | 'knightkneeler' | 'helmsplitter'
+  | 'grounder' | 'bane-of-monsters' | 'astra' | 'sol' | 'luna' | 'dragon-fang' | 'finesse-blade'
+  | 'ignis' | 'glacies' | 'vengeance' | 'eclipse' | 'aether';
+
+export interface TechniqueOption {
+  key: CombatTechnique;
+  name: string;
+  cost: number;
+}
+
+export interface StrikeTechniqueSelection {
+  side: CombatSide;
+  strike: number;
+  skills: CombatTechnique[];
+}
 
 export type StatBlock = Record<StatKey, number>;
 export type ModifierBlock = Record<ModifierKey, number>;
@@ -249,6 +265,9 @@ export interface ForecastSide {
   postCombatDamage: number;
   halvesRemainingHP: boolean;
   activeSkills: string[];
+  techniqueMultiplier: number;
+  techniqueHeals: number;
+  vengeance: boolean;
 
   /** Filled in by `buildForecast` once both sides are known. */
   canAct: boolean;
@@ -259,6 +278,8 @@ export interface ForecastSide {
 export interface StrikeOrderEntry {
   side: CombatSide;
   label: string;
+  techniques?: TechniqueOption[];
+  profile?: ForecastSide;
 }
 
 export interface CombatForecast {
@@ -281,8 +302,11 @@ export interface CombatContext {
   defenderTerrainActive?: boolean;
   attackerRescuing?: boolean;
   defenderRescuing?: boolean;
+  attackerRescuePenalty?: boolean;
+  defenderRescuePenalty?: boolean;
   alliesWithin?: (range: number) => number;
-  attackerStrategies?: ('gamble' | 'deep-bite')[];
+  attackerStrategies?: CombatStrategy[];
+  techniques?: StrikeTechniqueSelection[];
 }
 
 export interface PostCombatEntry {
@@ -304,6 +328,10 @@ export interface CombatLogEntry {
   crit: boolean;
   damage: number;
   targetHp: number;
+  techniques?: string[];
+  chargeSpent?: number;
+  healed?: number;
+  combatEnded?: boolean;
 }
 
 export interface CombatResult {
@@ -311,6 +339,8 @@ export interface CombatResult {
   hp: Record<CombatSide, number>;
   postCombat: PostCombatEntry[];
   chargeGained: Record<CombatSide, number>;
+  chargeSpent?: Record<CombatSide, number>;
+  unequipped?: CombatSide;
   defeated: Record<CombatSide, boolean>;
 }
 

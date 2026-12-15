@@ -240,6 +240,36 @@ export const forecastContext = {
     { side: 'defender', label: 'Counter' },
     { side: 'attacker', label: 'Follow-up' }
   ],
+  charge: 2,
+  strategies: [
+    { key: 'gamble', name: 'Gamble', cost: 1, selected: false },
+    { key: 'hit-and-run', name: 'Hit and Run', cost: 0, selected: true },
+    { key: 'lunge', name: 'Lunge', cost: 0, selected: true }
+  ],
+  showTechniques: true,
+  chargePools: [
+    { name: 'Seris Aldwin', current: 9, maximum: 9, remaining: 6, reserved: 3 },
+    { name: 'Bandit Brigand', current: 0, maximum: 1, remaining: 0, reserved: 0 }
+  ],
+  techniqueStrikes: [
+    { side: 'attacker', strike: 0, label: 'Attack' },
+    { side: 'attacker', strike: 1, label: 'Attack' },
+    { side: 'defender', strike: 0, label: 'Counter' },
+    { side: 'attacker', strike: 2, label: 'Follow-up' },
+    { side: 'attacker', strike: 3, label: 'Follow-up' }
+  ].map(entry => ({
+    ...entry, name: entry.side === 'attacker' ? 'Seris Aldwin' : 'Bandit Brigand',
+    number: entry.strike + 1, canEdit: entry.side === 'attacker', damage: 17, hitChance: '85%',
+    slots: entry.side === 'attacker' ? (entry.strike === 0 ? [0, 1] : [0]).map(slot => ({
+      ...entry, slot,
+      options: [
+        { key: '', name: 'None / add Technique', selected: !(entry.strike === 0 && slot === 0) },
+        { key: 'sol', name: 'Sol', cost: 3, selected: entry.strike === 0 && slot === 0 },
+        { key: 'luna', name: 'Luna', cost: 3 },
+        { key: 'sorcery-blade', name: 'Sorcery Blade', cost: 2 }
+      ]
+    })) : []
+  })),
   weapons: [
     { id: 'w1', name: 'Silver Lance', equipped: true },
     { id: 'w2', name: 'Killer Lance', equipped: false }
@@ -264,6 +294,14 @@ export const actionMenuContext = {
   configured: true,
   canAct: true,
   phaseName: 'Player',
+  canWait: true,
+  canTeleport: true,
+  skills: [
+    { id: 'shove', name: 'Shove', type: 'action', action: { cost: 0 } },
+    { id: 'wings-of-mercy', name: 'Wings of Mercy', type: 'passive', teleport: 'wings-of-mercy' },
+    { id: 'guidance', name: 'Guidance', type: 'nearby ally', teleport: 'guidance' },
+    { id: 'hit-and-run', name: 'Hit and Run', type: 'strategy', postCombat: 'hit-and-run' }
+  ],
   folder: 'movement',
   hasSelectedWeapon: true,
   weapons: [
@@ -275,7 +313,10 @@ export const actionMenuContext = {
   targetName: 'Bandit Brigand',
   distance: 1,
   canAttack: true,
-  canRescue: true,
+  carryingName: 'Liora',
+  canDrop: true,
+  canTake: false,
+  canRescue: false,
   isShifter: false,
   isTransformed: false,
   isStaffUser: false,

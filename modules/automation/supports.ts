@@ -9,6 +9,7 @@
 import { SUPPORT_RANGE, syncSupportEffect } from '../effects/buffs.ts';
 import { tokenDistance } from '../combat/apply.ts';
 import type { SupportRank } from '../../types/hol.ts';
+import { isCarried } from '../combat/rescueState.ts';
 
 /**
  * The partner an actor has nominated for this map, but only if the nomination
@@ -50,7 +51,8 @@ export async function syncSupportFor(actor: Actor): Promise<void> {
   const self = tokenFor(actor);
   const other = tokenFor(support.partner);
   // Off-scene partners simply provide nothing rather than erroring.
-  const inRange = !!self && !!other && tokenDistance(self, other) <= SUPPORT_RANGE;
+  const inRange = !!self && !!other && !isCarried(self.document) && !isCarried(other.document)
+    && tokenDistance(self, other) <= SUPPORT_RANGE;
 
   await syncSupportEffect(actor, support.partner, support.rank, inRange);
 }
@@ -65,7 +67,8 @@ export async function syncSupportPair(actor: Actor): Promise<void> {
 export function registerSupportAutomation(): void {
   Hooks.on('updateToken', async (tokenDocument: TokenDocument, changes: Record<string, unknown>) => {
     if (!game.users.activeGM?.isSelf) return;
-    if (!('x' in changes) && !('y' in changes)) return;
+    if (!('x' in changes) && !('y' in changes) && !('flags' in changes)
+      && !(`flags.heroes-of-lite.rescue` in changes)) return;
 
     const actor = tokenDocument.actor;
     if (actor?.type !== 'unit') return;

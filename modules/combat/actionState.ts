@@ -1,6 +1,7 @@
 import { SYSTEM_ID } from '../constants.ts';
 import { buildUnitProfile } from '../rules.ts';
 import { phaseState, unitPhase } from './phaseState.ts';
+import { assertRescueAvailable, isCarried, rescueRecovery } from './rescueState.ts';
 
 export function spentWholeAction(combatant: Combatant, round: number, type: string): boolean {
   return phaseFlag(combatant, 'wholeAction', round, type);
@@ -38,7 +39,8 @@ export function activeUnit(combat: Combat): Combatant | null {
   const type = state.types[state.index]!;
   if (data.round !== state.round || data.type !== type) return null;
   const combatant = combat.combatants.find(entry => entry.id === data.id);
-  if (!combatant || !combatant.actor || buildUnitProfile(combatant.actor).currentHP <= 0
+  if (!combatant || !combatant.actor || (combatant.token && (isCarried(combatant.token) || rescueRecovery(combatant.token, combat)))
+    || buildUnitProfile(combatant.actor).currentHP <= 0
     || state.assignments[combatant.id] !== type
     || endedTurn(combatant, state.round, type)) return null;
   return combatant;
@@ -48,6 +50,7 @@ export function activeUnit(combat: Combat): Combatant | null {
 export function availableWholeAction(
   token: Token, requirePhase = false, requireActive = true, allowSpent = false
 ): Combatant | null {
+  assertRescueAvailable(token.document);
   const combat = game.combat;
   const state = phaseState(combat);
   if (!combat || !state || state.index < 0) {

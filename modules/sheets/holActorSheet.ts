@@ -11,6 +11,7 @@ import { syncRefineEffects, supportBonusFrom } from '../effects/buffs.ts';
 import { confirmTransform, requestEquipment } from '../combat/authority.ts';
 import { hasTransformationWeapon, validateTransform } from '../combat/actions.ts';
 import { phaseState } from '../combat/phaseState.ts';
+import { rescueState } from '../combat/rescueState.ts';
 import type { StatBlock, StatKey, StatusKey, SupportRank } from '../../types/hol.ts';
 
 export default class HolActorSheet extends foundry.applications.api.HandlebarsApplicationMixin(foundry.applications.sheets.ActorSheetV2) {
@@ -71,7 +72,8 @@ export default class HolActorSheet extends foundry.applications.api.HandlebarsAp
         context['system'] = system;
 
         // Derivation already happened in the DataModel; the sheet only presents it.
-        const profile = buildUnitProfile(actor, { weaponTags });
+        const unitToken = this._transformationToken()?.document ?? actor.token;
+        const profile = buildUnitProfile(actor, { weaponTags, rescuing: unitToken ? !!rescueState(unitToken).carrying : false });
         const combatStats: Partial<StatBlock> = system.stats || {};
         const bonusStats: Partial<StatBlock>  = system.bonuses  || {};
         const tempStats: Partial<StatBlock>   = system.temp   || {};
@@ -255,7 +257,14 @@ export default class HolActorSheet extends foundry.applications.api.HandlebarsAp
             };
             this._transformHooks = [
                 { name: 'controlToken', id: Hooks.on('controlToken', (token: Token) => {
-                    if (token.actor?.uuid === this.document.uuid) refresh();
+                    if (token.actor?.uuid === this.document.uuid) void this.render();
+                }) },
+                { name: 'updateToken', id: Hooks.on('updateToken', (token: TokenDocument, changes: Record<string, unknown>) => {
+                    if (token.actor?.uuid !== this.document.uuid) return;
+                    const flags = changes.flags as DocumentFlags | undefined;
+                    if (Object.hasOwn(changes, 'flags.heroes-of-lite.rescue') || Object.hasOwn(flags?.['heroes-of-lite'] ?? {}, 'rescue')) {
+                        void this.render();
+                    }
                 }) },
                 { name: 'updateCombat', id: Hooks.on('updateCombat', refresh) },
                 { name: 'updateCombatant', id: Hooks.on('updateCombatant', (combatant: Combatant) => {

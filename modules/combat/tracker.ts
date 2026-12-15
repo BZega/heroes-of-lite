@@ -3,6 +3,7 @@ import { requestActivation } from './authority.ts';
 import { buildUnitProfile } from '../rules.ts';
 import { phaseState } from './phaseState.ts';
 import { advanceUnitPhase, assignUnitType, promptUnitTypes, resumeUnitPhases } from './phases.ts';
+import { isCarried, rescueRecovery } from './rescueState.ts';
 
 interface CombatTracker {
   viewed: Combat | null;
@@ -42,14 +43,20 @@ export function renderPhaseTracker(app: CombatTracker): void {
   if (!tracker) throw new Error('Could not find the Foundry combat tracker. Check the system compatibility.');
   const state = phaseState(combat);
   const active = activeUnit(combat);
-  const rows = Array.from(tracker.querySelectorAll<HTMLElement>('.combatant[data-combatant-id]'));
-  const list = rows[0]?.parentElement;
-  if (rows.length && (!list || rows.some(row => row.parentElement !== list))) {
+  const allRows = Array.from(tracker.querySelectorAll<HTMLElement>('.combatant[data-combatant-id]'));
+  const list = allRows[0]?.parentElement;
+  if (allRows.length && (!list || allRows.some(row => row.parentElement !== list))) {
     throw new Error('Could not group the Foundry combat tracker. Check the system compatibility.');
   }
-  if (combat.combatants.size && !rows.length && game.user.isGM) {
+  if (combat.combatants.size && !allRows.length && game.user.isGM) {
     throw new Error('Could not find Foundry combatant rows. Check the system compatibility.');
   }
+  const rows = allRows.filter(row => {
+    const entry = combat.combatants.get(row.dataset['combatantId'] ?? '');
+    if (!entry?.token || !isCarried(entry.token)) return true;
+    row.remove();
+    return false;
+  });
 
   tracker.querySelectorAll('[data-hol-tracker]').forEach(element => element.remove());
   app.element.classList.add('hol-phase-tracker');
@@ -115,6 +122,7 @@ export function renderPhaseTracker(app: CombatTracker): void {
       const id = row.dataset['combatantId'] ?? '';
       const entry = combat.combatants.get(id);
       if (active?.id === id) return 0;
+      if (entry?.token && rescueRecovery(entry.token, combat)) return 2;
       if (entry?.actor && buildUnitProfile(entry.actor).currentHP <= 0) return 2;
       if (entry && group && groupRound > 0 && endedTurn(entry, groupRound, group)) return 2;
       return 1;
@@ -141,7 +149,8 @@ export function renderPhaseTracker(app: CombatTracker): void {
       controls.className = 'hol-phase-unit-controls';
       const current = !!state && state.index >= 0 && state.assignments[id] === state.types[state.index];
       const spent = !!state && current && spentWholeAction(entry, state.round, state.types[state.index]!);
-      const ended = !!group && groupRound > 0 && endedTurn(entry, groupRound, group);
+      const ended = (!!entry.token && rescueRecovery(entry.token, combat))
+        || (!!group && groupRound > 0 && endedTurn(entry, groupRound, group));
       const defeated = !!entry.actor && buildUnitProfile(entry.actor).currentHP <= 0;
       const status = document.createElement('span');
       status.textContent = defeated ? 'Defeated' : ended ? 'Done' : active?.id === id ? (spent ? 'Active - actions spent' : 'Active') : current ? 'Ready' : '';

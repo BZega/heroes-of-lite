@@ -150,10 +150,38 @@ async function run() {
       layout.forEach(problem => failures.push(`${win.slug}: ${problem}`));
       consoleErrors.forEach(error => failures.push(`${win.slug}: console error - ${error}`));
 
+      if (win.slug === 'combat-forecast') {
+        const rows = page.locator('.forecast-technique-row.order-attacker');
+        if (await rows.count() !== 4) failures.push('combat-forecast: Brave/follow-up strike Technique rows are missing');
+        if (await page.locator('select[data-technique-side="attacker"]').count() !== 5) {
+          failures.push('combat-forecast: stacked and per-strike Technique dropdowns are missing');
+        }
+        const meters = await page.locator('.forecast-charge-pools meter').evaluateAll(elements => elements.map(el => el.value));
+        if (meters.join(',') !== '6,0') failures.push('combat-forecast: reserved Charge is not reflected in the meters');
+        const attack = page.locator('[data-action="fight"]');
+        await attack.scrollIntoViewIfNeeded();
+        if (!(await attack.isVisible()) || !(await attack.isEnabled())) failures.push('combat-forecast: Attack is inaccessible below Technique controls');
+        const overflow = await page.locator('.forecast-techniques').evaluate(el => el.scrollWidth > el.clientWidth + 1);
+        if (overflow) failures.push('combat-forecast: Technique controls overflow horizontally');
+      }
+
       if (win.slug === 'action-menu') {
         const movement = await page.locator('.command-detail').innerText();
         if (!movement.includes('3 / 7 used') || !movement.includes('4 remaining')) {
           failures.push('action-menu: movement usage and remaining allowance are missing');
+        }
+        if (win.slug === 'action-menu-skills') {
+          const resolve = page.locator('[data-action="movementSkill"][data-skill-key="hit-and-run"]');
+          const skip = page.locator('[data-action="movementSkill"][data-skill-key="skip"]');
+          if (!(await resolve.isEnabled()) || !(await skip.isEnabled())) {
+            failures.push('action-menu-skills: post-combat movement is disabled after actions are spent');
+          }
+          if (!(await page.locator('[data-skill-key="guidance"]').isDisabled())
+            || !(await page.locator('[data-skill-id="shove"]').isDisabled())) {
+            failures.push('action-menu-skills: normal movement/action controls remain enabled after combat');
+          }
+          const overflow = await page.locator('.command-detail').evaluate(el => el.scrollWidth > el.clientWidth + 1);
+          if (overflow) failures.push('action-menu-skills: movement controls overflow the panel');
         }
         const reachable = await page.locator('.action-menu-inner').evaluate(el => {
           el.scrollTop = el.scrollHeight;
@@ -299,6 +327,30 @@ async function run() {
       if ((await trackerPage.locator('.combatant').all()).length < 2
         || await trackerPage.locator('.combatant').nth(1).getAttribute('data-combatant-id') !== 'c0') {
         failures.push('phase tracker: finished unit did not move to bottom of its group');
+      }
+      await trackerPage.evaluate(() => {
+        const { app, combat, renderPhaseTracker } = globalThis.testPhaseTracker;
+        const entry = combat.combatants.get('c0');
+        globalThis.rescuedTrackerRow = app.element.querySelector('[data-combatant-id="c0"]').outerHTML;
+        entry.token.flags = { 'heroes-of-lite': { rescue: { carriedBy: 'c2', previousHidden: false } } };
+        game.user.isGM = true;
+        renderPhaseTracker(app);
+      });
+      if (await trackerPage.locator('[data-combatant-id="c0"]').count()) {
+        failures.push('phase tracker: a carried unit remains visible to the GM');
+      }
+      await trackerPage.evaluate(() => {
+        const { app, combat, renderPhaseTracker } = globalThis.testPhaseTracker;
+        const entry = combat.combatants.get('c0');
+        entry.token.flags = { 'heroes-of-lite': { rescueRecovery: { encounterId: combat.id, round: 1 } } };
+        app.element.querySelector('#tracker ol').insertAdjacentHTML('beforeend', globalThis.rescuedTrackerRow);
+        renderPhaseTracker(app);
+      });
+      const restored = trackerPage.locator('[data-combatant-id="c0"]');
+      if (!await restored.getByText('Done', { exact: true }).count()
+        || await restored.getByRole('button', { name: 'Activate' }).count()
+        || await restored.count() !== 1) {
+        failures.push('phase tracker: a dropped unit did not return inactive in its original phase');
       }
       await trackerPage.evaluate(() => {
         const { app, combat, renderPhaseTracker } = globalThis.testPhaseTracker;

@@ -6,6 +6,9 @@ import { activeUnit, availableWholeAction, halfActionsUsed, spentWholeAction } f
 import { phaseRound, phaseState } from './phaseState.ts';
 import { withTurnLock } from './turnLock.ts';
 import { requestMovement } from './authority.ts';
+import { assertRescueAvailable, rescueState } from './rescueState.ts';
+import { isRescuePlacement } from './rescue.ts';
+import { isSkillPlacement } from './skillMovement.ts';
 
 interface MovementBudget {
   encounterId: string;
@@ -27,7 +30,7 @@ export function movementState(token: Token): {
   tracked: boolean; used: number; total: number; remaining: number; reason: string;
   canter: boolean; turnKey: string; budget: MovementBudget | null;
 } {
-  const profile = buildUnitProfile(token.actor!, { weaponTags });
+  const profile = buildUnitProfile(token.actor!, { weaponTags, rescuing: !!rescueState(token.document).carrying });
   const combat = game.combat;
   const total = profile.derived.move;
   if (!combat || phaseRound(combat) < 1 || (combat.scene && combat.scene.id !== token.document.parent?.id)) {
@@ -52,6 +55,7 @@ export function movementState(token: Token): {
   let reason = '';
   let canter = false;
   try {
+    assertRescueAvailable(token.document);
     if (!combatant) throw new Error('Add this unit to the encounter before moving.');
     if (profile.currentHP <= 0) throw new Error('A defeated unit cannot move.');
     if (profile.status.blocksMove) throw new Error('This unit cannot move while Shocked.');
@@ -134,6 +138,7 @@ export function movementCost(token: TokenDocument, path: MovementWaypoint[], sna
 }
 
 function validateMovement(token: Token, path: MovementWaypoint[]): { cost: number; budget: MovementBudget | null; turnKey: string } {
+  assertRescueAvailable(token.document);
   const state = movementState(token);
   if (state.tracked && state.reason) throw new Error(state.reason);
   const first = path[0];
@@ -181,6 +186,7 @@ function tokenObject(document: TokenDocument): Token {
 export function registerMovementAutomation(): void {
   Hooks.on('preMoveToken', (document: TokenDocument, movement: TokenMovementData) => {
     if (document.actor?.type !== 'unit') return;
+    if (isRescuePlacement(document, movement.destination) || isSkillPlacement(document, movement.destination)) return;
     const path = [movement.origin, ...movement.passed.waypoints, movement.destination]
       .filter((point, index, points) => !index || point.x !== points[index - 1]!.x || point.y !== points[index - 1]!.y);
     if (path.length < 2) return;
@@ -206,8 +212,12 @@ export function registerMovementAutomation(): void {
   Hooks.on('preUpdateToken', (document: TokenDocument, changes: Record<string, unknown>, operation: { movement?: unknown }) => {
     if (document.actor?.type !== 'unit' || !('x' in changes || 'y' in changes)) return;
     if ((changes.x ?? document.x) === document.x && (changes.y ?? document.y) === document.y) return;
+    const destination = { x: Number(changes.x ?? document.x), y: Number(changes.y ?? document.y) };
+    if (isRescuePlacement(document, destination) || isSkillPlacement(document, destination)) return;
     try {
       const token = tokenObject(document);
+      assertRescueAvailable(document);
+      if (document.flags?.[SYSTEM_ID]?.postCombatMovement != null) changes[`flags.${SYSTEM_ID}.postCombatMovement`] = null;
       const approved = resolved.get(document);
       if (approved && game.users.activeGM?.isSelf) {
         if ((changes.x ?? document.x) !== approved.destination.x || (changes.y ?? document.y) !== approved.destination.y) {

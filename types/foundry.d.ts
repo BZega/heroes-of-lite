@@ -108,7 +108,7 @@ declare global {
     readonly actor: Actor | null;
     readonly actorLink: boolean;
     readonly parent: Scene | null;
-    readonly object: { center: Point } | null;
+    readonly object: { center: Point; checkCollision(destination: Point, options: { origin?: Point; type: 'move'; mode: 'any' }): boolean } | null;
     texture: { src: string };
     move(waypoints: MovementWaypoint[], options?: Record<string, unknown>): Promise<boolean>;
   }
@@ -140,7 +140,9 @@ declare global {
     readonly regions: EmbeddedCollection<RegionDocument>;
     readonly tiles: EmbeddedCollection<TileDocument>;
     readonly grid: { size: number; distance: number; type?: number };
+    readonly dimensions?: { sceneX: number; sceneY: number; sceneWidth: number; sceneHeight: number };
     createEmbeddedDocuments(name: 'Tile', data: object[]): Promise<TileDocument[]>;
+    updateEmbeddedDocuments(name: 'Token', data: object[], operation?: Record<string, unknown>): Promise<TokenDocument[]>;
   }
 
   class RegionDocument extends FoundryDocument {
@@ -294,6 +296,7 @@ declare global {
 
   /** Always present by the time system code runs. */
   const ui: {
+    combat?: { render(options: { force: boolean }): Promise<unknown> };
     notifications: Notifications;
     controls?: { element: HTMLElement };
     nav?: { element: HTMLElement };

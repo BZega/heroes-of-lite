@@ -5,6 +5,7 @@
 import { SYSTEM_ID, chatTemplate } from '../constants.ts';
 import { STATUS_DEFS, applyStatus, clearStatusesOnKO } from '../effects/statuses.ts';
 import { unitPhase } from './phaseState.ts';
+import { syncRefineEffects } from '../effects/buffs.ts';
 import type { CombatForecast, CombatResult, CombatSide, UnitProfile } from '../../types/hol.ts';
 
 /** Grid distance between two tokens, measured in tiles. */
@@ -15,7 +16,9 @@ export function tokenDistance(a: Token, b: Token): number {
 }
 
 /** Distance on the tokens' scene, even when the GM is viewing a different scene. */
-export function tokenDocumentDistance(a: TokenDocument, b: TokenDocument): number {
+type PositionedToken = Pick<TokenDocument, 'parent' | 'x' | 'y' | 'width' | 'height'>;
+
+export function tokenDocumentDistance(a: PositionedToken, b: PositionedToken): number {
   if (!a.parent || !b.parent) throw new Error('Encounter tokens must belong to a scene to evaluate skill range.');
   if (a.parent.id !== b.parent.id) return Number.POSITIVE_INFINITY;
   const grid = a.parent.grid;
@@ -29,7 +32,7 @@ export function tokenDocumentDistance(a: TokenDocument, b: TokenDocument): numbe
   return measureTokenDistance(a, b, grid.size);
 }
 
-function measureTokenDistance(a: TokenDocument, b: TokenDocument, size: number): number {
+function measureTokenDistance(a: Omit<PositionedToken, 'parent'>, b: Omit<PositionedToken, 'parent'>, size: number): number {
   const ax = a.x / size;
   const ay = a.y / size;
   const bx = b.x / size;
@@ -62,6 +65,12 @@ export async function applyCombatResult(
   { attackerToken, defenderToken, forecast, profiles = {}, result, roll = null }: ApplyCombatArgs
 ): Promise<void> {
   const tokens: Record<CombatSide, Token> = { attacker: attackerToken, defender: defenderToken };
+  for (const side of ['attacker', 'defender'] as CombatSide[]) {
+    const spent = result.chargeSpent?.[side] ?? 0;
+    if (!Number.isInteger(spent) || spent < 0 || spent > Number(tokens[side].actor?.system.charge ?? 0)) {
+      throw new Error('Charge changed during combat resolution. The GM must check the exchange before applying its results.');
+    }
+  }
 
   for (const side of ['attacker', 'defender'] as CombatSide[]) {
     const actor = tokens[side].actor;
@@ -69,9 +78,12 @@ export async function applyCombatResult(
 
     const update: Record<string, unknown> = { 'system.resources.hp.value': result.hp[side] };
     const charge = result.chargeGained[side];
-    if (charge) update['system.charge'] = (actor.system.charge ?? 0) + charge;
+    const spent = result.chargeSpent?.[side] ?? 0;
+    if (charge || spent) update['system.charge'] = Number(actor.system.charge ?? 0) - spent + charge;
+    if (result.unequipped === side) update['system.inventory.equipped'] = '';
 
     await actor.update(update);
+    if (result.unequipped === side) await syncRefineEffects(actor, null, []);
 
     // Statuses land after the exchange (rules p.29) and are owned by whoever
     // inflicted them, so their phase is the one that counts them down.
@@ -161,8 +173,10 @@ export async function rollDicePool(count: number): Promise<{ next: () => number;
 
 /** How many d20s a forecast will consume, accounting for advantage and disadvantage. */
 export function diceNeeded(forecast: CombatForecast): number {
-  return forecast.order.reduce(
-    (total, entry) => total + (forecast[entry.side].mode === 'normal' ? 1 : 2),
-    0
-  );
+  let total = 0;
+  for (const entry of forecast.order) {
+    if (entry.techniques?.some(option => option.key === 'cease-conflict')) break;
+    total += (entry.profile ?? forecast[entry.side]).mode === 'normal' ? 1 : 2;
+  }
+  return total;
 }

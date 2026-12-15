@@ -255,6 +255,7 @@ export function matchesTurnParity(tags: Iterable<string>, turn: number): boolean
 }
 
 export interface BuildProfileOptions {
+  rescuing?: boolean;
   /** Resolver for a weapon's refine tags. */
   weaponTags?: (item: Item) => Set<string>;
 }
@@ -262,7 +263,7 @@ export interface BuildProfileOptions {
 /** Compute every derived value for a unit in one place. */
 export function buildUnitProfile(
   actor: Actor,
-  { weaponTags = (): Set<string> => new Set<string>() }: BuildProfileOptions = {}
+  { weaponTags = (): Set<string> => new Set<string>(), rescuing = false }: BuildProfileOptions = {}
 ): UnitProfile {
   const system = actor?.system ?? {};
   const combatStats = system.stats ?? {};
@@ -405,6 +406,8 @@ export function buildUnitProfile(
       tags: skill.system?.tags ?? []
     });
   }
+
+  if (rescuing && skills.has('deliverer') && !status.blocksMove) derived.move += 2;
 
   // ---- Point budgets and caps ----
   const allocatable = {

@@ -7,10 +7,12 @@
 
 import { triangleRelation, EFFECTIVE_TAGS, matchesTurnParity } from '../rules.ts';
 import { onAfterCombat, onBeforeCombat, onBeforeStrike, onIncomingDamage } from './skillLifecycle.ts';
+import { availableCombatTechniques, validateTechniqueSelections } from './techniques.ts';
+import { availableCombatStrategies } from './strategies.ts';
 import type {
   AccuracyMode, CombatContext, CombatForecast, CombatLogEntry, CombatResult,
   CombatSide, CombatState, ForecastSide, SkillModifiers,
-  StatBlock, StatKey, StrikeOrderEntry, TriangleRelation, UnitProfile
+  CombatTechnique, StatBlock, StatKey, StrikeOrderEntry, TriangleRelation, UnitProfile
 } from '../../types/hol.ts';
 
 export type { AccuracyMode };
@@ -77,12 +79,18 @@ interface SideOptions {
   mods: SkillModifiers;
   foeMods: SkillModifiers;
   turn: number;
+  rescuePenalty: boolean;
+  foeRescuePenalty: boolean;
+  techniques?: CombatTechnique[];
 }
 
 /** Build one side's attacking profile against the other. */
-function buildSide(profile: UnitProfile, foeProfile: UnitProfile, { isInitiator, mods, foeMods, turn }: SideOptions): ForecastSide {
+function buildSide(profile: UnitProfile, foeProfile: UnitProfile, { isInitiator, mods, foeMods, turn, rescuePenalty, foeRescuePenalty, techniques = [] }: SideOptions): ForecastSide {
   const weapon = profile.equipped;
-  const tags = weapon?.tags ?? new Set<string>();
+  const tags = new Set(weapon?.tags ?? []);
+  const attributes: Partial<Record<CombatTechnique, string>> = { knightkneeler: 'effective:furred',
+    helmsplitter: 'effective:scaled', grounder: 'effective:winged', 'bane-of-monsters': 'effective:fiendish' };
+  for (const technique of techniques) if (attributes[technique]) tags.add(attributes[technique]!);
   const tagGroups = weapon?.tagGroups ?? [tags];
   const armed = !!weapon;
 
@@ -119,16 +127,20 @@ function buildSide(profile: UnitProfile, foeProfile: UnitProfile, { isInitiator,
   if (triangle === 'disadvantage') power -= tri;
 
   // Blessed Strike targets the softer of Def/Res; Sorcery Blade forces Res.
-  const mitigationStat: StatKey = mods.damageUsesLowerDefRes
+  const mitigationStat: StatKey = techniques.includes('sorcery-blade') ? 'res' : mods.damageUsesLowerDefRes
     ? (foeTotals.def <= foeTotals.res ? 'def' : 'res')
     : mods.damageVsRes || damageType === 'magical' ? 'res' : 'def';
-  const mitigation = foeTotals[mitigationStat];
+  const mitigation = techniques.includes('eclipse') ? 0
+    : techniques.includes('luna') || techniques.includes('aether') ? Math.floor(foeTotals[mitigationStat] / 2)
+    : foeTotals[mitigationStat];
 
   const typedReduction = damageType === 'magical'
     ? foeMods.magicalDamageTaken
     : foeMods.physicalDamageTaken;
   const reduction = foeMods.damageTaken + typedReduction;
-  const baseDamage = Math.max(1, power - mitigation + mods.bonusDamage + reduction);
+  const bonusStats: Partial<Record<CombatTechnique, StatKey>> = { 'dragon-fang': 'atk', 'finesse-blade': 'dex', ignis: 'def', glacies: 'res' };
+  const bonus = techniques.reduce((sum, key) => sum + (bonusStats[key] ? Math.floor(totals[bonusStats[key]!] / 2) : 0), 0);
+  const baseDamage = Math.max(1, power - mitigation + mods.bonusDamage + bonus + reduction);
 
   const hit = profile.derived.hit + mods.hit
     + (triangle === 'advantage' ? 2 : triangle === 'disadvantage' ? -2 : 0);
@@ -136,8 +148,8 @@ function buildSide(profile: UnitProfile, foeProfile: UnitProfile, { isInitiator,
 
   // Triangle Adept converts the triangle into full Advantage / Disadvantage (p.33).
   const mode = accuracyMode(hit, avoid, {
-    forceAdvantage: mods.amplifyTriangle && triangle === 'advantage',
-    forceDisadvantage: mods.amplifyTriangle && triangle === 'disadvantage'
+    forceAdvantage: foeRescuePenalty || (mods.amplifyTriangle && triangle === 'advantage'),
+    forceDisadvantage: rescuePenalty || (mods.amplifyTriangle && triangle === 'disadvantage')
   });
 
   // A Killer refine or Wrath lowers the *opponent's* Critical Avoid.
@@ -188,6 +200,9 @@ function buildSide(profile: UnitProfile, foeProfile: UnitProfile, { isInitiator,
       ? numericTag(group, 'effect:postCombatDamage:') ?? 0 : 0), 0) + mods.postCombatDamage,
     halvesRemainingHP: tags.has('effect:replaceDamage:halveRemainingHP'),
     activeSkills: mods.active,
+    techniqueMultiplier: techniques.includes('astra') ? 2 : 1,
+    techniqueHeals: Number(techniques.includes('sol')) + Number(techniques.includes('aether')),
+    vengeance: techniques.includes('vengeance'),
 
     // Settled once both sides are known.
     canAct: false,
@@ -211,8 +226,12 @@ export function buildForecast({ attacker, defender, distance = 1, turn = 1, cont
   const { attacker: attackerMods, defender: defenderMods } =
     onBeforeCombat(attacker, defender, distance, turn, context);
 
-  const a = buildSide(attacker, defender, { isInitiator: true, mods: attackerMods, foeMods: defenderMods, turn });
-  const d = buildSide(defender, attacker, { isInitiator: false, mods: defenderMods, foeMods: attackerMods, turn });
+  const a = buildSide(attacker, defender, { isInitiator: true, mods: attackerMods, foeMods: defenderMods, turn,
+    rescuePenalty: context.attackerRescuePenalty ?? (!!context.attackerRescuing && !attacker.skills.has('savior')),
+    foeRescuePenalty: context.defenderRescuePenalty ?? (!!context.defenderRescuing && !defender.skills.has('savior')) });
+  const d = buildSide(defender, attacker, { isInitiator: false, mods: defenderMods, foeMods: attackerMods, turn,
+    rescuePenalty: context.defenderRescuePenalty ?? (!!context.defenderRescuing && !defender.skills.has('savior')),
+    foeRescuePenalty: context.attackerRescuePenalty ?? (!!context.attackerRescuing && !attacker.skills.has('savior')) });
   if (attackerMods.criticalOnly) {
     a.critChance = a.canCrit ? rollChance(Math.max(a.hitNeeded, a.critNeeded), a.mode) : 0;
     a.hitChance = a.critChance;
@@ -270,7 +289,7 @@ export function buildForecast({ attacker, defender, distance = 1, turn = 1, cont
   a.attackCount = order.filter(entry => entry.side === 'attacker').length;
   d.attackCount = order.filter(entry => entry.side === 'defender').length;
 
-  return {
+  const forecast: CombatForecast = {
     distance,
     turn,
     spdDiff,
@@ -282,6 +301,27 @@ export function buildForecast({ attacker, defender, distance = 1, turn = 1, cont
     defender: d,
     order
   };
+  if (context.techniques?.length) {
+    const strategyCost = availableCombatStrategies(attacker, defender)
+      .filter(option => context.attackerStrategies?.includes(option.key)).reduce((sum, option) => sum + option.cost, 0);
+    validateTechniqueSelections(attacker, defender, forecast, context.techniques, strategyCost);
+    const indices = { attacker: 0, defender: 0 };
+    for (const entry of order) {
+      const index = indices[entry.side]++;
+      const selected = context.techniques.find(choice => choice.side === entry.side && choice.strike === index);
+      if (!selected) continue;
+      const initiator = entry.side === 'attacker';
+      const self = initiator ? attacker : defender, foe = initiator ? defender : attacker;
+      entry.techniques = selected.skills.map(key => availableCombatTechniques(self, foe).find(option => option.key === key)!);
+      const base = forecast[entry.side];
+      entry.profile = { ...buildSide(self, foe, {
+        isInitiator: initiator, mods: initiator ? attackerMods : defenderMods,
+        foeMods: initiator ? defenderMods : attackerMods, turn, techniques: selected.skills,
+        rescuePenalty: false, foeRescuePenalty: false
+      }), canAct: base.canAct, mode: base.mode, hitChance: base.hitChance, critChance: base.critChance };
+    }
+  }
+  return forecast;
 }
 
 /**
@@ -296,24 +336,40 @@ export function resolveCombat(
   const hp: Record<CombatSide, number> = { attacker: state.attacker.hp, defender: state.defender.hp };
   const maxHp: Record<CombatSide, number> = { attacker: state.attacker.maxHp, defender: state.defender.maxHp };
   const log: CombatLogEntry[] = [];
+  const chargeSpent = { attacker: 0, defender: 0 };
+  let unequipped: CombatSide | undefined;
 
   for (const entry of forecast.order) {
     if (hp.attacker <= 0 || hp.defender <= 0) break;
 
     const side = entry.side;
     const foe = side === 'attacker' ? 'defender' : 'attacker';
-    const profile = forecast[side];
+    const profile = entry.profile ?? forecast[side];
+    const cost = (entry.techniques ?? []).reduce((sum, option) => sum + option.cost, 0);
+    chargeSpent[side] += cost;
+    const techniques = entry.techniques?.map(option => option.name);
+    if (entry.techniques?.some(option => option.key === 'cease-conflict')) {
+      unequipped = foe;
+      log.push({ side, label: entry.label, dice: [], roll: 0, total: 0, mode: profile.mode, hit: false,
+        crit: false, damage: 0, targetHp: hp[foe], techniques, chargeSpent: cost, combatEnded: true });
+      break;
+    }
 
     const { value, dice, total, hit: hitLanded, crit } = onBeforeStrike(profile, rng);
 
     let damage = 0;
+    let healed = 0;
     if (hitLanded) {
-      damage = onIncomingDamage(profile, forecast[foe], hp[foe], crit);
+      const before = hp[foe];
+      damage = onIncomingDamage(profile, forecast[foe], hp[foe], crit, hp[side], maxHp[side]);
       hp[foe] = Math.max(0, hp[foe] - damage);
 
-      if (profile.lifesteal) {
-        const healed = Math.trunc(damage * (profile.lifesteal / 100));
-        hp[side] = Math.max(0, Math.min(maxHp[side], hp[side] + healed));
+      if (profile.lifesteal || profile.techniqueHeals) {
+        const amount = Math.trunc(damage * (profile.lifesteal / 100))
+          + Math.floor(Math.min(before, damage) / 2) * profile.techniqueHeals * (forecast[foe].mods.reverseLifesteal ? -1 : 1);
+        const after = Math.max(0, Math.min(maxHp[side], hp[side] + amount));
+        healed = after - hp[side];
+        hp[side] = after;
       }
     }
 
@@ -327,7 +383,8 @@ export function resolveCombat(
       hit: hitLanded,
       crit,
       damage,
-      targetHp: hp[foe]
+      targetHp: hp[foe],
+      ...(techniques?.length ? { techniques, chargeSpent: cost, healed } : {})
     });
   }
 
@@ -338,6 +395,8 @@ export function resolveCombat(
     hp,
     postCombat,
     chargeGained,
+    chargeSpent,
+    ...(unequipped ? { unequipped } : {}),
     defeated: {
       attacker: hp.attacker <= 0,
       defender: hp.defender <= 0

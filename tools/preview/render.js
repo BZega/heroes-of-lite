@@ -157,6 +157,18 @@ export const WINDOWS = [
     context: actionMenuContext,
     width: 320,
     height: 640
+  },
+  {
+    slug: 'action-menu-skills',
+    title: 'Post-combat Actions',
+    icon: 'bolt',
+    template: 'action-menu.html',
+    dir: 'apps',
+    classes: 'action-menu',
+    context: { ...actionMenuContext, folder: 'skills', canAct: false, canTeleport: false,
+      hasPostMovement: true, canResolvePostMovement: true },
+    width: 320,
+    height: 640
   }
 ];
 

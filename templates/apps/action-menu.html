@@ -4,6 +4,7 @@
         <div><strong>{{name}}</strong><small>HP {{hp}} / {{maxHp}} &middot; Charge {{charge}}</small></div>
         <button type="button" class="command-icon" data-action="openSheet" title="Open sheet" aria-label="Open sheet"><i class="fas fa-user"></i></button>
     </header>
+    {{#if carryingName}}<p class="action-notice">Carrying {{carryingName}}</p>{{/if}}
     {{#if actionReason}}<p class="action-notice">{{actionReason}}</p>{{/if}}
     <div class="command-layout {{#if folder}}has-open-folder{{/if}}">
     <nav class="command-folders" aria-label="Unit actions">
@@ -12,7 +13,9 @@
         <button type="button" data-action="terrain"><i class="fas fa-mountain"></i><span>Terrain</span></button>
         <button type="button" data-action="folder" data-folder="attack" aria-expanded="{{#if (eq folder 'attack')}}true{{else}}false{{/if}}"><i class="fas fa-khanda"></i><span>Attack</span></button>
         <button type="button" data-action="folder" data-folder="items" aria-expanded="{{#if (eq folder 'items')}}true{{else}}false{{/if}}"><i class="fas fa-flask"></i><span>Items</span></button>
-        <button type="button" data-action="rescue" {{#unless canRescue}}disabled{{/unless}} title="{{#if configured}}Rescue requires manual resolution during configured phases{{else}}Rescue the targeted ally{{/if}}"><i class="fas fa-hands-holding"></i><span>Rescue</span></button>
+        <button type="button" data-action="rescue" {{#unless canRescue}}disabled{{/unless}} title="{{rescueReason}}"><i class="fas fa-hands-holding"></i><span>Rescue</span></button>
+        <button type="button" data-action="take" {{#unless canTake}}disabled{{/unless}} title="{{takeReason}}"><i class="fas fa-hand-holding-hand"></i><span>Take</span></button>
+        {{#if carryingName}}<button type="button" data-action="drop" {{#unless canDrop}}disabled{{/unless}} title="Place the rescued unit in an adjacent space"><i class="fas fa-person-circle-check"></i><span>Drop</span></button>{{/if}}
         <button type="button" data-action="wait" {{#unless canWait}}disabled{{/unless}} title="{{waitReason}}"><i class="fas fa-hourglass-half"></i><span>Wait</span></button>
         {{#if isShifter}}<button type="button" data-action="transform" {{#unless canTransform}}disabled{{/unless}} title="{{transformReason}}"><i class="fas fa-paw"></i><span>{{#if isTransformed}}Untransform{{else}}Transform{{/if}}</span></button>{{/if}}
     </nav>
@@ -31,8 +34,12 @@
         {{#each skills}}
         <div class="command-row"><span>{{this.name}} <small>{{this.type}}</small></span>
             {{#if this.action}}<button type="button" data-action="actionSkill" data-skill-id="{{this.id}}" {{#unless ../configured}}disabled{{/unless}} {{#unless ../canAct}}disabled{{/unless}}>Use{{#if this.action.cost}} ({{this.action.cost}}){{/if}}</button>{{/if}}
+            {{#if this.teleport}}<button type="button" data-action="movementSkill" data-skill-key="{{this.teleport}}" {{#unless ../canTeleport}}disabled{{/unless}}>Move</button>{{/if}}
+            {{#if this.postCombat}}<button type="button" data-action="movementSkill" data-skill-key="{{this.postCombat}}" {{#unless ../canResolvePostMovement}}disabled{{/unless}}>Resolve</button>{{/if}}
         </div>
         {{else}}<span class="empty-text">No skills equipped</span>{{/each}}
+        {{#if hasPostMovement}}<small>Resolve declared post-combat movement in any order. Wait or normal movement forfeits the rest.</small>
+        <button type="button" data-action="movementSkill" data-skill-key="skip" {{#unless canResolvePostMovement}}disabled{{/unless}}>Skip remaining movement Strategies</button>{{/if}}
     </section>
     {{/if}}
     {{#if (eq folder 'attack')}}

@@ -9,13 +9,17 @@ import { weaponTags } from '../refineIndex.ts';
 import { canEquipWeapon } from '../skills.ts';
 import HolCombatForecast from './forecast.ts';
 import { tokenDistance } from './apply.ts';
-import { hasTransformationWeapon, useConsumable, validateTransform, rescueTarget } from './actions.ts';
+import { hasTransformationWeapon, useConsumable, validateTransform } from './actions.ts';
 import { promptStaffEffect } from './staff.ts';
-import { confirmTransform, requestActionSkill, requestConsumable, requestEquipment, requestWait } from './authority.ts';
-import { supportedActionSkills } from './actionSkills.ts';
+import { confirmTransform, requestActionSkill, requestConsumable, requestEquipment, requestWait, requestRescue, requestMovementSkill } from './authority.ts';
+import { skillKey, supportedActionSkills } from './actionSkills.ts';
 import { phaseState } from './phaseState.ts';
 import { availableWholeAction } from './actionState.ts';
 import { movementState } from './movement.ts';
+import { carriedUnit } from './rescueState.ts';
+import { rescueDropSpaces, rescueTurnKey, validateRescueAction } from './rescue.ts';
+import { guidanceAvailable, pendingMovement, postMovementPlans, TELEPORT_MOVEMENTS, teleportDestinations } from './skillMovement.ts';
+import type { MovementSkillRequest } from './skillMovement.ts';
 
 interface MenuPosition {
   left: number;
@@ -51,9 +55,12 @@ export default class HolActionMenu extends foundry.applications.api.HandlebarsAp
       attack: HolActionMenu._onAttack,
       useItem: HolActionMenu._onUseItem,
       actionSkill: HolActionMenu._onActionSkill,
+      movementSkill: HolActionMenu._onMovementSkill,
       staffEffect: HolActionMenu._onStaffEffect,
       transform: HolActionMenu._onTransform,
       rescue: HolActionMenu._onRescue,
+      drop: HolActionMenu._onDrop,
+      take: HolActionMenu._onTake,
       wait: HolActionMenu._onWait,
       openSheet: HolActionMenu._onOpenSheet,
       folder: HolActionMenu._onFolder,
@@ -179,19 +186,18 @@ export default class HolActionMenu extends foundry.applications.api.HandlebarsAp
 
   override async _prepareContext(): Promise<Record<string, any>> {
     const actor = this.token.actor!;
-    const profile = buildUnitProfile(actor, { weaponTags });
+    const passenger = carriedUnit(this.token.document);
+    const profile = buildUnitProfile(actor, { weaponTags, rescuing: !!passenger });
     const movement = movementState(this.token);
     const target = this.target;
     const distance = target ? tokenDistance(this.token, target) : null;
     const state = phaseState(game.combat);
     const configured = !!state && state.index >= 0;
     let actionReason = '';
-    if (configured) {
-      try {
-        availableWholeAction(this.token, true);
-      } catch (error) {
-        actionReason = error instanceof Error ? error.message : 'Action availability could not be determined.';
-      }
+    try {
+      availableWholeAction(this.token, configured);
+    } catch (error) {
+      actionReason = error instanceof Error ? error.message : 'Action availability could not be determined.';
     }
     const canAct = !actionReason && profile.currentHP > 0;
     let canWait = false;
@@ -228,13 +234,24 @@ export default class HolActionMenu extends foundry.applications.api.HandlebarsAp
 
     const isStaffUser = weapon?.group === 'staff';
     const footing = terrainMoveCost(profile.terrainKey, profile);
-    const targetCon = target?.actor ? buildUnitProfile(target.actor, { weaponTags }).derived.con : null;
+    const rescueAvailability = (action: 'rescue' | 'take'): string => {
+      try { validateRescueAction(this.token, target, action); return ''; }
+      catch (error) { return error instanceof Error ? error.message : 'Rescue availability could not be determined.'; }
+    };
+    const rescueReason = rescueAvailability('rescue');
+    const takeReason = rescueAvailability('take');
     const actionSkills = supportedActionSkills(actor);
+    const pending = pendingMovement(this.token.document);
     const skills = ((actor.system.skills ?? []) as (string | null)[])
       .map(id => id ? actor.items.get(id) : null)
       .filter((item): item is Item => !!item && item.type === 'skill')
       .map(item => ({ id: item.id, name: item.name, type: item.system?.type ?? '',
-        action: actionSkills.find(skill => skill.id === item.id) ?? null }));
+        action: actionSkills.find(skill => skill.id === item.id) ?? null,
+        teleport: item.system?.type === 'passive' && skillKey(item) !== 'guidance'
+          && TELEPORT_MOVEMENTS.some(key => key === skillKey(item)) ? skillKey(item) : null,
+        postCombat: pending?.skills.find(key => key === skillKey(item)) ?? null }));
+    if (guidanceAvailable(this.token.document)) skills.push({ id: 'guidance', name: 'Guidance', type: 'nearby ally',
+      action: null, teleport: 'guidance', postCombat: null });
 
     return {
       name: this.token.name,
@@ -274,6 +291,10 @@ export default class HolActionMenu extends foundry.applications.api.HandlebarsAp
       distance,
       consumables,
       skills,
+      hasPostMovement: !!pending,
+      canResolvePostMovement: !!pending && (canWait || (!state && canAct
+        && (!game.combat || game.combat.combatant?.token?.uuid === this.token.document.uuid))),
+      canTeleport: canAct && movement.tracked && !movement.reason && movement.remaining > 0 && !movement.canter,
       isShifter: hasTransformationWeapon(actor) || profile.isTransformed,
       isTransformed: profile.isTransformed,
       canTransform: !transformReason,
@@ -281,7 +302,12 @@ export default class HolActionMenu extends foundry.applications.api.HandlebarsAp
       isStaffUser,
       canAttack: canAct && !!weapon && !!actor.items.get(weapon.id) && canEquipWeapon(actor, actor.items.get(weapon.id)!)
         && !!target && inRange && (weapon.group !== 'staff' || profile.skills.has('wrathful-staff')),
-      canRescue: canAct && !configured && targetCon !== null && profile.derived.aid > targetCon,
+      carryingName: passenger?.name ?? null,
+      canRescue: canAct && !rescueReason,
+      rescueReason,
+      canDrop: canAct && !!passenger,
+      canTake: canAct && !takeReason,
+      takeReason,
       attackHint: !weapon ? 'No weapon equipped'
         : !actor.items.get(weapon.id) || !canEquipWeapon(actor, actor.items.get(weapon.id)!) ? 'Equip a proficient weapon'
         : !target ? 'Target an enemy to attack'
@@ -376,6 +402,63 @@ export default class HolActionMenu extends foundry.applications.api.HandlebarsAp
     }
   }
 
+  static async _onMovementSkill(this: HolActionMenu, _event: Event, element: HTMLElement): Promise<void> {
+    try {
+      const key = element.dataset['skillKey'] ?? '';
+      const source = this.token.document;
+      const pending = pendingMovement(source);
+      let request: MovementSkillRequest;
+      let labels: string[];
+      if (key === 'skip' || pending?.skills.some(value => value === key)) {
+        if (!pending) throw new Error('The post-combat movement window has ended.');
+        request = { kind: 'postCombat', key, targetId: null, pendingId: pending.id, option: 0, turnKey: rescueTurnKey(source) };
+        if (key === 'skip') { await requestMovementSkill(this.token, request); return; }
+        const foe = Array.from(source.parent!.tokens).find(token => token.id === pending.foeId);
+        const strategy = pending.skills.find(value => value === key)!;
+        if (!foe) throw new Error('The combat opponent is no longer on the scene.');
+        labels = postMovementPlans(source, foe, strategy).map(plan => plan.placements.map(({ token, path }) => {
+          const point = path.at(-1)!;
+          return `${token.name}: (${point.x / source.parent!.grid.size}, ${point.y / source.parent!.grid.size})`;
+        }).join('; '));
+      } else {
+        if (!this.target) throw new Error('Target the ally you want to move next to.');
+        const points = teleportDestinations(source, this.target.document, key);
+        if (!points.length) throw new Error('There is no free, passable adjacent destination.');
+        labels = points.map(point => `(${point.x / source.parent!.grid.size}, ${point.y / source.parent!.grid.size})`);
+        request = { kind: 'teleport', key, targetId: this.target.id, destination: points[0]!, turnKey: rescueTurnKey(source) };
+        const chosen = await HolActionMenu._chooseMovement(labels);
+        if (chosen === null) return;
+        request.destination = points[chosen]!;
+        await requestMovementSkill(this.token, request);
+        return;
+      }
+      const chosen = labels.length === 1 ? 0 : await HolActionMenu._chooseMovement(labels);
+      if (chosen === null) return;
+      request.option = chosen;
+      await requestMovementSkill(this.token, request);
+    } catch (error) {
+      console.error('HoL | Movement skill failed:', error);
+      ui.notifications?.error(error instanceof Error ? error.message : 'Movement skill failed. See the console.');
+    }
+  }
+
+  static async _chooseMovement(labels: string[]): Promise<number | null> {
+    const options = labels.map((text, index) => {
+      const label = document.createElement('span');
+      label.textContent = text;
+      return `<option value="${index}">${label.innerHTML}</option>`;
+    }).join('');
+    const index = await foundry.applications.api.DialogV2.prompt({
+      window: { title: 'Choose Movement Destination' },
+      content: `<p>Choose the destination (grid column, row).</p><select name="destination">${options}</select>`,
+      ok: { label: 'Move', callback: (_event: Event, button: HTMLButtonElement) =>
+        Number((button.form?.elements.namedItem('destination') as HTMLSelectElement).value) }
+    });
+    if (index === null || index === undefined) return null;
+    if (typeof index !== 'number' || !Number.isInteger(index) || !labels[index]) throw new Error('Choose a valid movement destination.');
+    return index;
+  }
+
   static async _onTransform(this: HolActionMenu): Promise<void> {
     try {
       await confirmTransform(this.token);
@@ -387,7 +470,40 @@ export default class HolActionMenu extends foundry.applications.api.HandlebarsAp
   }
 
   static async _onRescue(this: HolActionMenu): Promise<void> {
-    await rescueTarget(this.token, this.target);
+    try { await requestRescue(this.token, this.target, 'rescue'); }
+    catch (error) { HolActionMenu._rescueError(error); }
+  }
+
+  static _rescueError(error: unknown): void {
+    console.error('HoL | Rescue action failed:', error);
+    ui.notifications?.error(error instanceof Error ? error.message : 'Rescue action failed. See the console.');
+  }
+
+  static async _onTake(this: HolActionMenu): Promise<void> {
+    try { await requestRescue(this.token, this.target, 'take'); }
+    catch (error) { HolActionMenu._rescueError(error); }
+  }
+
+  static async _onDrop(this: HolActionMenu): Promise<void> {
+    try {
+      const spaces = rescueDropSpaces(this.token.document);
+      if (!spaces.length) throw new Error('There is no free, passable adjacent square to drop the unit.');
+      const size = this.token.document.parent!.grid.size;
+      const options = spaces.map((point, index) => {
+        const dx = (point.x - this.token.document.x) / size;
+        const dy = (point.y - this.token.document.y) / size;
+        return `<option value="${index}">${dy < 0 ? 'North' : dy > 0 ? 'South' : dx < 0 ? 'West' : 'East'} (${dx}, ${dy})</option>`;
+      }).join('');
+      const index = await foundry.applications.api.DialogV2.prompt({
+        window: { title: 'Drop Rescued Unit' },
+        content: `<p>Choose an adjacent space. The dropped unit cannot act until the next turn.</p><select name="space">${options}</select>`,
+        ok: { label: 'Drop', callback: (_event: Event, button: HTMLButtonElement) =>
+          Number((button.form?.elements.namedItem('space') as HTMLSelectElement).value) }
+      });
+      if (index === null || index === undefined) return;
+      if (typeof index !== 'number' || !spaces[index]) throw new Error('Choose a valid drop space.');
+      await requestRescue(this.token, null, 'drop', spaces[index]);
+    } catch (error) { HolActionMenu._rescueError(error); }
     void this.render();
   }
 
@@ -408,6 +524,11 @@ export default class HolActionMenu extends foundry.applications.api.HandlebarsAp
     const folder = element.dataset['folder'] ?? '';
     this._folder = this._folder === folder ? '' : folder;
     void this.render();
+  }
+
+  private _sceneUsesActor(actor: Actor | null | undefined): boolean {
+    return !!actor && (actor.uuid === this.token.actor?.uuid
+      || Array.from(this.token.document.parent?.tokens ?? []).some(token => token.actor?.uuid === actor.uuid));
   }
 
   static async _onEquip(this: HolActionMenu, _event: Event, element: HTMLElement): Promise<void> {
@@ -447,15 +568,16 @@ export default class HolActionMenu extends foundry.applications.api.HandlebarsAp
     if (this._targetHook !== null) return;
     this._targetHook = Hooks.on('targetToken', () => this._scheduleRefresh());
     this._actorHook = Hooks.on('updateActor', (actor: Actor) => {
-      if (actor.uuid === this.token.actor?.uuid) this._scheduleRefresh();
+      if (this._sceneUsesActor(actor)) this._scheduleRefresh();
     });
     this._combatantHook = Hooks.on('updateCombatant', () => this._scheduleRefresh());
     this._combatHook = Hooks.on('updateCombat', () => this._scheduleRefresh());
     this._itemHook = Hooks.on('updateItem', (item: Item) => {
-      if (item.actor?.uuid === this.token.actor?.uuid) this._scheduleRefresh();
+      if (this._sceneUsesActor(item.actor)) this._scheduleRefresh();
     });
     this._tokenHook = Hooks.on('updateToken', (token: TokenDocument) => {
-      if (token.uuid === this.token.document.uuid || token.uuid === this.target?.document.uuid) this._scheduleRefresh();
+      if (token.uuid === this.token.document.uuid || token.uuid === this.target?.document.uuid
+        || (token.parent && token.parent.id === this.token.document.parent?.id)) this._scheduleRefresh();
     });
   }
 
