@@ -43,7 +43,17 @@ Back up the world and packs before replacing any character items or seeded edits
 Blank weapon or refine costs mean the rules do not specify a price.
 
 One-time scene setup
-Tag terrain. Open the scene, go to the Regions layer, draw a region over the forest/water/wall/etc., select it, then click the Tag Terrain tool (mountain-sun icon, GM only). Pick a terrain type from the dialog. Terrain is read from regions — untagged map art does nothing.
+Create terrain. On the Tiles layer, use **Create Terrain Tile** (mountain-sun
+icon, GM only). Choose a terrain, its size in grid spaces, and optionally an
+image path. Tiles use matching stock Foundry images and appear at the centre of
+your view. Move, resize, rotate, duplicate, or delete them using Foundry's normal
+tile tools. **Tag Terrain** also assigns rules to existing selected map-art tiles.
+Existing tagged Regions remain supported. Tiles override Regions; the highest
+sorted visible terrain tile wins when tiles overlap. Terrain uses the unit's
+centre point, not the transparent pixels in the image. Hidden tiles do not apply.
+Units on uncovered ground automatically use Plain / Floor, ignoring old manual
+terrain overrides. Terrain is refreshed after token/tile/Region edits and scene
+loading. Ordinary untagged map art does not affect terrain.
 Drop tokens for your units. Set each token's Disposition (Friendly/Hostile/Neutral) correctly; legacy phase bookkeeping uses disposition, while configured unit types use the assignments below.
 Start a Combat Encounter with all those tokens in the tracker. Turn, status and charge automation only runs while a combat exists.
 Per-turn use
@@ -54,21 +64,34 @@ title bar to save a preferred position for your user; off-screen positions are
 adjusted to keep the panel accessible.
 Use Foundry's target control to select another unit for Attack or Rescue.
 Open a folder to see its contents; opening another folder closes the first.
-The Movement folder shows the allowance, but movement used is not yet tracked.
-The Terrain button sets a manual terrain; tagged regions override it while
-the unit is inside them, and untagged locations use the manual setting.
+The Movement folder shows used / total and remaining movement. In combat,
+everyone (including the GM) must respect the budget and activate their unit
+before moving in configured phases. The active GM validates and resolves
+movement requests; it must view the moving unit's scene. Successful private
+movement requests are deleted, not posted as ongoing chat announcements.
+Movement resets for each unit's new round/phase, not whenever the panel opens
+or a token is reselected. Spent movement is saved on the token across reloads.
+Every crossed square is checked, including on long drags and ruler paths.
+Plain costs 1; terrain uses the unit's movement type, skills, and equipped
+weapon. Square-grid combat movement must be grid-snapped; diagonals cost 2 on
+Plain, add the entered terrain's penalty once, and cannot cut impassable corners.
+Overspending rejects the entire move and shows a warning. There is no GM bypass.
+Movement must precede actions; Canter provides a separate 2-point allowance
+after actions are spent, before Wait. Outside combat movement is free, but
+impassable terrain is still checked. The Terrain button reports detected
+terrain instead of setting a manual override.
 Attack lists carried weapons the unit is proficient with. E equips and U unequips.
 
 Attack — needs exactly one target. Greyed out with a reason if you have no weapon, are out of range, or
-are holding a staff without Wrathful Staff.
+are holding a staff without Wrathful Staff. Equipped staves also offer **Staff Effects** in this folder.
 Use Item — one button per consumable in your inventory, showing remaining uses.
 Action Skills — equipped Rally skills, Bliss, Alert Stance, Dark Spikes, and GM
 Upheaval and Self-Destruct are available during configured phases. When using a
 Rally, choose any additional Rally skills to apply to the same adjacent ally.
 Transform / Untransform — shifters only.
 Rescue — legacy announcement only; resolve manually in configured phases.
-Wait — finishes the unit's whole action in a configured phase. The GM advances
-the phase manually using `/hol next`.
+Wait — ends the activated unit's turn in a configured phase, even after its
+actions are spent. The GM advances the phase manually using `/hol next`.
 Open Sheet.
 The panel refreshes when targets, units, combatants, or phases change.
 
@@ -90,13 +113,33 @@ the combat scene; their client checks the attacking unit's ownership, recomputes
 the forecast, rolls the exchange, applies the results, and posts a combat card.
 The private request message reports failures. Other Strategies, and Technique
 and Reflex Combat Arts during an exchange, remain manual.
-In configured phases, initiating combat spends the unit's whole action and
-prevents another attack or Wait until its next phase.
+In configured phases, initiating combat spends the unit's whole action; use
+Wait afterward to finish its turn and allow another unit to activate.
+
+Staff effects
+
+Every equipped staff has an innate Heal effect. Target an ally and choose
+**Staff Effects** in the action panel, or use the equipped-weapon dice button
+and choose Heal. Restore and the Berserk, Break, Shock, and Silence refines
+add separate choices. Debilitating effects target an enemy and roll Hit against
+Avoid; all effects grant one Charge and spend a whole action in configured
+phases. Physic extends each effect's range to 7; other staff refines do not
+extend Heal or Restore. The active GM validates and resolves these requests.
+Rescue and Warp effects, and staves with Harmful or Sacrificial, require manual
+resolution.
 
 What it does for you vs. what you still do
 Automated: hit rolls vs Avoid (ties to defender), advantage/disadvantage thresholds, crits vs Critical Avoid, follow-ups at 4+ Speed, Vantage/Desperation ordering, weapon triangle Hit and Tri, effective-damage tripling (and the Shield skills that negate it), post-combat damage, status infliction from refines, Charge gain, terrain Avoid/Def, and support bonuses when partners are within 2 tiles.
 
-Still manual: moving tokens (movement cost is reported as a notification, and the system only blocks moves into impassable ground), choosing Combat Arts during
+Transformed weapon refines scale Speed, Defense, Resistance, Hit, Avoid, Movement,
+and Max Range with the current Gauge, including rounding up half-Gauge bonuses.
+Even Stronger/Odd-Shaped damage and Even Brighter/Oddly Glowing healing use the
+encounter round's parity. Healing requires the weapon to be equipped, restores
+only missing HP, and is reported with other phase-start outcomes. Curse weapons
+can apply Poison and their other debilitating refines together on a qualifying
+hit. Cheap, Close, and Sealed cannot be removed or replaced through the weapon sheet.
+
+Still manual: choosing where to move tokens, choosing Combat Arts during
 combat, unsupported action skills, rescue positioning, and anything narrative.
 
 Phase bookkeeping
@@ -107,11 +150,14 @@ Create an encounter and add its units, then use the combat tracker:
 2. The GM assigns each unit to a phase using its tracker dropdown, then selects
    **Start phases**. No initiative rolls are needed.
 3. During a phase, a player selects **Activate** on an owned unit; the GM can
-   activate any unit. Only one unit may act at a time. Spending a whole action
-   or two half actions marks it Done and frees the next unit to activate.
-4. The GM selects **Next phase** when ready. The system announces the phase,
-   applies phase-start effects, and counts down statuses inflicted by that
-   phase. Assigned units cannot change phase after phases begin.
+   activate any unit. Only one unit may act at a time. The active unit stays
+   active after spending its actions; select **Wait** to finish its turn and
+   free the next unit. The active unit appears first in its phase group and
+   finished units appear last.
+4. The GM selects **Next phase** when ready. Phases without assigned units are
+   skipped. The system applies phase-start effects and counts down statuses
+   inflicted by the phase; chat reports unit changes, not phase announcements.
+   Assigned units cannot change phase after phases begin.
 
 The active GM must be connected and viewing the encounter's scene to process
 activation and actions. Phases use the system's own turn counter, not Foundry's
@@ -124,11 +170,13 @@ Existing phase-owned statuses must be cleared before starting custom phases
 and reapplied after the first phase starts. If a phase is interrupted, check
 and correct any partially applied effects, then use `/hol resume` before
 advancing. Wait, supported self-use consumables, and the supported action skills
-also spend the whole action through the active GM. Rally and Alert Stance expire
+also spend the whole action through the active GM. Successful private action
+requests are removed from chat; failures remain visible to the requester and GM.
+Rally and Alert Stance expire
 at the start of the user's next phase, not at the end of the current phase;
 their effects are also cleared when the encounter ends. For Dark Spikes and
 Upheaval, assign every unit on the scene to an encounter phase before use.
-Other actions, other half actions, movement budgets, and
+Other actions, other half actions, and
 most skills are not yet automated. A failed action after spending may
 require the GM to correct the combatant's
 `heroes-of-lite.wholeAction` flag before retrying.

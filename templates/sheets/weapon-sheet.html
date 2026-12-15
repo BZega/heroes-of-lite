@@ -68,10 +68,11 @@
 
             <h3>Innate Attributes</h3>
             <div class="tag-list">
+                {{#if innateHeal}}<span class="hol-tag innate-attribute-tag" data-refine-id="refine.heal" title="Innate staff effect">Heal</span>{{/if}}
                 {{#each innateRefines}}
                     <span class="hol-tag innate-attribute-tag" data-refine-id="{{this.id}}">{{this.name}}</span>
                 {{else}}
-                    <span class="empty-text">None</span>
+                    {{#unless innateHeal}}<span class="empty-text">None</span>{{/unless}}
                 {{/each}}
             </div>
         </div>

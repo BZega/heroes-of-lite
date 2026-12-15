@@ -96,22 +96,45 @@ async function advanceUnitPhaseLocked(combat: Combat): Promise<void> {
     throw new Error('Clear phase-owned statuses before starting custom phases, then reapply them after the first phase begins.');
   }
 
-  const index = (state.index + 1) % state.types.length;
-  const round = state.index < 0 ? 1 : state.round + (index === 0 ? 1 : 0);
+  const occupied = new Set(actorTypes.values());
+  let index = state.index;
+  let round = state.index < 0 ? 1 : state.round;
+  do {
+    index = (index + 1) % state.types.length;
+    if (index === 0 && state.index >= 0) round += 1;
+  } while (!occupied.has(state.types[index]!));
   const next: PhaseState = { ...state, index, round, activationRequired: true };
   const type = state.types[index]!;
   const members = Array.from(actors.entries())
     .filter(([id]) => actorTypes.get(id) === type).map(([, actor]) => actor);
+  const notes = new Map<string, { entries: string[]; hidden: boolean }>();
+  const isHidden = (actor: Actor): boolean => combatants.some(entry =>
+    entry.actor?.uuid === actor.uuid && (entry.hidden || entry.token?.hidden));
+  const record = (actor: Actor, entries: string[], source = actor): void => {
+    if (!entries.length) return;
+    const previous = notes.get(actor.uuid);
+    notes.set(actor.uuid, { entries: [...(previous?.entries ?? []), ...entries],
+      hidden: !!previous?.hidden || isHidden(actor) || isHidden(source) });
+  };
 
   await combat.setFlag(SYSTEM_ID, 'phases', { ...next, blocked: true });
   if (state.index >= 0) await onPhaseEnd(combat, actors.values(), state.types[state.index]!);
   for (const actor of actors.values()) await clearPhaseSkillBuffs(actor, combat.id, 'phaseStart', type);
-  for (const actor of members) await runPositivePhaseStart(actor);
+  for (const actor of members) record(actor, await runPositivePhaseStart(actor, combat));
   const skillNotes = await onPhaseStart(combat, state.assignments, type);
-  for (const actor of actors.values()) await advanceStatusPhase(actor, `phase:${type}`);
-  for (const actor of members) await runNegativePhaseStart(actor, combat);
-  const skills = skillNotes.length ? `<ul>${skillNotes.map(note => `<li>${escapeHtml(note)}</li>`).join('')}</ul>` : '';
-  await ChatMessage.create({ content: `<p>Turn ${round}: <strong>${escapeHtml(type)}</strong> phase begins.</p>${skills}` });
+  for (const note of skillNotes) record(note.actor, [note.text], note.source);
+  for (const actor of actors.values()) {
+    const expired = await advanceStatusPhase(actor, `phase:${type}`);
+    if (expired.length) record(actor, [`recovered from ${expired.join(', ')}`]);
+  }
+  for (const actor of members) record(actor, await runNegativePhaseStart(actor, combat));
+  for (const [id, note] of notes) {
+    const actor = actors.get(id)!;
+    await ChatMessage.create({
+      content: `<p class="hol-chat-line"><strong>${escapeHtml(actor.name)}</strong>: ${note.entries.map(escapeHtml).join('; ')}.</p>`,
+      ...(note.hidden ? { whisper: [game.users.activeGM!.id] } : {})
+    });
+  }
   await combat.setFlag(SYSTEM_ID, 'phases', { ...next, blocked: false });
 }
 

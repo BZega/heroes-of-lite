@@ -1,9 +1,10 @@
 import HolItemSheetBase from './holItemSheetBase.ts';
 import { sheetTemplate } from '../constants.ts';
 import { findRefineById, getDragEventData, toNumber } from '../helpers.ts';
-import { weaponRefines, weaponTags } from '../refineIndex.ts';
+import { getRefine, weaponRefines, weaponTags } from '../refineIndex.ts';
 import { syncRefineEffects } from '../effects/buffs.ts';
 import type { RefineSlot } from '../../types/hol.ts';
+import { SYSTEM_ID } from '../constants.ts';
 
 const WEAPON_TYPE_NAMES: Record<string, string> = {
   sword: 'Sword',
@@ -43,9 +44,13 @@ export default class HolWeaponSheet extends HolItemSheetBase {
     const innateRefines: { id: string; name: string }[] = [];
     for (const refineId of (context['system'].innateAttributes ?? []) as string[]) {
       const refine = await findRefineById(refineId);
-      if (refine) innateRefines.push({ id: refine.id, name: refine.name });
+      if (refine && !(context['system'].weaponGroup === 'staff'
+        && refine.flags?.[SYSTEM_ID]?.sourceId === 'refine.heal')) {
+        innateRefines.push({ id: refine.id, name: refine.name });
+      }
     }
     context['innateRefines'] = innateRefines;
+    context['innateHeal'] = context['system'].weaponGroup === 'staff';
 
     return context;
   }
@@ -221,7 +226,9 @@ export default class HolWeaponSheet extends HolItemSheetBase {
       ui.notifications.warn('The refine could not be found and cannot be removed.');
       return;
     }
-    if (refineItem.system?.tags?.includes('refine:permanent')) {
+    const sourceId = refineItem.flags?.[SYSTEM_ID]?.sourceId;
+    const sourceRefine = getRefine(typeof sourceId === 'string' ? sourceId : refineId);
+    if (refineItem.system?.tags?.includes('refine:permanent') || sourceRefine?.tags.has('refine:permanent')) {
       ui.notifications.warn('This refine cannot be removed or changed.');
       return;
     }

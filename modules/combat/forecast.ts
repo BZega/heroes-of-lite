@@ -11,9 +11,10 @@ import { buildForecast } from './engine.ts';
 import { tokenDistance } from './apply.ts';
 import { requestCombat, requestEquipment } from './authority.ts';
 import { availableCombatStrategies, validateCombatStrategies } from './strategies.ts';
-import { phaseState } from './phaseState.ts';
+import { phaseRound, phaseState } from './phaseState.ts';
 import type { CombatStrategy } from './strategies.ts';
 import type { CombatForecast, ForecastSide, UnitProfile } from '../../types/hol.ts';
+import { promptStaffEffect } from './staff.ts';
 
 const percent = (value: number): string => `${Math.round(value * 100)}%`;
 
@@ -68,6 +69,11 @@ export default class HolCombatForecast extends foundry.applications.api.Handleba
       ui.notifications?.warn('You do not control that unit.');
       return null;
     }
+    const profile = buildUnitProfile(attackerToken.actor, { weaponTags });
+    if (profile.equipped?.group === 'staff') {
+      const combat = await promptStaffEffect(attackerToken, defenderToken, profile.skills.has('wrathful-staff'));
+      if (!combat) return null;
+    }
     const app = new this(attackerToken, defenderToken);
     return app.render({ force: true }) as Promise<HolCombatForecast>;
   }
@@ -78,7 +84,7 @@ export default class HolCombatForecast extends foundry.applications.api.Handleba
     const defender = buildUnitProfile(this.defenderToken.actor!, { weaponTags });
     const distance = tokenDistance(this.attackerToken, this.defenderToken);
     return { attacker, defender, distance, forecast: buildForecast({
-      attacker, defender, distance, context: { attackerStrategies: this._strategies }
+      attacker, defender, distance, turn: phaseRound(game.combat) || 1, context: { attackerStrategies: this._strategies }
     }) };
   }
 

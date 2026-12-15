@@ -75,8 +75,8 @@ export async function applyCombatResult(
 
     // Statuses land after the exchange (rules p.29) and are owned by whoever
     // inflicted them, so their phase is the one that counts them down.
-    const inflicted = result.postCombat.find(entry => entry.target === side && entry.type === 'status');
-    if (inflicted?.status) {
+    for (const inflicted of result.postCombat.filter(entry => entry.target === side && entry.type === 'status')) {
+      if (!inflicted.status) continue;
       const sourceSide: CombatSide = side === 'attacker' ? 'defender' : 'attacker';
       await applyStatus(actor, inflicted.status, {
         source: tokens[sourceSide].actor,

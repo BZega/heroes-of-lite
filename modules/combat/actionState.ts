@@ -3,18 +3,26 @@ import { buildUnitProfile } from '../rules.ts';
 import { phaseState, unitPhase } from './phaseState.ts';
 
 export function spentWholeAction(combatant: Combatant, round: number, type: string): boolean {
-  const previous = combatant.flags?.[SYSTEM_ID]?.['wholeAction'];
+  return phaseFlag(combatant, 'wholeAction', round, type);
+}
+
+export function endedTurn(combatant: Combatant, round: number, type: string): boolean {
+  return phaseFlag(combatant, 'endedTurn', round, type);
+}
+
+function phaseFlag(combatant: Combatant, key: 'wholeAction' | 'endedTurn', round: number, type: string): boolean {
+  const previous = combatant.flags?.[SYSTEM_ID]?.[key];
   if (previous === undefined) return false;
   if (!previous || typeof previous !== 'object'
     || !Number.isInteger((previous as Record<string, unknown>).round)
     || typeof (previous as Record<string, unknown>).type !== 'string') {
-    throw new Error('Invalid whole action state; the GM must correct it.');
+    throw new Error(`Invalid ${key} state; the GM must correct it.`);
   }
   return (previous as Record<string, unknown>).round === round
     && (previous as Record<string, unknown>).type === type;
 }
 
-/** A spent or previous-phase activation is no longer active. */
+/** A finished, defeated, or previous-phase activation is no longer active. */
 export function activeUnit(combat: Combat): Combatant | null {
   const state = phaseState(combat);
   if (!state || state.index < 0) return null;
@@ -32,12 +40,14 @@ export function activeUnit(combat: Combat): Combatant | null {
   const combatant = combat.combatants.find(entry => entry.id === data.id);
   if (!combatant || !combatant.actor || buildUnitProfile(combatant.actor).currentHP <= 0
     || state.assignments[combatant.id] !== type
-    || spentWholeAction(combatant, state.round, type)) return null;
+    || endedTurn(combatant, state.round, type)) return null;
   return combatant;
 }
 
 /** Check a whole action in a configured encounter, or leave legacy combat unchanged. */
-export function availableWholeAction(token: Token, requirePhase = false, requireActive = true): Combatant | null {
+export function availableWholeAction(
+  token: Token, requirePhase = false, requireActive = true, allowSpent = false
+): Combatant | null {
   const combat = game.combat;
   const state = phaseState(combat);
   if (!combat || !state || state.index < 0) {
@@ -54,13 +64,24 @@ export function availableWholeAction(token: Token, requirePhase = false, require
   }
   const combatant = combat.combatants.find(entry => entry.token?.uuid === token.document.uuid);
   if (!combatant) throw new Error('The unit is not in this encounter.');
-  if (spentWholeAction(combatant, state.round, type)) {
+  if (endedTurn(combatant, state.round, type)) throw new Error('This unit has already ended its turn this phase.');
+  if (!allowSpent && spentWholeAction(combatant, state.round, type)) {
     throw new Error('This unit has already spent its whole action this phase.');
   }
   if (requireActive && state.activationRequired && activeUnit(combat)?.id !== combatant.id) {
     throw new Error('Activate this unit in the combat tracker before acting.');
   }
   return combatant;
+}
+
+export async function finishUnitTurn(token: Token): Promise<void> {
+  const combatant = availableWholeAction(token, true, true, true)!;
+  const state = phaseState(game.combat)!;
+  const phase = { round: state.round, type: state.types[state.index] };
+  await combatant.update({
+    [`flags.${SYSTEM_ID}.wholeAction`]: phase,
+    [`flags.${SYSTEM_ID}.endedTurn`]: phase
+  });
 }
 
 export async function spendWholeAction(token: Token, requirePhase = false): Promise<void> {
@@ -70,8 +91,8 @@ export async function spendWholeAction(token: Token, requirePhase = false): Prom
   await combatant.setFlag(SYSTEM_ID, 'wholeAction', { round: state.round, type: state.types[state.index] });
 }
 
-export function halfActionsUsed(token: Token): number {
-  const combatant = availableWholeAction(token, true)!;
+export function halfActionsUsed(token: Token, allowSpent = false): number {
+  const combatant = availableWholeAction(token, true, true, allowSpent)!;
   const state = phaseState(game.combat)!;
   const value = combatant.flags?.[SYSTEM_ID]?.['halfActions'];
   if (value === undefined) return 0;

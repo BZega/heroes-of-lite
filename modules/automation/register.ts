@@ -10,7 +10,7 @@ import { runPhaseStart } from '../combat/actions.ts';
 import { advanceStatusPhase } from '../effects/statuses.ts';
 import { clearPhaseSkillBuffs, clearTonics } from '../effects/buffs.ts';
 import { inferWeaponGroup, MAGICAL_WEAPON_GROUPS } from '../data/common.ts';
-import { promptRegionTerrain, reportMovement, syncSceneTerrain } from './terrain.ts';
+import { createTerrainTile, promptTerrainTile, promptRegionTerrain, reportMovement, syncSceneTerrain } from './terrain.ts';
 import { phaseState } from '../combat/phaseState.ts';
 import {
   advanceUnitPhase, assignUnitType, configureUnitTypes, promptAssignUnitType,
@@ -20,6 +20,12 @@ import {
 function reportPhaseError(error: unknown): void {
   console.error('HoL | Phase management failed:', error);
   ui.notifications?.error(error instanceof Error ? error.message : 'Phase management failed. See the console.');
+}
+
+function escapeChat(value: string): string {
+  const element = document.createElement('span');
+  element.textContent = value;
+  return element.innerHTML;
 }
 
 /**
@@ -61,7 +67,7 @@ async function quickAttack(): Promise<void> {
   const attacker = canvas?.tokens?.controlled?.[0] ?? game.user.character?.getActiveTokens()?.[0];
   const targets = Array.from(game.user.targets);
   if (targets.length !== 1) {
-    ui.notifications?.warn('Target exactly one enemy to attack.');
+    ui.notifications?.warn('Target exactly one unit first.');
     return;
   }
   await HolCombatForecast.open(attacker, targets[0]);
@@ -73,6 +79,8 @@ export function registerApi(): void {
     attack: (attacker: Token, defender: Token) => HolCombatForecast.open(attacker, defender),
     quickAttack,
     tagRegionTerrain: promptRegionTerrain,
+    createTerrainTile,
+    openTerrainPalette: promptTerrainTile,
     syncTerrain: syncSceneTerrain,
     movementReport: reportMovement,
     runPhaseStart,
@@ -164,26 +172,25 @@ export function registerChatCommands() {
   });
 }
 
-/** GM tool on the Regions layer for tagging terrain. */
+/** GM tools for creating terrain Tiles and tagging Tiles or Regions. */
 export function registerSceneControls() {
   Hooks.on('getSceneControlButtons', controls => {
     if (!game.user.isGM) return;
-    const regions = Array.isArray(controls)
-      ? controls.find(control => control.name === 'regions')
-      : controls.regions;
-    if (!regions) return;
-
-    const tool = {
-      name: 'holTerrain',
-      title: 'Tag Terrain',
-      icon: 'fas fa-mountain-sun',
-      button: true,
-      onChange: () => promptRegionTerrain(),
-      onClick: () => promptRegionTerrain()
-    };
-
-    if (Array.isArray(regions.tools)) regions.tools.push(tool);
-    else regions.tools[tool.name] = tool;
+    for (const layer of ['regions', 'tiles'] as const) {
+      const control = Array.isArray(controls) ? controls.find(control => control.name === layer) : controls[layer];
+      if (!control) continue;
+      const add = (name: string, title: string, action: () => Promise<void>): void => {
+        const tool = { name, title, icon: 'fas fa-mountain-sun', button: true,
+          onChange: () => { void action().catch(error => {
+            console.error('HoL | Terrain editing failed:', error);
+            ui.notifications?.error(error instanceof Error ? error.message : 'Terrain editing failed. See the console.');
+          }); } };
+        if (Array.isArray(control.tools)) control.tools.push(tool);
+        else control.tools[name] = tool;
+      };
+      add('holTerrain', 'Tag Terrain', () => promptRegionTerrain(layer));
+      if (layer === 'tiles') add('holCreateTerrain', 'Create Terrain Tile', promptTerrainTile);
+    }
   });
 }
 
@@ -195,20 +202,22 @@ export function registerSceneControls() {
  * Phase begins, every status an enemy inflicted ticks, wherever it landed.
  */
 async function advancePhaseStatuses(combat: Combat, phaseOwner: number): Promise<void> {
-  const reported: string[] = [];
   const seen = new Set<string>();
 
   for (const combatant of combat.combatants) {
     const actor = combatant.actor;
-    if (actor?.type !== 'unit' || seen.has(actor.id)) continue;
-    seen.add(actor.id);
+    if (actor?.type !== 'unit' || seen.has(actor.uuid)) continue;
+    seen.add(actor.uuid);
 
     const expired = await advanceStatusPhase(actor, phaseOwner);
-    if (expired.length) reported.push(`<strong>${actor.name}</strong> recovered from ${expired.join(', ')}`);
-  }
-
-  if (reported.length) {
-    await ChatMessage.create({ content: `<p class="hol-chat-line">${reported.join('; ')}.</p>` });
+    if (expired.length) {
+      const hidden = Array.from(combat.combatants).some(entry =>
+        entry.actor?.uuid === actor.uuid && (entry.hidden || entry.token?.hidden));
+      await ChatMessage.create({
+        content: `<p class="hol-chat-line"><strong>${escapeChat(actor.name)}</strong> recovered from ${expired.map(escapeChat).join(', ')}.</p>`,
+        ...(hidden ? { whisper: [game.users.activeGM!.id] } : {})
+      });
+    }
   }
 }
 
@@ -248,7 +257,8 @@ export function registerTurnAutomation() {
     if (notes.length) {
       await ChatMessage.create({
         speaker: ChatMessage.getSpeaker({ actor }),
-        content: `<p class="hol-chat-line"><strong>${actor.name}</strong> phase start: ${notes.join(', ')}.</p>`
+        content: `<p class="hol-chat-line"><strong>${escapeChat(actor.name)}</strong>: ${notes.map(escapeChat).join('; ')}.</p>`,
+        ...(combatant.hidden || combatant.token?.hidden ? { whisper: [game.users.activeGM!.id] } : {})
       });
     }
   });

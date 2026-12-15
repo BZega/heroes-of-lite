@@ -7,19 +7,22 @@
     {{#if actionReason}}<p class="action-notice">{{actionReason}}</p>{{/if}}
     <div class="command-layout {{#if folder}}has-open-folder{{/if}}">
     <nav class="command-folders" aria-label="Unit actions">
-        <button type="button" data-action="folder" data-folder="movement" aria-expanded="{{#if (eq folder 'movement')}}true{{else}}false{{/if}}"><i class="fas fa-person-walking"></i><span>Movement</span></button>
+        <button type="button" data-action="folder" data-folder="movement" class="{{#if movementExhausted}}movement-exhausted{{/if}}" aria-expanded="{{#if (eq folder 'movement')}}true{{else}}false{{/if}}" title="{{movementReason}}"><i class="fas fa-person-walking"></i><span>Movement</span></button>
         <button type="button" data-action="folder" data-folder="skills" aria-expanded="{{#if (eq folder 'skills')}}true{{else}}false{{/if}}"><i class="fas fa-star"></i><span>Skills</span></button>
         <button type="button" data-action="terrain"><i class="fas fa-mountain"></i><span>Terrain</span></button>
         <button type="button" data-action="folder" data-folder="attack" aria-expanded="{{#if (eq folder 'attack')}}true{{else}}false{{/if}}"><i class="fas fa-khanda"></i><span>Attack</span></button>
         <button type="button" data-action="folder" data-folder="items" aria-expanded="{{#if (eq folder 'items')}}true{{else}}false{{/if}}"><i class="fas fa-flask"></i><span>Items</span></button>
         <button type="button" data-action="rescue" {{#unless canRescue}}disabled{{/unless}} title="{{#if configured}}Rescue requires manual resolution during configured phases{{else}}Rescue the targeted ally{{/if}}"><i class="fas fa-hands-holding"></i><span>Rescue</span></button>
-        <button type="button" data-action="wait" {{#unless configured}}disabled{{/unless}} {{#unless canAct}}disabled{{/unless}}><i class="fas fa-hourglass-half"></i><span>Wait</span></button>
+        <button type="button" data-action="wait" {{#unless canWait}}disabled{{/unless}} title="{{waitReason}}"><i class="fas fa-hourglass-half"></i><span>Wait</span></button>
         {{#if isShifter}}<button type="button" data-action="transform" {{#unless canTransform}}disabled{{/unless}} title="{{transformReason}}"><i class="fas fa-paw"></i><span>{{#if isTransformed}}Untransform{{else}}Transform{{/if}}</span></button>{{/if}}
     </nav>
 
     {{#if (eq folder 'movement')}}
     <section class="command-detail">
-        <strong>Movement</strong><span>Used: not tracked / {{move}} available</span>
+        <strong>{{#if canterMovement}}Canter{{else}}Movement{{/if}}</strong>
+        <span>{{movementUsed}} / {{movementTotal}} used &middot; {{movementRemaining}} remaining</span>
+        {{#unless movementTracked}}<small>Free movement outside combat</small>{{/unless}}
+        {{#if movementReason}}<small>{{movementReason}}</small>{{/if}}
         <small>{{terrain}} &middot; {{terrainCost}} per tile</small>
     </section>
     {{/if}}
@@ -44,7 +47,7 @@
         {{#if hasSelectedWeapon}}{{#if targetName}}
         <button type="button" class="command-attack" data-action="attack" {{#unless canAttack}}disabled{{/unless}} title="{{attackHint}}"><i class="fas fa-dice-d20"></i> Attack</button>
         {{/if}}{{/if}}
-        {{#if isStaffUser}}<button type="button" data-action="staffEffect" {{#if configured}}disabled{{/if}} {{#unless canAct}}disabled{{/unless}} title="{{#if configured}}Resolve staff effects manually during configured phases{{else}}Use staff effect{{/if}}">Staff Effect</button>{{/if}}
+        {{#if isStaffUser}}<button type="button" data-action="staffEffect" {{#unless canAct}}disabled{{/unless}} title="Choose a staff effect for the targeted unit">Staff Effects</button>{{/if}}
     </section>
     {{/if}}
     {{#if (eq folder 'items')}}

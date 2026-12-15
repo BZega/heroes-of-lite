@@ -1,204 +1,199 @@
-/**
- * Terrain automation.
- *
- * Scene Regions tagged with a `heroes-of-lite.terrain` flag write their terrain
- * onto whichever unit is standing in them, so players never set it by hand.
- */
-
 import { SYSTEM_ID } from '../constants.ts';
-import { TERRAIN, terrainChoices, terrainMoveCost, buildUnitProfile, movementReport } from '../rules.ts';
+import { TERRAIN, terrainChoices, buildUnitProfile, movementReport } from '../rules.ts';
 import { weaponTags } from '../refineIndex.ts';
 import { applyStatus } from '../effects/statuses.ts';
 import { unitPhase } from '../combat/phaseState.ts';
 
 const FLAG = 'terrain';
 
+export const TERRAIN_IMAGES: Record<string, string> = {
+  plain: 'icons/environment/wilderness/terrain-rocky-ground.webp',
+  forest: 'icons/environment/wilderness/tree-oak.webp',
+  mountain: 'icons/environment/wilderness/cave-entrance-mountain.webp',
+  fort: 'icons/environment/settlement/castle-tan.webp',
+  throne: 'icons/environment/settlement/castle.webp',
+  water: 'icons/environment/wilderness/terrain-river-road-gray.webp',
+  house: 'icons/environment/settlement/house-city.webp',
+  desert: 'icons/environment/wilderness/terrain-rocks-brown.webp',
+  bridge: 'icons/environment/settlement/bridge-stone.webp',
+  miasma: 'icons/svg/poison.svg',
+  magicVein: 'icons/environment/wilderness/altar-hidden.webp',
+  cursedVein: 'icons/environment/wilderness/portal.webp',
+  pitfall: 'icons/environment/traps/trap-jaw-steel.webp',
+  wall: 'icons/environment/settlement/city-wall.webp',
+  crackedWall: 'icons/environment/wilderness/wall-ruins.webp',
+  door: 'icons/environment/wilderness/mine-interior-dungeon-door.webp',
+  chest: 'icons/containers/chest/chest-elm-steel-brown.webp'
+};
+
 const reportFailure = (error: unknown): void => {
   console.error('HoL | Terrain sync failed:', error);
   ui.notifications?.error(`Heroes of Lite terrain sync failed: ${error instanceof Error ? error.message : String(error)}`);
 };
 
-/** Terrain tagged on a region, or null if it is not a terrain region. */
-function regionTerrain(region: RegionDocument | null | undefined): string | null {
-  const key = region?.flags?.[SYSTEM_ID]?.[FLAG] as string | undefined;
-  return key && Object.hasOwn(TERRAIN, key) ? key : null;
+function taggedTerrain(document: { flags: DocumentFlags }): string | null {
+  const key = document.flags?.[SYSTEM_ID]?.[FLAG];
+  if (key === undefined || key === '') return null;
+  if (typeof key !== 'string' || !Object.hasOwn(TERRAIN, key)) throw new Error('Invalid terrain tag. Retag the terrain as the GM.');
+  return key;
 }
 
-/** Does this region contain the token's centre point? */
-function regionContainsToken(region: RegionDocument, tokenDocument: TokenDocument): boolean {
-  const object = region.object;
-  const gridSize = canvas?.grid?.size ?? 100;
-  const center: Point = tokenDocument.object?.center ?? {
-    x: tokenDocument.x + (tokenDocument.width * gridSize) / 2,
-    y: tokenDocument.y + (tokenDocument.height * gridSize) / 2
-  };
+function tileContains(tile: TileDocument, point: Point): boolean {
+  const angle = -(tile.rotation ?? 0) * Math.PI / 180;
+  const dx = point.x - tile.x - tile.width / 2;
+  const dy = point.y - tile.y - tile.height / 2;
+  const x = dx * Math.cos(angle) - dy * Math.sin(angle) + tile.width / 2;
+  const y = dx * Math.sin(angle) + dy * Math.cos(angle) + tile.height / 2;
+  return x >= 0 && x < tile.width && y >= 0 && y < tile.height;
+}
 
-  try {
-    if (typeof object?.testPoint === 'function') {
-      return object.testPoint(center, tokenDocument.elevation ?? 0);
-    }
-  } catch {
-    // Fall through to the membership check below.
+/** Tile terrain overrides Regions; the highest sorted matching tile wins. */
+export function terrainAtPosition(scene: Scene | null, position: Point, token: TokenDocument): string {
+  const size = scene?.grid.size ?? canvas?.grid?.size ?? 100;
+  const point = { x: position.x + token.width * size / 2, y: position.y + token.height * size / 2 };
+  let terrain = 'plain';
+  for (const region of Array.from(scene?.regions ?? []).sort((a, b) => (a.sort ?? 0) - (b.sort ?? 0))) {
+    const key = taggedTerrain(region);
+    if (!key) continue;
+    if (!region.object) throw new Error('A terrain Region is not ready. Wait for the scene to finish loading.');
+    if (region.object.testPoint(point, token.elevation ?? 0)) terrain = key;
   }
-  return region.tokens?.has?.(tokenDocument) ?? false;
-}
-
-/**
- * Terrain under a token. When regions overlap, the last one in the scene's
- * sort order wins so GMs can layer a specific tile over a broad background.
- */
-export function terrainForToken(tokenDocument: TokenDocument): string {
-  const regions = tokenDocument.parent?.regions ?? [];
-  let found = '';
-  for (const region of regions) {
-    const key = regionTerrain(region);
-    if (key && regionContainsToken(region, tokenDocument)) found = key;
+  for (const tile of Array.from(scene?.tiles ?? []).sort((a, b) => a.sort - b.sort || a.id.localeCompare(b.id))) {
+    const key = taggedTerrain(tile);
+    if (key && !tile.hidden && tileContains(tile, point)) terrain = key;
   }
-  return found;
+  return terrain;
 }
 
-/** Write the terrain under a token onto its actor, if it changed. */
-export async function syncTokenTerrain(tokenDocument: TokenDocument): Promise<void> {
-  const actor = tokenDocument.actor;
-  if (!actor || actor.type !== 'unit') return;
+export function terrainForToken(token: TokenDocument): string {
+  return terrainAtPosition(token.parent, token, token);
+}
 
-  const manual = actor.flags?.[SYSTEM_ID]?.['manualTerrain'];
-  const key = terrainForToken(tokenDocument)
-    || (typeof manual === 'string' && Object.hasOwn(TERRAIN, manual) ? manual : '');
-  if ((actor.system.terrain ?? '') === key) return;
-
-  await actor.update({ 'system.terrain': key });
-
-  const terrain = TERRAIN[key];
-  // Pitfalls and cursed veins inflict a status as soon as a unit stops on them.
-  // The terrain has no phase of its own, so the unit's own phase counts it down.
-  if (terrain?.inflicts) {
-    const profile = buildUnitProfile(actor, { weaponTags });
+export async function syncTokenTerrain(token: TokenDocument): Promise<void> {
+  const actor = token.actor;
+  if (actor?.type !== 'unit') return;
+  const key = terrainForToken(token);
+  if (actor.system.terrain !== key) await actor.update({ 'system.terrain': key });
+  const terrain = TERRAIN[key]!;
+  const profile = buildUnitProfile(actor, { weaponTags });
+  if (terrain.inflicts && profile.currentHP > 0) {
     const applied = await applyStatus(actor, terrain.inflicts, {
-      phaseOwner: unitPhase(game.combat, tokenDocument) ?? tokenDocument.disposition ?? null,
-      profile
+      phaseOwner: unitPhase(game.combat, token) ?? token.disposition ?? null, profile
     });
-    if (applied) ui.notifications?.info(`${tokenDocument.name} is ${terrain.inflicts} from the ${terrain.label}.`);
+    if (applied) ui.notifications?.info(`${token.name} is ${terrain.inflicts} from the ${terrain.label}.`);
   }
 }
 
-/** Re-evaluate every token on a scene, e.g. after a region is retagged. */
+let syncQueue = Promise.resolve();
+
+export function queueTokenTerrain(token: TokenDocument): Promise<void> {
+  const next = syncQueue.then(() => syncTokenTerrain(token));
+  syncQueue = next.catch(reportFailure);
+  return next;
+}
+
 export async function syncSceneTerrain(scene: Scene | null = canvas?.scene ?? null): Promise<void> {
   if (!scene) return;
-  for (const token of scene.tokens) await syncTokenTerrain(token);
-}
-
-/**
- * Terrain at an arbitrary position, so a move can be vetted before it lands.
- * @param position Top-left pixel coordinates.
- */
-function terrainAtPosition(scene: Scene | null, position: Point, tokenDocument: TokenDocument): string {
-  const size = canvas?.grid?.size ?? 100;
-  const centre = {
-    x: position.x + ((tokenDocument.width ?? 1) * size) / 2,
-    y: position.y + ((tokenDocument.height ?? 1) * size) / 2
-  };
-
-  let found = '';
-  for (const region of scene?.regions ?? []) {
-    const key = regionTerrain(region);
-    if (!key) continue;
-    const object = region.object;
-    try {
-      if (object?.testPoint?.(centre, tokenDocument.elevation ?? 0)) found = key;
-    } catch {
-      // A region that cannot be tested simply does not contribute.
-    }
+  for (const token of scene.tokens) {
+    if (game.users.activeGM ? game.users.activeGM.isSelf : token.actor?.isOwner) await queueTokenTerrain(token);
   }
-  return found;
 }
 
-/** Movement costs for the unit behind a token, for reference at the table. */
 export function reportMovement(token: Token | null | undefined): ReturnType<typeof movementReport> {
   const actor = token?.actor ?? token?.document?.actor;
-  if (!actor) return [];
-  return movementReport(buildUnitProfile(actor, { weaponTags }));
+  return actor ? movementReport(buildUnitProfile(actor, { weaponTags })) : [];
 }
 
-/** Prompt a GM to tag the selected regions with a terrain type. */
-export async function promptRegionTerrain(): Promise<void> {
-  const regions = (canvas as any)?.regions?.controlled ?? [];
-  if (!regions.length) {
-    ui.notifications?.warn('Select one or more Regions on the Regions layer first.');
+function requireGMScene(): Scene {
+  if (!game.user.isGM) throw new Error('Only the GM can edit terrain tiles.');
+  if (!canvas?.scene) throw new Error('Open a scene first.');
+  return canvas.scene;
+}
+
+export async function createTerrainTile(
+  key: string, position: Point, width = 1, height = 1, image = ''
+): Promise<TileDocument> {
+  const scene = requireGMScene();
+  if (!TERRAIN_IMAGES[key]) throw new Error('Select a terrain type.');
+  if (!Number.isInteger(width) || !Number.isInteger(height) || width < 1 || height < 1 || width > 100 || height > 100
+    || !Number.isFinite(position.x) || !Number.isFinite(position.y)) throw new Error('Enter a size of 1-100 spaces and valid coordinates.');
+  const size = scene.grid.size;
+  const [tile] = await scene.createEmbeddedDocuments('Tile', [{
+    x: Math.floor(position.x / size) * size, y: Math.floor(position.y / size) * size,
+    width: width * size, height: height * size, rotation: 0, hidden: false,
+    sort: Math.max(0, ...Array.from(scene.tiles, tile => tile.sort)) + 1,
+    texture: { src: image.trim() || TERRAIN_IMAGES[key] },
+    flags: { [SYSTEM_ID]: { [FLAG]: key } }
+  }]);
+  if (!tile) throw new Error('The terrain tile was not created.');
+  canvas?.tiles?.activate();
+  await syncSceneTerrain(scene);
+  return tile;
+}
+
+export async function promptTerrainTile(): Promise<void> {
+  requireGMScene();
+  const choices = terrainChoices();
+  const cards = Object.entries(TERRAIN_IMAGES).map(([key, img]) =>
+    `<label title="${choices[key]}"><input type="radio" name="terrain" value="${key}" ${key === 'forest' ? 'checked' : ''}>
+    <img src="${img}" alt=""><span>${TERRAIN[key]!.label}</span></label>`).join('');
+  const selection = await foundry.applications.api.DialogV2.prompt({
+    window: { title: 'Create Terrain Tile' },
+    content: `<p>Create at the centre of your view, then move, resize, rotate, or copy it on the Tiles layer.</p>
+      <div class="hol-terrain-palette">${cards}</div>
+      <label>Width (spaces) <input name="width" type="number" min="1" max="100" value="1"></label>
+      <label>Height (spaces) <input name="height" type="number" min="1" max="100" value="1"></label>
+      <label>Custom image (optional) <input name="image" type="text" placeholder="Use the terrain's stock Foundry image"></label>`,
+    ok: { label: 'Create Tile', callback: (_event: Event, button: HTMLButtonElement) => {
+      if (!button.form) throw new Error('The terrain form is unavailable.');
+      const data = new FormData(button.form);
+      return { key: String(data.get('terrain')), width: Number(data.get('width')), height: Number(data.get('height')),
+        image: String(data.get('image') ?? '') };
+    } }
+  }) as { key: string; width: number; height: number; image: string } | null | undefined;
+  if (!selection) return;
+  await createTerrainTile(selection.key, canvas?.stage?.pivot ?? { x: 0, y: 0 }, selection.width, selection.height, selection.image);
+}
+
+export async function promptRegionTerrain(layer: 'regions' | 'tiles' = 'regions'): Promise<void> {
+  requireGMScene();
+  const selected = layer === 'tiles' ? canvas?.tiles?.controlled : canvas?.regions?.controlled;
+  if (!selected?.length) {
+    ui.notifications?.warn(`Select one or more ${layer === 'tiles' ? 'Tiles' : 'Regions'} first.`);
     return;
   }
-
   const choices = terrainChoices();
-  const current = regions[0].document.flags?.[SYSTEM_ID]?.[FLAG] ?? '';
-  const options = Object.entries(choices)
-    .map(([key, label]) => `<option value="${key}" ${key === current ? 'selected' : ''}>${label}</option>`)
-    .join('');
-
+  const options = Object.entries(choices).filter(([key]) => key).map(([key, label]) =>
+    `<option value="${key}">${label}</option>`).join('');
   const key = await foundry.applications.api.DialogV2.prompt({
-    window: { title: 'Tag Region Terrain' },
-    content: `<p>Apply terrain to ${regions.length} selected region(s).</p>
-      <select name="terrain" style="width:100%">${options}</select>`,
-    ok: {
-      label: 'Apply',
-      callback: (event: Event, button: HTMLButtonElement): string =>
-        (button.form?.elements.namedItem('terrain') as HTMLSelectElement).value
-    }
-  }) as string | null | undefined;
-
+    window: { title: 'Tag Terrain' },
+    content: `<p>Apply terrain to ${selected.length} selected ${layer}.</p><select name="terrain">${options}</select>`,
+    ok: { label: 'Apply', callback: (_event: Event, button: HTMLButtonElement) =>
+      (button.form?.elements.namedItem('terrain') as HTMLSelectElement).value }
+  });
   if (key === null || key === undefined) return;
-  for (const region of regions) {
-    await region.document.setFlag(SYSTEM_ID, FLAG, key);
-  }
+  if (typeof key !== 'string' || !Object.hasOwn(TERRAIN, key) || !key) throw new Error('Invalid terrain selection.');
+  for (const entry of selected) await entry.document.setFlag(SYSTEM_ID, FLAG, key);
   await syncSceneTerrain();
-  ui.notifications?.info(`Tagged ${regions.length} region(s) as ${choices[key]}.`);
 }
 
-/** Register the hooks that keep actor terrain in step with token position. */
 export function registerTerrainAutomation(): void {
-  const movementKeys = ['x', 'y', 'elevation'];
-
-  // Veto a move into ground the unit cannot cross (rules p.27).
-  Hooks.on('preUpdateToken', (tokenDocument: TokenDocument, changes: Record<string, any>) => {
-    if (!('x' in changes || 'y' in changes)) return true;
-    const actor = tokenDocument.actor;
-    if (actor?.type !== 'unit') return true;
-
-    const destination: Point = { x: changes['x'] ?? tokenDocument.x, y: changes['y'] ?? tokenDocument.y };
-    const key = terrainAtPosition(tokenDocument.parent, destination, tokenDocument);
-    if (!key) return true;
-
-    const profile = buildUnitProfile(actor, { weaponTags });
-    const { passable, rule, cost, note } = terrainMoveCost(key, profile);
-    const terrain = TERRAIN[key];
-
-    if (!passable) {
-      ui.notifications?.warn(
-        `${tokenDocument.name} cannot cross ${terrain?.label} (${rule} terrain for ${profile.movementType}).`
-      );
-      return false;
+  Hooks.on('updateToken', (token: TokenDocument, changes: Record<string, unknown>) => {
+    if (!['x', 'y', 'elevation', 'width', 'height'].some(key => key in changes)) return;
+    if (game.users.activeGM ? !game.users.activeGM.isSelf : !token.actor?.isOwner) return;
+    void queueTokenTerrain(token);
+  });
+  Hooks.on('createToken', (token: TokenDocument) => {
+    if (game.users.activeGM ? game.users.activeGM.isSelf : token.actor?.isOwner) void queueTokenTerrain(token);
+  });
+  Hooks.on('canvasReady', () => { void syncSceneTerrain().catch(reportFailure); });
+  for (const kind of ['Tile', 'Region']) {
+    for (const event of ['create', 'update', 'delete']) {
+      Hooks.on(`${event}${kind}`, (document: TileDocument | RegionDocument) => {
+        if (!game.users.activeGM?.isSelf) return;
+        // Retagging or deleting the last terrain must also restore Plain.
+        void syncSceneTerrain(document.parent).catch(reportFailure);
+      });
     }
-    if (cost > 1) {
-      const suffix = note ? ` \u2014 ${note}` : '';
-      ui.notifications?.info(`${terrain?.label} costs ${cost} movement for ${tokenDocument.name}${suffix}.`);
-    }
-    return true;
-  });
-
-  Hooks.on('updateToken', (tokenDocument: TokenDocument, changes: Record<string, unknown>) => {
-    if (!movementKeys.some(key => key in changes)) return;
-    // One writer only, otherwise every connected client races on the same update.
-    if (!game.users.activeGM?.isSelf) return;
-    syncTokenTerrain(tokenDocument).catch(reportFailure);
-  });
-
-  Hooks.on('createToken', (tokenDocument: TokenDocument) => {
-    if (!game.users.activeGM?.isSelf) return;
-    syncTokenTerrain(tokenDocument).catch(reportFailure);
-  });
-
-  Hooks.on('updateRegion', (region: RegionDocument) => {
-    if (!game.users.activeGM?.isSelf) return;
-    if (regionTerrain(region) === null && !(SYSTEM_ID in (region.flags ?? {}))) return;
-    syncSceneTerrain(region.parent).catch(reportFailure);
-  });
+  }
 }

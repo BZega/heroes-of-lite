@@ -11,12 +11,13 @@
     "test:ui": "npm run build && node tools/preview/check.js",
     "test:rules": "node tools/rules-check.js",
     "test:combat": "node tools/combat-check.js",
+    "test:movement": "node tools/movement-check.js",
     "test:prereq": "node tools/prereq-check.js",
     "test:migration": "node tools/migration-check.js",
     "test:effects": "node tools/effects-check.js",
     "test:integrity": "node tools/integrity-check.js",
     "test:compendium": "node tools/compendium-check.js && node tools/compendium-ready-check.js",
-    "test": "npm run build && node tools/integrity-check.js && npm run test:compendium && node tools/rules-check.js && node tools/combat-check.js && node tools/prereq-check.js && node tools/migration-check.js && node tools/effects-check.js && node tools/preview/check.js"
+    "test": "npm run build && node tools/integrity-check.js && npm run test:compendium && node tools/rules-check.js && node tools/combat-check.js && node tools/movement-check.js && node tools/prereq-check.js && node tools/migration-check.js && node tools/effects-check.js && node tools/preview/check.js"
   },
   "keywords": [
     "foundry",

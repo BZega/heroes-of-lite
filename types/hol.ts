@@ -120,6 +120,7 @@ export interface EquippedWeapon {
   baseMight: number;
   range: { min: number; max: number };
   tags: Set<string>;
+  tagGroups: Set<string>[];
 }
 
 export interface KnownSkill {
@@ -221,6 +222,7 @@ export interface ForecastSide {
   damageType: DamageType;
   range: { min: number; max: number };
   tags: Set<string>;
+  tagGroups: Set<string>[];
   mods: SkillModifiers;
   totals: StatBlock;
   triangle: TriangleRelation;

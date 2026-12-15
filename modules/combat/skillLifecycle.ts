@@ -11,12 +11,12 @@ import type {
 } from '../../types/hol.ts';
 
 /** Validate an action on the active GM before spending resources or resolving it. */
-export function onBeforeAction(token: Token, requester: GameUser, requirePhase = false): void {
+export function onBeforeAction(token: Token, requester: GameUser, requirePhase = false, allowSpent = false): void {
   if (!game.users.activeGM?.isSelf) throw new Error('Only the active GM can resolve actions.');
   if (!token.actor || token.actor.type !== 'unit') throw new Error('The acting token must be a unit.');
   if (!token.actor.testUserPermission(requester, 'OWNER')) throw new Error('You do not control this unit.');
   if (buildUnitProfile(token.actor, { weaponTags }).currentHP <= 0) throw new Error('A defeated unit cannot act.');
-  availableWholeAction(token, requirePhase);
+  availableWholeAction(token, requirePhase, true, allowSpent);
 }
 
 function terrainActive(profile: UnitProfile): boolean {
@@ -75,17 +75,16 @@ export function onIncomingDamage(profile: ForecastSide, foe: ForecastSide, targe
   return damage;
 }
 
-function statusFromTags(tags: Set<string>): { status: StatusKey; requiresInitiator: boolean; requiresHit: boolean } | null {
+function statusesFromTags(tags: Set<string>): StatusKey[] {
   const aliases: Record<string, string> = { shock: 'shocked', break: 'broken' };
+  const statuses = new Set<StatusKey>();
   for (const tag of tags) {
     if (!tag.startsWith('status:')) continue;
     const raw = tag.slice(7);
     const key = aliases[raw] ?? raw;
-    if (isStatusKey(key)) {
-      return { status: key, requiresInitiator: tags.has('requires:initiator'), requiresHit: tags.has('requires:hit') };
-    }
+    if (isStatusKey(key)) statuses.add(key);
   }
-  return null;
+  return [...statuses];
 }
 
 /** Apply post-combat skill and weapon effects and calculate earned Charge. */
@@ -102,11 +101,16 @@ export function onAfterCombat(
       hp[foe] = Math.max(0, hp[foe] - profile.postCombatDamage);
       postCombat.push({ side, target: foe, type: 'damage', amount: profile.postCombatDamage });
     }
-    const status = statusFromTags(profile.tags);
-    if (status && hp[foe] > 0
-      && (!status.requiresInitiator || side === 'attacker')
-      && (!status.requiresHit || log.some(entry => entry.side === side && entry.hit))) {
-      postCombat.push({ side, target: foe, type: 'status', status: status.status });
+    const inflicted = new Set<StatusKey>();
+    for (const tags of profile.tagGroups) {
+      if (profile.weaponGroup === 'staff' || hp[foe] <= 0
+        || (tags.has('requires:initiator') && side !== 'attacker')
+        || (tags.has('requires:hit') && !log.some(entry => entry.side === side && entry.hit))) continue;
+      for (const status of statusesFromTags(tags)) {
+        if (inflicted.has(status)) continue;
+        inflicted.add(status);
+        postCombat.push({ side, target: foe, type: 'status', status });
+      }
     }
   }
   return {
@@ -137,7 +141,9 @@ export async function onPhaseEnd(combat: Combat, actors: Iterable<Actor>, type: 
 }
 
 /** Run positive phase-start skills before status countdown and negative effects. */
-export async function onPhaseStart(combat: Combat, assignments: Record<string, string>, type: string): Promise<string[]> {
+export async function onPhaseStart(
+  combat: Combat, assignments: Record<string, string>, type: string
+): Promise<{ actor: Actor; source: Actor; text: string }[]> {
   const units: PhaseUnit[] = [];
   for (const entry of combat.combatants) {
     if (entry.actor?.type !== 'unit' || !entry.token) continue;
@@ -146,7 +152,7 @@ export async function onPhaseStart(combat: Combat, assignments: Record<string, s
     units.push({ actor: entry.actor, token: entry.token, type: assigned });
   }
 
-  const notes: string[] = [];
+  const notes: { actor: Actor; source: Actor; text: string }[] = [];
   const processed = new Set<string>();
   for (const source of units.filter(unit => unit.type === type)) {
     if (processed.has(source.actor.uuid)) continue;
@@ -174,20 +180,21 @@ export async function onPhaseStart(combat: Combat, assignments: Record<string, s
       const hp = Math.min(profile.totals.hp, profile.currentHP + 5);
       if (hp > profile.currentHP) {
         await source.actor.update({ 'system.resources.hp.value': hp });
-        notes.push(`${source.actor.name}: Camaraderie restored ${hp - profile.currentHP} HP`);
+        notes.push({ actor: source.actor, source: source.actor, text: `Camaraderie restored ${hp - profile.currentHP} HP` });
       }
     }
     for (const target of nearby.values()) {
       if (target.distance !== 1) continue;
       if (boon) {
         const cured = await cureStatuses(target.actor);
-        if (cured.length) notes.push(`${source.actor.name}: Boon cured ${cured.join(', ')} on ${target.actor.name}`);
+        if (cured.length) notes.push({ actor: target.actor, source: source.actor,
+          text: `Boon from ${source.actor.name} cured ${cured.join(', ')}` });
       }
       if (vigor) {
         const targetProfile = buildUnitProfile(target.actor, { weaponTags });
         if (targetProfile.currentHP > 0 && targetProfile.isTransformed && targetProfile.derived.gauge < 4) {
           await target.actor.update({ 'system.gauge': targetProfile.derived.gauge + 1 });
-          notes.push(`${source.actor.name}: Vigor increased ${target.actor.name}'s Gauge`);
+          notes.push({ actor: target.actor, source: source.actor, text: `Vigor from ${source.actor.name} increased Gauge` });
         }
       }
     }

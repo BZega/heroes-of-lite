@@ -151,6 +151,10 @@ async function run() {
       consoleErrors.forEach(error => failures.push(`${win.slug}: console error - ${error}`));
 
       if (win.slug === 'action-menu') {
+        const movement = await page.locator('.command-detail').innerText();
+        if (!movement.includes('3 / 7 used') || !movement.includes('4 remaining')) {
+          failures.push('action-menu: movement usage and remaining allowance are missing');
+        }
         const reachable = await page.locator('.action-menu-inner').evaluate(el => {
           el.scrollTop = el.scrollHeight;
           return el.scrollHeight <= el.clientHeight || el.scrollTop > 0;
@@ -228,11 +232,12 @@ async function run() {
           <header><button data-action="rollAll">Roll All</button></header>
           <div id="tracker"><ol>
             <li class="combatant" data-combatant-id="c1"><span>Enemy</span><span class="token-initiative">Roll</span></li>
+            <li class="combatant" data-combatant-id="c2"><span>Ally</span><span class="token-initiative">Roll</span></li>
             <li class="combatant" data-combatant-id="c0"><span>Hero</span><span class="token-initiative">Roll</span></li>
           </ol></div><footer>Native turns</footer></section>`;
         const scene = { id: 'map' };
         const actor = { type: 'unit', isOwner: true };
-        const tokens = ['c0', 'c1'].map(id => ({
+        const tokens = ['c0', 'c1', 'c2'].map(id => ({
           id, actor, document: { uuid: `Token.${id}`, parent: scene }
         }));
         const entries = tokens.map(token => ({
@@ -242,7 +247,7 @@ async function run() {
         const combatants = entries;
         combatants.get = id => combatants.find(entry => entry.id === id);
         Object.defineProperty(combatants, 'size', { value: entries.length });
-        const phases = { types: ['Player', 'Enemy'], assignments: { c0: 'Player', c1: 'Enemy', hidden: 'Enemy' },
+        const phases = { types: ['Player', 'Enemy'], assignments: { c0: 'Player', c2: 'Player', c1: 'Enemy', hidden: 'Enemy' },
           index: 0, round: 1, activationRequired: true };
         const combat = { id: 'combat', combatants, flags: { 'heroes-of-lite': { phases } },
           async setFlag(scope, key, value) { this.flags[scope][key] = structuredClone(value); } };
@@ -259,7 +264,7 @@ async function run() {
       });
       const headings = await trackerPage.locator('.hol-phase-heading').allTextContents();
       if (headings.join(',') !== 'Player,Enemy') failures.push('phase tracker: phases are not grouped in order');
-      if (await trackerPage.locator('.combatant').first().getAttribute('data-combatant-id') !== 'c0') {
+      if (await trackerPage.locator('.combatant').first().getAttribute('data-combatant-id') !== 'c2') {
         failures.push('phase tracker: unit is not grouped under its phase');
       }
       if (await trackerPage.locator('[data-action="rollAll"]').isVisible()
@@ -267,7 +272,7 @@ async function run() {
         || await trackerPage.locator('footer').isVisible()) {
         failures.push('phase tracker: native initiative controls remain visible');
       }
-      await trackerPage.getByRole('button', { name: 'Activate' }).click();
+      await trackerPage.locator('[data-combatant-id="c0"]').getByRole('button', { name: 'Activate' }).click();
       const request = await trackerPage.evaluate(() => globalThis.activationMessage?.flags?.['heroes-of-lite']?.activateRequest);
       if (request?.sceneId !== 'map' || request?.attackerId !== 'c0' || request?.combatId !== 'combat') {
         failures.push('phase tracker: activation request is incorrect');
@@ -282,6 +287,18 @@ async function run() {
         || await trackerPage.locator('.hol-phase-controls').count() !== 1
         || await trackerPage.getByText('Token.hidden', { exact: true }).count()) {
         failures.push('phase tracker: active state, rerender, or hidden combatants are incorrect');
+      }
+      if (await trackerPage.locator('.combatant').first().getAttribute('data-combatant-id') !== 'c0') {
+        failures.push('phase tracker: active unit did not move to top of its group');
+      }
+      await trackerPage.evaluate(() => {
+        const { app, combat, renderPhaseTracker } = globalThis.testPhaseTracker;
+        combat.combatants.get('c0').flags['heroes-of-lite'] = { endedTurn: { round: 1, type: 'Player' } };
+        renderPhaseTracker(app);
+      });
+      if ((await trackerPage.locator('.combatant').all()).length < 2
+        || await trackerPage.locator('.combatant').nth(1).getAttribute('data-combatant-id') !== 'c0') {
+        failures.push('phase tracker: finished unit did not move to bottom of its group');
       }
       await trackerPage.evaluate(() => {
         const { app, combat, renderPhaseTracker } = globalThis.testPhaseTracker;

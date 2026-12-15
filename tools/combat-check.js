@@ -4,24 +4,29 @@
  */
 
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
 import { buildForecast, resolveCombat, accuracyMode, rollChance, requiredRoll, effectiveMultiplier } from '../modules/combat/engine.ts';
 import { diceNeeded, rollDicePool } from '../modules/combat/apply.ts';
 import { triangleRelation } from '../modules/rules.ts';
 import { validateCombatStrategies } from '../modules/combat/strategies.ts';
+
+const refineSeeds = JSON.parse(await readFile(new URL('../data/seed/refines.json', import.meta.url), 'utf8'));
+const refineTags = id => refineSeeds.find(refine => refine.id === `refine.${id}`).tags;
 
 /** Minimal stand-in for `buildUnitProfile` output. */
 function profile({
   atk = 10, spd = 5, dex = 8, def = 5, res = 5, luck = 4, hp = 30,
   hit = 2, avoid = 5, critAvoid = 20, power = 0,
   group = 'sword', damageType = 'physical', might = 6, range = { min: 1, max: 1 },
-  tags = [], traits = [], skills = [], skillList = [], status = {}, currentHP = null,
+  tags = [], tagGroups = [tags], traits = [], skills = [], skillList = [], status = {}, currentHP = null,
   movementType = 'infantry', level = 10, terrain = {}, ignoresTerrain = false
 } = {}) {
   return {
     totals: { hp, atk, spd, dex, def, res, luck },
     derived: { hit, avoid, critAvoid, charge: 0, gauge: 0 },
     powerBonus: power,
-    equipped: group === null ? null : { name: 'Test Weapon', group, damageType, might, range, tags: new Set(tags) },
+    equipped: group === null ? null : { name: 'Test Weapon', group, damageType, might, range,
+      tags: new Set(tagGroups.flat()), tagGroups: tagGroups.map(group => new Set(group)) },
     traits,
     skills: new Set(skills),
     skillList,
@@ -264,6 +269,16 @@ const tests = {
     assert.equal(distant.defender.canAct, false);
   },
 
+  'Staff effect status tags do not trigger during ordinary combat': () => {
+    const f = buildForecast({
+      attacker: profile({ group: 'sword', atk: 1 }),
+      defender: profile({ group: 'staff', tags: ['status:silenced', 'requires:hit', 'target:enemy'], atk: 1 }),
+      distance: 1
+    });
+    const result = resolveCombat(f, { attacker: { hp: 30, maxHp: 30 }, defender: { hp: 30, maxHp: 30 } }, fixedRolls([20, 20]));
+    assert.equal(result.postCombat.some(entry => entry.type === 'status'), false);
+  },
+
   'Silenced and defeated units cannot use magical attacks': () => {
     const magical = profile({ damageType: 'magical', status: { blocksMagic: true } });
     assert.equal(buildForecast({ attacker: magical, defender: profile(), distance: 1 }).attacker.canAct, false);
@@ -343,6 +358,35 @@ const tests = {
     const result = resolveCombat(f, { attacker: { hp: 30, maxHp: 30 }, defender: { hp: 60, maxHp: 60 } }, fixedRolls([20, 1]));
     assert.ok(result.postCombat.some(entry => entry.type === 'damage' && entry.amount === 3));
     assert.ok(result.postCombat.some(entry => entry.type === 'status' && entry.status === 'poisoned'));
+  },
+
+  'Refine parity is independent for each weapon effect and applies to either combatant': () => {
+    const attacker = profile({ group: 'shiftingStone', tagGroups: [refineTags('evenstronger'), refineTags('oddlyglowing')] });
+    const defender = profile({ group: 'shiftingStone', tagGroups: [refineTags('oddshaped'), refineTags('evenbrighter')] });
+    for (const turn of [1, 2, 3, 4]) {
+      const forecast = buildForecast({ attacker, defender, turn });
+      assert.equal(forecast.attacker.postCombatDamage, turn % 2 === 0 ? 4 : 0);
+      assert.equal(forecast.defender.postCombatDamage, turn % 2 === 1 ? 3 : 0);
+      const result = resolveCombat(forecast,
+        { attacker: { hp: 30, maxHp: 30 }, defender: { hp: 30, maxHp: 30 } }, () => 1);
+      assert.equal(result.hp.attacker, turn % 2 === 1 ? 27 : 30);
+      assert.equal(result.hp.defender, turn % 2 === 0 ? 26 : 30);
+    }
+  },
+
+  'Curses inflict every qualifying status once, but not on misses or counters': () => {
+    for (const [refine, status] of [['eerie', 'silenced'], ['incapacitating', 'shocked'],
+      ['enraging', 'berserk'], ['enfeebling', 'broken']]) {
+      const curse = profile({ group: 'curse', tagGroups: [refineTags('poison'), refineTags(refine), refineTags('poison')] });
+      const foe = profile({ hp: 100 });
+      const state = { attacker: { hp: 100, maxHp: 100 }, defender: { hp: 100, maxHp: 100 } };
+      const forecast = buildForecast({ attacker: curse, defender: foe });
+      const hit = resolveCombat(forecast, state, () => 20);
+      assert.deepEqual(hit.postCombat.filter(entry => entry.type === 'status').map(entry => entry.status), ['poisoned', status]);
+      assert.deepEqual(resolveCombat(forecast, state, () => 1).postCombat, []);
+      const counter = resolveCombat(buildForecast({ attacker: foe, defender: curse }), state, () => 20);
+      assert.deepEqual(counter.postCombat, []);
+    }
   },
 
   'A missed attack cannot inflict a status that requires a hit': () => {

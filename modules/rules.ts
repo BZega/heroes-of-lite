@@ -7,6 +7,7 @@
 
 import { STATUS_DEFS, activeStatusKeys } from './effects/statuses.ts';
 import { skillCapForLevel } from './skills.ts';
+import { weaponRefines } from './refineIndex.ts';
 import type {
   AggregateStatus, DerivedStats, EquippedWeapon, KnownSkill, MovementReport, MovementType,
   StatBlock, StatKey, StatusKey, TerrainEntry, TerrainMoveClass, TerrainMoveResult, TriangleRelation,
@@ -245,6 +246,14 @@ const toInt = (value: unknown): number => {
   return Number.isFinite(parsed) ? Math.trunc(parsed) : 0;
 };
 
+export function matchesTurnParity(tags: Iterable<string>, turn: number): boolean {
+  for (const tag of tags) {
+    if (tag === 'condition:turnParity:even' && turn % 2 !== 0) return false;
+    if (tag === 'condition:turnParity:odd' && turn % 2 !== 1) return false;
+  }
+  return true;
+}
+
 export interface BuildProfileOptions {
   /** Resolver for a weapon's refine tags. */
   weaponTags?: (item: Item) => Set<string>;
@@ -301,10 +310,25 @@ export function buildUnitProfile(
   const weapon = item?.type === 'weapon' ? item : null;
   const group: string = weapon?.system?.weaponGroup || '';
   const tags: Set<string> = weapon ? weaponTags(weapon) : new Set<string>();
+  const refines = weaponRefines(weapon);
+  const tagGroups = refines.length ? refines.map(refine => refine.tags) : [tags];
 
   const gauge = Math.max(0, Math.min(4, toInt(system.gauge)));
   const isShifter = Object.hasOwn(SHIFTER_TRAITS, group);
   const isTransformed = gauge > 0;
+  const gaugeBonuses = { spd: 0, def: 0, res: 0, hit: 0, avoid: 0, movement: 0, maxRange: 0 };
+  if (isShifter && isTransformed) {
+    for (const groupTags of tagGroups) {
+      if (!groupTags.has('when:transformed') || !groupTags.has('scale:gauge')) continue;
+      const amount = Math.ceil(gauge / (groupTags.has('divisor:2') ? 2 : 1));
+      for (const key of ['spd', 'def', 'res', 'hit', 'avoid', 'movement', 'maxRange'] as const) {
+        if (groupTags.has(`bonus:${key}`)) gaugeBonuses[key] += amount;
+      }
+    }
+  }
+  totals.spd += gaugeBonuses.spd;
+  totals.def += gaugeBonuses.def;
+  totals.res += gaugeBonuses.res;
 
   const baseMight = toInt(weapon?.system?.might);
   const might = baseMight + (isShifter && isTransformed ? gauge : 0);
@@ -319,14 +343,15 @@ export function buildUnitProfile(
     baseMight,
     range: {
       min: Math.max(1, toInt(weapon.system?.range?.min) || 1),
-      max: Math.max(1, toInt(weapon.system?.range?.max) || 1)
+      max: Math.max(1, toInt(weapon.system?.range?.max) || 1) + gaugeBonuses.maxRange
     },
-    tags
+    tags,
+    tagGroups
   } : null;
 
   // ---- Derived combat values (rules p.14) ----
-  const hit = Math.floor(totals.dex / 4) + toInt(modifiers.hit);
-  const avoid = isShocked ? 0 : Math.floor(totals.luck / 4) + 4 + terrainAvoid + toInt(modifiers.avoid);
+  const hit = Math.floor(totals.dex / 4) + toInt(modifiers.hit) + gaugeBonuses.hit;
+  const avoid = isShocked ? 0 : Math.floor(totals.luck / 4) + 4 + terrainAvoid + toInt(modifiers.avoid) + gaugeBonuses.avoid;
   const critAvoid = isShocked ? 15 : avoid + 15;
   const power = totals.atk + might + toInt(modifiers.power);
   const tri = Math.floor(power / 5) + toInt(modifiers.tri);
@@ -345,7 +370,7 @@ export function buildUnitProfile(
     size: effectiveSize,
     con,
     aid,
-    move: isShocked ? 0 : Math.max(0, movement.move + toInt(modifiers.mov)),
+    move: isShocked ? 0 : Math.max(0, movement.move + toInt(modifiers.mov) + gaugeBonuses.movement),
     charge: toInt(system.charge),
     gauge
   };

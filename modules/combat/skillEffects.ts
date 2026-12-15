@@ -8,6 +8,7 @@
  */
 
 import type { CombatSide, SkillModifiers, StatKey, UnitProfile } from '../../types/hol.ts';
+import { matchesTurnParity } from '../rules.ts';
 
 export type { SkillModifiers };
 
@@ -102,7 +103,7 @@ function evaluateCondition(tag: string, ctx: SkillContext): boolean | { grant: G
   if (body === 'rescuing') return !!ctx.rescuing;
 
   const parity = /^turnParity:(even|odd)$/.exec(body);
-  if (parity) return (ctx.turn % 2 === 0) === (parity[1] === 'even');
+  if (parity) return matchesTurnParity([tag], ctx.turn);
 
   const noAlly = /^noAllyWithin:(\d+)$/.exec(body);
   if (noAlly) {

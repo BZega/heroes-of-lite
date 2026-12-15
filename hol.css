@@ -1815,6 +1815,38 @@
   cursor: not-allowed;
 }
 
+.heroes-of-lite.hol-sheet .command-folders button.movement-exhausted {
+  opacity: 0.45;
+  filter: grayscale(1);
+}
+
+.hol-terrain-palette {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.4rem;
+  max-height: 340px;
+  overflow-y: auto;
+  margin-bottom: 0.75rem;
+}
+
+.hol-terrain-palette label {
+  display: flex;
+  align-items: center;
+  gap: 0.3rem;
+  padding: 0.3rem;
+  border: 1px solid var(--color-border-light-primary, #888);
+  border-radius: 4px;
+  font-size: 0.75rem;
+  cursor: pointer;
+}
+
+.hol-terrain-palette img {
+  width: 36px;
+  height: 36px;
+  object-fit: cover;
+  border: 0;
+}
+
 .heroes-of-lite.hol-sheet .command-detail {
   display: flex;
   flex-direction: column;

@@ -98,6 +98,7 @@ declare global {
 
   class TokenDocument extends FoundryDocument {
     readonly actorId: string | null;
+    readonly hidden: boolean;
     x: number;
     y: number;
     width: number;
@@ -109,15 +110,41 @@ declare global {
     readonly parent: Scene | null;
     readonly object: { center: Point } | null;
     texture: { src: string };
+    move(waypoints: MovementWaypoint[], options?: Record<string, unknown>): Promise<boolean>;
+  }
+
+  interface MovementWaypoint extends Point {
+    elevation?: number;
+  }
+
+  interface TokenMovementData {
+    origin: MovementWaypoint;
+    destination: MovementWaypoint;
+    passed: { waypoints: MovementWaypoint[] };
+  }
+
+  class TileDocument extends FoundryDocument {
+    readonly parent: Scene | null;
+    x: number;
+    y: number;
+    width: number;
+    height: number;
+    rotation: number;
+    sort: number;
+    hidden: boolean;
+    texture: { src: string };
   }
 
   class Scene extends FoundryDocument {
     readonly tokens: EmbeddedCollection<TokenDocument>;
     readonly regions: EmbeddedCollection<RegionDocument>;
-    readonly grid: { size: number; distance: number };
+    readonly tiles: EmbeddedCollection<TileDocument>;
+    readonly grid: { size: number; distance: number; type?: number };
+    createEmbeddedDocuments(name: 'Tile', data: object[]): Promise<TileDocument[]>;
   }
 
   class RegionDocument extends FoundryDocument {
+    readonly sort: number;
     readonly tokens: Set<TokenDocument>;
     readonly object: RegionObject | null;
     readonly parent: Scene | null;
@@ -157,12 +184,15 @@ declare global {
   class Combatant extends FoundryDocument {
     readonly actor: Actor | null;
     readonly token: TokenDocument | null;
+    readonly hidden: boolean;
     readonly visible: boolean;
   }
 
   class Combat extends FoundryDocument {
     readonly combatants: EmbeddedCollection<Combatant>;
     readonly round: number;
+    readonly combatant: Combatant | null;
+    readonly scene: Scene | null;
     endCombat(): Promise<unknown>;
   }
 
@@ -249,6 +279,9 @@ declare global {
     grid: { size: number; distance: number } | null;
     tokens: { controlled: Token[]; placeables: Token[] } | null;
     scene: Scene | null;
+    stage?: { pivot: Point };
+    tiles?: { controlled: { document: TileDocument }[]; activate(): unknown };
+    regions?: { controlled: { document: RegionDocument }[] };
   }
 
   const canvas: Canvas | null;

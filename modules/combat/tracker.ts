@@ -1,4 +1,4 @@
-import { activeUnit, spentWholeAction } from './actionState.ts';
+import { activeUnit, endedTurn, spentWholeAction } from './actionState.ts';
 import { requestActivation } from './authority.ts';
 import { buildUnitProfile } from '../rules.ts';
 import { phaseState } from './phaseState.ts';
@@ -104,10 +104,22 @@ export function renderPhaseTracker(app: CombatTracker): void {
 
   const groups: (string | null)[] = [...(state?.types ?? []), null];
   for (const group of groups) {
+    const groupIndex = group === null ? -1 : state?.types.indexOf(group) ?? -1;
+    const groupRound = state && state.index >= 0 && groupIndex >= 0
+      ? state.round - (groupIndex > state.index ? 1 : 0) : 0;
     const members = rows.filter(row => {
       const id = row.dataset['combatantId'] ?? '';
       return group === null ? !state?.types.includes(state.assignments[id] ?? '') : state?.assignments[id] === group;
     });
+    const rank = (row: HTMLElement): number => {
+      const id = row.dataset['combatantId'] ?? '';
+      const entry = combat.combatants.get(id);
+      if (active?.id === id) return 0;
+      if (entry?.actor && buildUnitProfile(entry.actor).currentHP <= 0) return 2;
+      if (entry && group && groupRound > 0 && endedTurn(entry, groupRound, group)) return 2;
+      return 1;
+    };
+    members.sort((a, b) => rank(a) - rank(b));
     if (!members.length && group === null) continue;
     const title = document.createElement('li');
     title.dataset['holTracker'] = 'heading';
@@ -129,11 +141,12 @@ export function renderPhaseTracker(app: CombatTracker): void {
       controls.className = 'hol-phase-unit-controls';
       const current = !!state && state.index >= 0 && state.assignments[id] === state.types[state.index];
       const spent = !!state && current && spentWholeAction(entry, state.round, state.types[state.index]!);
+      const ended = !!group && groupRound > 0 && endedTurn(entry, groupRound, group);
       const defeated = !!entry.actor && buildUnitProfile(entry.actor).currentHP <= 0;
       const status = document.createElement('span');
-      status.textContent = defeated ? 'Defeated' : spent ? 'Done' : active?.id === id ? 'Active' : current ? 'Ready' : '';
+      status.textContent = defeated ? 'Defeated' : ended ? 'Done' : active?.id === id ? (spent ? 'Active - actions spent' : 'Active') : current ? 'Ready' : '';
       controls.append(status);
-      if (state?.activationRequired && current && !spent && !defeated && entry.actor?.isOwner && active?.id !== id) {
+      if (state?.activationRequired && current && !ended && !defeated && entry.actor?.isOwner && active?.id !== id) {
         const activate = button('Activate', async () => {
           if (combat.id !== game.combat?.id) throw new Error('View the active encounter before activating a unit.');
           const token = canvas?.tokens?.placeables.find(candidate => candidate.document.uuid === entry.token?.uuid);

@@ -4,16 +4,18 @@
  */
 
 import { SYSTEM_ID, appTemplate } from '../constants.ts';
-import { buildUnitProfile, terrainChoices, terrainMoveCost } from '../rules.ts';
+import { buildUnitProfile, terrainMoveCost } from '../rules.ts';
 import { weaponTags } from '../refineIndex.ts';
 import { canEquipWeapon } from '../skills.ts';
 import HolCombatForecast from './forecast.ts';
 import { tokenDistance } from './apply.ts';
-import { hasTransformationWeapon, useConsumable, useStaffEffect, validateTransform, rescueTarget } from './actions.ts';
+import { hasTransformationWeapon, useConsumable, validateTransform, rescueTarget } from './actions.ts';
+import { promptStaffEffect } from './staff.ts';
 import { confirmTransform, requestActionSkill, requestConsumable, requestEquipment, requestWait } from './authority.ts';
 import { supportedActionSkills } from './actionSkills.ts';
 import { phaseState } from './phaseState.ts';
 import { availableWholeAction } from './actionState.ts';
+import { movementState } from './movement.ts';
 
 interface MenuPosition {
   left: number;
@@ -32,6 +34,9 @@ export default class HolActionMenu extends foundry.applications.api.HandlebarsAp
   private _tokenHook: number | null = null;
   private _folder = '';
   private _positionListeners: AbortController | null = null;
+  private _refreshTimer: ReturnType<typeof setTimeout> | null = null;
+  private _refreshQueue = Promise.resolve();
+  private _closed = false;
   private static _active: HolActionMenu | null = null;
   private static _savedPosition: { userId: string; position: MenuPosition } | null = null;
   private static _positionWrite = Promise.resolve();
@@ -137,7 +142,10 @@ export default class HolActionMenu extends foundry.applications.api.HandlebarsAp
   }
 
   static async select(token: Token | null): Promise<void> {
-    if (this._active?.token === token) return;
+    if (this._active?.token === token) {
+      this._active._scheduleRefresh();
+      return;
+    }
     if (this._active) await this._active.close();
     if (!token || token.actor?.type !== 'unit' || !token.actor.isOwner) return;
     const app = new this(token, { position: this._initialPosition() });
@@ -150,6 +158,19 @@ export default class HolActionMenu extends foundry.applications.api.HandlebarsAp
     }
   }
 
+  private _scheduleRefresh(): void {
+    if (this._closed || this._refreshTimer !== null) return;
+    this._refreshTimer = setTimeout(() => {
+      this._refreshTimer = null;
+      this._refreshQueue = this._refreshQueue.then(async () => {
+        if (!this._closed) await this.render({ force: true });
+      }).catch(error => {
+        console.error('HoL | Could not refresh unit actions:', error);
+        ui.notifications?.error('Could not refresh unit actions. See the console.');
+      });
+    }, 0);
+  }
+
   /** The single targeted token, if exactly one is targeted. */
   get target(): Token | null {
     const targets = Array.from(game.user.targets);
@@ -159,6 +180,7 @@ export default class HolActionMenu extends foundry.applications.api.HandlebarsAp
   override async _prepareContext(): Promise<Record<string, any>> {
     const actor = this.token.actor!;
     const profile = buildUnitProfile(actor, { weaponTags });
+    const movement = movementState(this.token);
     const target = this.target;
     const distance = target ? tokenDistance(this.token, target) : null;
     const state = phaseState(game.combat);
@@ -172,6 +194,16 @@ export default class HolActionMenu extends foundry.applications.api.HandlebarsAp
       }
     }
     const canAct = !actionReason && profile.currentHP > 0;
+    let canWait = false;
+    let waitReason = '';
+    if (configured && profile.currentHP > 0) {
+      try {
+        availableWholeAction(this.token, true, true, true);
+        canWait = true;
+      } catch (error) {
+        waitReason = error instanceof Error ? error.message : 'Wait availability could not be determined.';
+      }
+    }
     let transformReason = '';
     try {
       validateTransform(this.token);
@@ -217,9 +249,18 @@ export default class HolActionMenu extends foundry.applications.api.HandlebarsAp
       terrainNote: footing.note,
       charge: profile.derived.charge,
       move: profile.derived.move,
+      movementUsed: movement.used,
+      movementTotal: movement.total,
+      movementRemaining: movement.remaining,
+      movementTracked: movement.tracked,
+      movementReason: movement.reason,
+      movementExhausted: movement.tracked && movement.remaining === 0,
+      canterMovement: movement.canter,
       folder: this._folder,
       configured,
       canAct,
+      canWait,
+      waitReason,
       actionReason: actionReason || (profile.currentHP <= 0 ? 'A defeated unit cannot act.' : ''),
       phaseName: configured ? state.types[state.index] : null,
       weapons: ((actor.system.inventory?.weapons ?? []) as string[])
@@ -326,8 +367,13 @@ export default class HolActionMenu extends foundry.applications.api.HandlebarsAp
   }
 
   static async _onStaffEffect(this: HolActionMenu): Promise<void> {
-    await useStaffEffect(this.token, this.target);
-    void this.render();
+    try {
+      if (!this.target) throw new Error('Target a unit first.');
+      await promptStaffEffect(this.token, this.target);
+    } catch (error) {
+      console.error('HoL | Could not request staff effect:', error);
+      ui.notifications?.error(error instanceof Error ? error.message : 'Could not request staff effect. See the console.');
+    }
   }
 
   static async _onTransform(this: HolActionMenu): Promise<void> {
@@ -380,23 +426,14 @@ export default class HolActionMenu extends foundry.applications.api.HandlebarsAp
       void this.render();
       const actor = this.token.actor;
       if (!actor?.isOwner) throw new Error('You do not control this unit.');
-      const choices = terrainChoices();
-      const options = Object.entries(choices).map(([key, label]) => {
-        const option = document.createElement('option');
-        option.value = key;
-        option.textContent = label;
-        option.selected = key === actor.system.terrain;
-        return option.outerHTML;
-      }).join('');
-      const selected = await foundry.applications.api.DialogV2.prompt({
-        window: { title: 'Select Terrain' },
-        content: `<label>Terrain <select name="terrain">${options}</select></label>`,
-        ok: { label: 'Apply', callback: (_event: Event, button: HTMLButtonElement) =>
-          (button.form?.elements.namedItem('terrain') as HTMLSelectElement).value }
+      const profile = buildUnitProfile(actor, { weaponTags });
+      await foundry.applications.api.DialogV2.prompt({
+        window: { title: 'Current Terrain' },
+        content: `<p>Terrain is detected automatically from tagged Tiles and Regions.
+          Uncovered ground is Plain / Floor.</p><p>Current terrain: <strong>${profile.terrain.label}</strong>.</p>
+          <p>The GM can create and tag terrain on the Tiles layer.</p>`,
+        ok: { label: 'Close' }
       });
-      if (selected === null || selected === undefined) return;
-      if (typeof selected !== 'string' || !Object.hasOwn(choices, selected)) throw new Error('Invalid terrain selection.');
-      await actor.update({ 'system.terrain': selected, [`flags.${SYSTEM_ID}.manualTerrain`]: selected });
     } catch (error) {
       console.error('HoL | Could not change terrain:', error);
       ui.notifications?.error(error instanceof Error ? error.message : 'Could not change terrain. See the console.');
@@ -408,21 +445,24 @@ export default class HolActionMenu extends foundry.applications.api.HandlebarsAp
     super._onRender(context, options);
     this._trackPosition();
     if (this._targetHook !== null) return;
-    this._targetHook = Hooks.on('targetToken', () => this.render());
+    this._targetHook = Hooks.on('targetToken', () => this._scheduleRefresh());
     this._actorHook = Hooks.on('updateActor', (actor: Actor) => {
-      if (actor.uuid === this.token.actor?.uuid) void this.render();
+      if (actor.uuid === this.token.actor?.uuid) this._scheduleRefresh();
     });
-    this._combatantHook = Hooks.on('updateCombatant', () => this.render());
-    this._combatHook = Hooks.on('updateCombat', () => this.render());
+    this._combatantHook = Hooks.on('updateCombatant', () => this._scheduleRefresh());
+    this._combatHook = Hooks.on('updateCombat', () => this._scheduleRefresh());
     this._itemHook = Hooks.on('updateItem', (item: Item) => {
-      if (item.actor?.uuid === this.token.actor?.uuid) void this.render();
+      if (item.actor?.uuid === this.token.actor?.uuid) this._scheduleRefresh();
     });
     this._tokenHook = Hooks.on('updateToken', (token: TokenDocument) => {
-      if (token.uuid === this.token.document.uuid || token.uuid === this.target?.document.uuid) void this.render();
+      if (token.uuid === this.token.document.uuid || token.uuid === this.target?.document.uuid) this._scheduleRefresh();
     });
   }
 
   override _onClose(options: Record<string, unknown>): void {
+    this._closed = true;
+    if (this._refreshTimer !== null) clearTimeout(this._refreshTimer);
+    this._refreshTimer = null;
     if (HolActionMenu._active === this) HolActionMenu._active = null;
     this._positionListeners?.abort();
     this._positionListeners = null;

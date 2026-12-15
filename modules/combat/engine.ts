@@ -5,7 +5,7 @@
  * style preview numbers. `resolveCombat` then rolls that forecast out strike by strike.
  */
 
-import { triangleRelation, EFFECTIVE_TAGS } from '../rules.ts';
+import { triangleRelation, EFFECTIVE_TAGS, matchesTurnParity } from '../rules.ts';
 import { onAfterCombat, onBeforeCombat, onBeforeStrike, onIncomingDamage } from './skillLifecycle.ts';
 import type {
   AccuracyMode, CombatContext, CombatForecast, CombatLogEntry, CombatResult,
@@ -76,12 +76,14 @@ interface SideOptions {
   isInitiator: boolean;
   mods: SkillModifiers;
   foeMods: SkillModifiers;
+  turn: number;
 }
 
 /** Build one side's attacking profile against the other. */
-function buildSide(profile: UnitProfile, foeProfile: UnitProfile, { isInitiator, mods, foeMods }: SideOptions): ForecastSide {
+function buildSide(profile: UnitProfile, foeProfile: UnitProfile, { isInitiator, mods, foeMods, turn }: SideOptions): ForecastSide {
   const weapon = profile.equipped;
   const tags = weapon?.tags ?? new Set<string>();
+  const tagGroups = weapon?.tagGroups ?? [tags];
   const armed = !!weapon;
 
   // Skill stat grants sit on top of the profile totals and ignore stat caps (p.15).
@@ -157,6 +159,7 @@ function buildSide(profile: UnitProfile, foeProfile: UnitProfile, { isInitiator,
     damageType,
     range: effectiveRange,
     tags,
+    tagGroups,
     mods,
     totals,
     triangle,
@@ -181,7 +184,8 @@ function buildSide(profile: UnitProfile, foeProfile: UnitProfile, { isInitiator,
     // Fortune strips the multiplier from incoming critical hits (p.33).
     critNegatedByFoe: foeMods.immuneCritMultiplier,
     lifesteal: foeMods.reverseLifesteal ? -(numericTag(tags, 'lifesteal:') ?? 0) : (numericTag(tags, 'lifesteal:') ?? 0),
-    postCombatDamage: (numericTag(tags, 'effect:postCombatDamage:') ?? 0) + mods.postCombatDamage,
+    postCombatDamage: tagGroups.reduce((total, group) => total + (matchesTurnParity(group, turn)
+      ? numericTag(group, 'effect:postCombatDamage:') ?? 0 : 0), 0) + mods.postCombatDamage,
     halvesRemainingHP: tags.has('effect:replaceDamage:halveRemainingHP'),
     activeSkills: mods.active,
 
@@ -207,8 +211,8 @@ export function buildForecast({ attacker, defender, distance = 1, turn = 1, cont
   const { attacker: attackerMods, defender: defenderMods } =
     onBeforeCombat(attacker, defender, distance, turn, context);
 
-  const a = buildSide(attacker, defender, { isInitiator: true, mods: attackerMods, foeMods: defenderMods });
-  const d = buildSide(defender, attacker, { isInitiator: false, mods: defenderMods, foeMods: attackerMods });
+  const a = buildSide(attacker, defender, { isInitiator: true, mods: attackerMods, foeMods: defenderMods, turn });
+  const d = buildSide(defender, attacker, { isInitiator: false, mods: defenderMods, foeMods: attackerMods, turn });
   if (attackerMods.criticalOnly) {
     a.critChance = a.canCrit ? rollChance(Math.max(a.hitNeeded, a.critNeeded), a.mode) : 0;
     a.hitChance = a.critChance;

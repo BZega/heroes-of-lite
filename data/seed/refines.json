@@ -583,6 +583,7 @@
     "costG": -200,
     "appliesToWeaponGroups": ["sword", "lance", "axe", "dagger", "bow", "anima", "light", "dark", "staff", "strike", "talons", "breath", "shiftingStone", "siege"],
     "description": "Subtracts -2 from the Weapon's Might. Cannot be removed or changed.",
+    "tags": ["refine:permanent"],
     "statBonuses": {
       "might": -2
     }
@@ -602,7 +603,8 @@
     "category": "gmOnly",
     "costG": null,
     "appliesToWeaponGroups": ["sword", "lance", "axe", "dagger", "bow", "anima", "light", "dark", "shiftingStone"],
-    "description": "Seals away a Weapon's Basic Refine. Cannot be removed or changed."
+    "description": "Seals away a Weapon's Basic Refine. Cannot be removed or changed.",
+    "tags": ["refine:permanent"]
   },
   {
     "id": "refine.hexed",

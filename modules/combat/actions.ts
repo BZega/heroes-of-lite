@@ -2,7 +2,7 @@
  * Non-attack actions a unit can take on its phase (rules p.22-25).
  */
 
-import { buildUnitProfile, SHIFTER_TRAITS } from '../rules.ts';
+import { buildUnitProfile, matchesTurnParity, SHIFTER_TRAITS } from '../rules.ts';
 import { weaponTags } from '../refineIndex.ts';
 import { canEquipWeapon } from '../skills.ts';
 import { clearStatusesOnKO, cureStatuses } from '../effects/statuses.ts';
@@ -100,61 +100,6 @@ export async function useConsumable(token: Token, itemId: string, targetToken?: 
   await announce(token, `uses <strong>${escapeText(item.name)}</strong> on ${escapeText(target.name)}: ${effects.join('; ') || 'no mechanical effect'}. (${uses - 1} use${uses - 1 === 1 ? '' : 's'} left)`);
 }
 
-/**
- * Use the equipped staff's Heal effect on an ally. Healing restores Attack + Might,
- * improved by Mend / Recover refines (rules p.52).
- */
-export async function useStaffEffect(token: Token, targetToken?: Token | null): Promise<void> {
-  const actor = token.actor;
-  if (!actor) return;
-  const profile = buildUnitProfile(actor, { weaponTags });
-  const weapon = profile.equipped;
-
-  if (weapon?.group !== 'staff') {
-    ui.notifications?.warn('No staff equipped.');
-    return;
-  }
-  if (profile.status.blocksMagic) {
-    ui.notifications?.warn('Silenced units cannot use Staff Effects.');
-    return;
-  }
-  if (!targetToken) {
-    ui.notifications?.warn('Target the ally you want to heal.');
-    return;
-  }
-
-  const distance = tokenDistance(token, targetToken);
-  // The weapon's own range already reflects Physic and other range refines.
-  if (distance > Math.max(1, weapon.range.max)) {
-    ui.notifications?.warn(`${targetToken.name} is out of staff range (${distance} away).`);
-    return;
-  }
-
-  const targetActor = targetToken.actor;
-  if (!targetActor) return;
-  const targetProfile = buildUnitProfile(targetActor, { weaponTags });
-  const healingBonus = Array.from(weapon.tags).reduce((total, tag) => {
-    const match = /^healBonus:(\d+)$/.exec(tag);
-    return total + (match ? Number(match[1]) : 0);
-  }, 0);
-  const amount = profile.totals.atk + weapon.might + healingBonus;
-  const healed = Math.min(targetProfile.totals.hp, targetProfile.currentHP + amount);
-
-  const update = { 'system.resources.hp.value': healed };
-  if (weapon.tags.has('statusCure:all')) await cureStatuses(targetActor);
-  await targetActor.update(update);
-
-  // Live to Serve mirrors the healing back onto the caster.
-  if (profile.skills.has('live-to-serve')) {
-    await actor.update({
-      'system.resources.hp.value': Math.min(profile.totals.hp, profile.currentHP + (healed - targetProfile.currentHP))
-    });
-  }
-
-  await actor.update({ 'system.charge': profile.derived.charge + 1 });
-  await announce(token, `heals <strong>${targetToken.name}</strong> for ${healed - targetProfile.currentHP} HP with ${weapon.name}.`);
-}
-
 export function hasTransformationWeapon(actor: Actor): boolean {
   return ((actor.system.inventory?.weapons ?? []) as string[]).some(id => {
     const item = actor.items.get(id);
@@ -244,17 +189,37 @@ export async function waitAction(token: Token): Promise<void> {
 }
 
 /** Apply positive terrain effects before statuses expire and negative effects run. */
-export async function runPositivePhaseStart(actor: Actor): Promise<string[]> {
+export async function runPositivePhaseStart(actor: Actor, combat: Combat | null = game.combat ?? null): Promise<string[]> {
   const profile = buildUnitProfile(actor, { weaponTags });
   const notes: string[] = [];
+  let currentHP = profile.currentHP;
   if (profile.terrainHpStart > 0) {
     const hp = Math.min(profile.totals.hp, profile.currentHP + profile.terrainHpStart);
-    if (hp !== profile.currentHP) await actor.update({ 'system.resources.hp.value': hp });
-    notes.push(`${profile.terrain.label} +${profile.terrainHpStart} HP`);
+    if (hp !== profile.currentHP) {
+      await actor.update({ 'system.resources.hp.value': hp });
+      notes.push(`${profile.terrain.label} +${hp - profile.currentHP} HP`);
+      currentHP = hp;
+    }
   }
   if (profile.terrain.cureStatus) {
     const cured = await cureStatuses(actor);
     if (cured.length) notes.push(`${profile.terrain.label} cured ${cured.join(', ')}`);
+  }
+  const round = phaseRound(combat);
+  if (profile.currentHP > 0 && round > 0 && profile.equipped) {
+    for (const tags of profile.equipped.tagGroups) {
+      if (!tags.has('timing:turnStart') || !matchesTurnParity(tags, round)) continue;
+      for (const tag of tags) {
+        const match = /^effect:heal:(\d+)$/.exec(tag);
+        if (!match) continue;
+        const hp = Math.max(currentHP, Math.min(profile.totals.hp, currentHP + Number(match[1])));
+        if (hp !== currentHP) {
+          await actor.update({ 'system.resources.hp.value': hp });
+          notes.push(`${profile.equipped.name} +${hp - currentHP} HP`);
+          currentHP = hp;
+        }
+      }
+    }
   }
   return notes;
 }
@@ -270,14 +235,16 @@ export async function runNegativePhaseStart(actor: Actor, combat: Combat | null 
   if (actor.system.transformedThisPhase) update['system.transformedThisPhase'] = false;
 
   if (profile.terrainHpStart < 0) {
-    hp = Math.max(0, hp + profile.terrainHpStart);
-    notes.push(`${profile.terrain.label} ${profile.terrainHpStart} HP`);
+    const next = Math.max(0, hp + profile.terrainHpStart);
+    if (next !== hp) notes.push(`${profile.terrain.label} ${next - hp} HP`);
+    hp = next;
   }
 
   // Poison can take a unit all the way to 0 (rules p.29), unlike terrain damage.
   if (profile.status.hpStart) {
-    hp = Math.max(0, hp + profile.status.hpStart);
-    notes.push(`${profile.status.label} ${profile.status.hpStart} HP`);
+    const next = Math.max(0, hp + profile.status.hpStart);
+    if (next !== hp) notes.push(`${profile.status.label} ${next - hp} HP`);
+    hp = next;
   }
 
   if (profile.isTransformed) {
@@ -305,7 +272,8 @@ export async function runNegativePhaseStart(actor: Actor, combat: Combat | null 
 
   if (hp <= 0) {
     const shed = await clearStatusesOnKO(actor);
-    notes.push(shed.length ? `knocked out, shedding ${shed.join(', ')}` : 'knocked out');
+    if (shed.length) notes.push(`knocked out, shedding ${shed.join(', ')}`);
+    else if (profile.currentHP > 0) notes.push('knocked out');
   }
 
   return notes;
@@ -313,5 +281,5 @@ export async function runNegativePhaseStart(actor: Actor, combat: Combat | null 
 
 /** Legacy per-combatant phase bookkeeping. */
 export async function runPhaseStart(actor: Actor, combat: Combat | null = game.combat ?? null): Promise<string[]> {
-  return [...await runPositivePhaseStart(actor), ...await runNegativePhaseStart(actor, combat)];
+  return [...await runPositivePhaseStart(actor, combat), ...await runNegativePhaseStart(actor, combat)];
 }

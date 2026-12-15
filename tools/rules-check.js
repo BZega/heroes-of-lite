@@ -17,6 +17,8 @@ globalThis.foundry = {
       HandlebarsApplicationMixin: Base => Base,
       ApplicationV2: class {
         constructor(options) { this.options = options; }
+        _onRender() {}
+        _onClose() {}
         async render() {
           if (globalThis.failForecastRender) throw new Error('test render failure');
           globalThis.renderedForecast = { app: this, context: await this._prepareContext() };
@@ -78,6 +80,33 @@ function sheetFor(system, items = [], statuses = []) {
 const weapon = (id, might, weaponGroup = 'sword') => ({
   id, type: 'weapon', system: { might, weaponGroup }
 });
+
+async function withSeedRefines(run) {
+  const { buildRefineIndex } = await import('../modules/refineIndex.ts');
+  const previous = { items: game.items, packs: game.packs };
+  const seeds = JSON.parse(await readFile(new URL('../data/seed/refines.json', import.meta.url), 'utf8'));
+  const items = seeds.map(seed => ({ id: seed.id, name: seed.name, type: 'refine', system: seed,
+    flags: { 'heroes-of-lite': { sourceId: seed.id } } }));
+  items.get = id => items.find(item => item.id === id);
+  game.items = items;
+  game.packs = [];
+  game.packs.get = () => undefined;
+  try {
+    await buildRefineIndex();
+    await run(items);
+  } finally {
+    game.items = previous.items;
+    game.packs = previous.packs;
+    await buildRefineIndex();
+  }
+}
+
+async function updateCombatantFlags(data) {
+  this.flags['heroes-of-lite'] ??= {};
+  for (const [key, value] of Object.entries(data)) {
+    this.flags['heroes-of-lite'][key.split('.').at(-1)] = structuredClone(value);
+  }
+}
 
 const tests = {
   'Character level stepper can advance beyond level 20': async () => {
@@ -250,9 +279,9 @@ const tests = {
     registerCombatAuthority();
     let finish;
     const completed = new Promise(resolve => { finish = resolve; });
-    const request = { flags: created[0].flags, async update(data) { finish(data); } };
+    const request = { flags: created[0].flags, async delete() { finish('deleted'); } };
     handler(request, {}, 'player');
-    assert.match((await completed).content, /Combat resolved/);
+    assert.equal(await completed, 'deleted');
     assert.ok(defender.system.resources.hp.value < 15);
     assert.equal(attacker.system.charge, 1);
     assert.equal(created[1].content, 'combat result');
@@ -274,6 +303,7 @@ const tests = {
     enemy.document.uuid = 'Scene.scene.Token.enemy';
     const heroEntry = {
       id: 'hero-combatant', actor: attacker, token: hero.document, flags: {},
+      update: updateCombatantFlags,
       async setFlag(scope, key, value) { this.flags[scope] ??= {}; this.flags[scope][key] = structuredClone(value); }
     };
     const phases = { types: ['Player', 'Enemy'], assignments: { 'hero-combatant': 'Player' }, index: 0, round: 1 };
@@ -285,10 +315,10 @@ const tests = {
     await requestWait(hero);
     const waitRequest = created.at(-1);
     const waited = new Promise(resolve => {
-      handler({ flags: waitRequest.flags, async update(data) { resolve(data); } }, {}, 'player');
+      handler({ flags: waitRequest.flags, async delete() { resolve('deleted'); } }, {}, 'player');
     });
-    assert.match((await waited).content, /Wait resolved/);
-    await assert.rejects(resolveAuthoritativeCombat(hero, enemy, owner), /already spent/);
+    assert.equal(await waited, 'deleted');
+    await assert.rejects(resolveAuthoritativeCombat(hero, enemy, owner), /already ended/);
     phases.round = 2;
     defender.system.resources.hp.value = 15;
     const results = await Promise.allSettled([
@@ -379,9 +409,9 @@ const tests = {
       assert.deepEqual(created[0].flags['heroes-of-lite'].combatRequest.strategies, ['gamble']);
       registerCombatAuthority();
       const finished = new Promise(resolve => handler({
-        flags: created[0].flags, async update(data) { resolve(data); }
+        flags: created[0].flags, async delete() { resolve('deleted'); }
       }, {}, owner.id));
-      assert.match((await finished).content, /Combat resolved/);
+      assert.equal(await finished, 'deleted');
       assert.equal(attacker.system.charge, 1);
       assert.ok(defender.system.resources.hp.value < 15);
     } finally {
@@ -482,6 +512,7 @@ const tests = {
     const scene = { id: 'map' };
     const token = { id: 'hero', name: 'Hero', actor, document: { uuid: 'Scene.map.Token.hero', parent: scene } };
     const entry = { id: 'c1', actor, token: token.document, flags: {},
+      update: updateCombatantFlags,
       async setFlag(scope, key, value) { this.flags[scope] ??= {}; this.flags[scope][key] = structuredClone(value); } };
     const phases = { types: ['Player', 'Enemy'], assignments: { c1: 'Player' }, index: 0, round: 1 };
     const previous = { combat: game.combat, users: game.users, user: game.user, canvas: globalThis.canvas,
@@ -512,16 +543,18 @@ const tests = {
       assert.deepEqual(created[0].flags['heroes-of-lite'].consumableRequest,
         { sceneId: 'map', attackerId: 'hero', itemId: 'herb' });
       const completed = new Promise(resolve => {
-        handler({ flags: created[0].flags, async update(data) { resolve(data); } }, {}, owner.id);
+        handler({ flags: created[0].flags, async delete() { resolve('deleted'); } }, {}, owner.id);
       });
-      assert.match((await completed).content, /Consumable resolved/);
+      assert.equal(await completed, 'deleted');
       const spentMenu = await menu._prepareContext();
       assert.equal(spentMenu.canAct, false);
       assert.match(spentMenu.actionReason, /already spent/);
       assert.equal(actor.system.resources.hp.value, 13);
       assert.equal(herb.system.uses, 1);
-      await assert.rejects(resolveAuthoritativeWait(token, owner), /already spent/);
       await assert.rejects(resolveAuthoritativeConsumable(token, 'herb', owner), /already spent/);
+      assert.equal(spentMenu.canWait, true);
+      await resolveAuthoritativeWait(token, owner);
+      await assert.rejects(resolveAuthoritativeWait(token, owner), /already ended/);
 
       phases.round = 2;
       const results = await Promise.allSettled([
@@ -588,7 +621,8 @@ const tests = {
       await resolveAuthoritativeEquipment(token, '', owner);
       assert.equal(actor.system.inventory.equipped, '');
       assert.equal(entry.flags['heroes-of-lite'].halfActions.count, 2);
-      await assert.rejects(resolveAuthoritativeWait(token, owner), /already spent/);
+      await resolveAuthoritativeWait(token, owner);
+      assert.equal(entry.flags['heroes-of-lite'].endedTurn.round, 1);
       phases.round = 2;
       await resolveAuthoritativeEquipment(token, 'blade', owner);
       assert.equal(entry.flags['heroes-of-lite'].halfActions.count, 1);
@@ -627,6 +661,49 @@ const tests = {
       globalThis.canvas = original.canvas;
       HolActionMenu.select = original.select;
       foundry.data = previousData;
+    }
+  },
+
+  'An open action panel refreshes after activation and after actions are spent': async () => {
+    const { default: HolActionMenu } = await import('../modules/combat/actionMenu.ts');
+    const actor = sheetFor({}).document;
+    actor.uuid = 'Actor.hero'; actor.isOwner = true;
+    const token = { id: 'hero', name: 'Hero', actor, document: { uuid: 'Token.hero' } };
+    const entry = { id: 'c1', actor, token: token.document, flags: {} };
+    const phases = { types: ['Player'], assignments: { c1: 'Player' }, index: 0, round: 1, activationRequired: true };
+    const combat = { combatants: [entry], flags: { 'heroes-of-lite': { phases } } };
+    const previous = { combat: game.combat, user: game.user, hooks: globalThis.Hooks };
+    const hooks = {};
+    globalThis.Hooks = { on: (name, callback) => { hooks[name] = callback; return 1; }, off() {} };
+    game.combat = combat; game.user = { targets: new Set() };
+    const menu = new HolActionMenu(token);
+    menu._trackPosition = () => {};
+    let release;
+    const gate = new Promise(resolve => { release = resolve; });
+    const contexts = [];
+    menu.render = async () => {
+      contexts.push(await menu._prepareContext());
+      if (contexts.length === 1) await gate;
+      return menu;
+    };
+    try {
+      menu._onRender({}, {});
+      assert.equal((await menu._prepareContext()).canAct, false);
+      combat.flags['heroes-of-lite'].activeUnit = { id: 'c1', round: 1, type: 'Player' };
+      hooks.updateCombat(combat);
+      await new Promise(resolve => setTimeout(resolve, 10));
+      entry.flags['heroes-of-lite'] = { wholeAction: { round: 1, type: 'Player' } };
+      hooks.updateCombatant(entry);
+      await new Promise(resolve => setTimeout(resolve, 10));
+      release();
+      await new Promise(resolve => setTimeout(resolve, 10));
+      assert.equal(contexts.length, 2);
+      assert.equal(contexts[0].canAct, true);
+      assert.equal(contexts[1].canAct, false);
+      assert.equal(contexts[1].canWait, true);
+      menu._onClose({});
+    } finally {
+      game.combat = previous.combat; game.user = previous.user; globalThis.Hooks = previous.hooks;
     }
   },
 
@@ -824,9 +901,9 @@ const tests = {
         { dataset: { skillId: 'rally-offenses' } });
       assert.deepEqual(messages[0].flags['heroes-of-lite'].actionSkillRequest.skillIds, ['rally-offenses', 'rally-movement']);
       const finished = new Promise(resolve => handler({
-        flags: messages[0].flags, async update(data) { resolve(data); }
+        flags: messages[0].flags, async delete() { resolve('deleted'); }
       }, {}, owner.id));
-      assert.match((await finished).content, /Action skill resolved/);
+      assert.equal(await finished, 'deleted');
       assert.equal(ally.effects.length, 2);
       assert.deepEqual(ally.effects[0].changes.map(change => [change.key, change.value]),
         [['system.bonuses.atk', 3], ['system.modifiers.hit', 1]]);
@@ -1050,6 +1127,7 @@ const tests = {
     const token = { id: 'shifter', name: 'Shifter', actor: shifter,
       document: { uuid: 'Scene.map.Token.shifter', parent: scene } };
     const entry = { id: 'c1', actor: shifter, token: token.document, flags: {},
+      update: updateCombatantFlags,
       async setFlag(scope, key, value) { this.flags[scope] ??= {}; this.flags[scope][key] = structuredClone(value); } };
     const phases = { types: ['Player', 'Enemy'], assignments: { c1: 'Player' }, index: 0, round: 1 };
     const combat = { id: 'encounter', round: 0, combatants: [entry], flags: { 'heroes-of-lite': { phases } } };
@@ -1073,9 +1151,9 @@ const tests = {
       assert.deepEqual(created[0].whisper, ['gm', 'owner']);
       assert.deepEqual(created[0].flags['heroes-of-lite'].transformRequest, { sceneId: 'map', attackerId: 'shifter' });
       const completed = new Promise(resolve => {
-        handler({ flags: created[0].flags, async update(data) { resolve(data); } }, {}, owner.id);
+        handler({ flags: created[0].flags, async delete() { resolve('deleted'); } }, {}, owner.id);
       });
-      assert.match((await completed).content, /Transform resolved/);
+      assert.equal(await completed, 'deleted');
       assert.equal(shifter.system.gauge, 4);
       assert.equal((await new HolActionMenu(token)._prepareContext()).canTransform, false);
       assert.equal(entry.flags['heroes-of-lite'], undefined);
@@ -1104,7 +1182,7 @@ const tests = {
       await assert.rejects(resolveAuthoritativeTransform(token, owner), /outside its unit type phase/);
       phases.index = 0;
       await resolveAuthoritativeWait(token, owner);
-      await assert.rejects(resolveAuthoritativeTransform(token, owner), /already spent/);
+      await assert.rejects(resolveAuthoritativeTransform(token, owner), /already ended/);
       assert.equal(shifter.system.gauge, 0);
     } finally {
       game.combat = previous.combat;
@@ -1115,7 +1193,7 @@ const tests = {
     }
   },
 
-  'Unit activation is authoritative, exclusive, and released when actions are spent': async () => {
+  'Unit activation is exclusive until Wait ends the turn even after actions are spent': async () => {
     const { registerCombatAuthority, requestActivation, resolveAuthoritativeActivation,
       resolveAuthoritativeWait, resolveAuthoritativeEquipment } =
       await import('../modules/combat/authority.ts');
@@ -1166,8 +1244,11 @@ const tests = {
       await resolveAuthoritativeEquipment(tokens[0], 'w', alice);
       assert.equal(activeUnit(combat).id, 'c0');
       await resolveAuthoritativeEquipment(tokens[0], '', alice);
+      assert.equal(activeUnit(combat).id, 'c0');
+      await assert.rejects(resolveAuthoritativeActivation(tokens[1], bob), /Another unit/);
+      await resolveAuthoritativeWait(tokens[0], alice);
       assert.equal(activeUnit(combat), null);
-      await assert.rejects(resolveAuthoritativeActivation(tokens[0], alice), /already spent/);
+      await assert.rejects(resolveAuthoritativeActivation(tokens[0], alice), /already ended/);
       await resolveAuthoritativeActivation(tokens[1], gm);
       await resolveAuthoritativeWait(tokens[1], bob);
       assert.equal(activeUnit(combat), null);
@@ -1195,9 +1276,9 @@ const tests = {
       assert.deepEqual(messages[0].flags['heroes-of-lite'].activateRequest,
         { sceneId: 'map', attackerId: 't0', combatId: 'encounter' });
       const completed = new Promise(resolve => handler({
-        flags: messages[0].flags, async update(data) { resolve(data); }
+        flags: messages[0].flags, async delete() { resolve('deleted'); }
       }, {}, alice.id));
-      assert.match((await completed).content, /Activation resolved/);
+      assert.equal(await completed, 'deleted');
       assert.equal(activeUnit(combat).id, 'c0');
       actors[0].system.resources.hp.value = 0;
       assert.equal(activeUnit(combat), null);
@@ -1298,6 +1379,66 @@ const tests = {
     }
   },
 
+  'Empty phases are skipped and only unit changes are announced': async () => {
+    const { advanceUnitPhase } = await import('../modules/combat/phases.ts');
+    const hero = sheetFor({ resources: { hp: { value: 10 } } }).document;
+    hero.id = 'hero'; hero.uuid = 'Actor.hero'; hero.name = '<Hero>';
+    hero.update = async data => { if ('system.resources.hp.value' in data) hero.system.resources.hp.value = data['system.resources.hp.value']; };
+    hero.updateEmbeddedDocuments = async (_type, changes) => {
+      for (const change of changes) hero.effects.find(effect => effect.id === change._id).flags['heroes-of-lite'].status.remaining =
+        change['flags.heroes-of-lite.status.remaining'];
+    };
+    hero.deleteEmbeddedDocuments = async (_type, ids) => { hero.effects = hero.effects.filter(effect => !ids.includes(effect.id)); };
+    const enemy = sheetFor({}).document;
+    enemy.id = 'enemy'; enemy.uuid = 'Actor.enemy'; enemy.name = 'Secret Enemy';
+    enemy.deleteEmbeddedDocuments = async (_type, ids) => { enemy.effects = enemy.effects.filter(effect => !ids.includes(effect.id)); };
+    const entries = [
+      { id: 'hero', actor: hero, token: { uuid: 'Token.hero' } },
+      { id: 'duplicate', actor: hero, token: { uuid: 'Token.duplicate' } },
+      { id: 'enemy', actor: enemy, token: { uuid: 'Token.enemy', hidden: true } }
+    ];
+    const phases = { types: ['Empty', 'Player', 'Empty 2', 'Enemy', 'Empty 3'],
+      assignments: { hero: 'Player', duplicate: 'Player', enemy: 'Enemy' }, index: -1, round: 0 };
+    const combat = { id: 'encounter', combatants: entries, flags: { 'heroes-of-lite': { phases } },
+      async setFlag(scope, key, value) { this.flags[scope][key] = structuredClone(value); } };
+    const previous = { combat: game.combat, users: game.users, chat: globalThis.ChatMessage, document: globalThis.document };
+    const messages = [];
+    game.combat = combat; game.users = { activeGM: { id: 'gm', isSelf: true } };
+    globalThis.ChatMessage = { create: async data => { messages.push(data); return {}; } };
+    globalThis.document = { createElement: () => ({ set textContent(value) {
+      this.innerHTML = value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    }, innerHTML: '' }) };
+    try {
+      await advanceUnitPhase(combat);
+      assert.equal(combat.flags['heroes-of-lite'].phases.index, 1);
+      assert.equal(messages.length, 0);
+      hero.effects.push({ id: 'poison', ...statusEffectData('poisoned', { phaseOwner: 'phase:Enemy', turns: 2 }) });
+      enemy.effects.push({ id: 'silence', ...statusEffectData('silenced', { phaseOwner: 'phase:Player', turns: 1 }) });
+      await advanceUnitPhase(combat);
+      assert.equal(combat.flags['heroes-of-lite'].phases.index, 3);
+      assert.equal(messages.length, 0);
+      await advanceUnitPhase(combat);
+      assert.equal(combat.flags['heroes-of-lite'].phases.index, 1);
+      assert.equal(combat.flags['heroes-of-lite'].phases.round, 2);
+      assert.equal(hero.system.resources.hp.value, 6);
+      assert.equal(messages.length, 2);
+      assert.match(messages.find(message => message.content.includes('&lt;Hero&gt;')).content, /Poisoned -4 HP/);
+      assert.deepEqual(messages.find(message => message.content.includes('Secret Enemy')).whisper, ['gm']);
+      await advanceUnitPhase(combat);
+      assert.equal(messages.length, 3);
+      assert.match(messages.at(-1).content, /recovered from Poisoned/);
+      assert.equal(hero.effects.length, 0);
+      assert.ok(messages.every(message => !/phase begins|Turn \d/.test(message.content)));
+      entries.splice(2, 1);
+      await advanceUnitPhase(combat);
+      assert.equal(combat.flags['heroes-of-lite'].phases.index, 1);
+      assert.equal(combat.flags['heroes-of-lite'].phases.round, 3);
+    } finally {
+      game.combat = previous.combat; game.users = previous.users;
+      globalThis.ChatMessage = previous.chat; globalThis.document = previous.document;
+    }
+  },
+
   'Phase-start skills use configured alliances and run before negative effects': async () => {
     const { configureUnitTypes, assignUnitType, advanceUnitPhase } = await import('../modules/combat/phases.ts');
     const skill = name => ({ id: name.toLowerCase(), name, type: 'skill',
@@ -1358,9 +1499,9 @@ const tests = {
       assert.equal(activeAlly.effects.length, 0);
       assert.equal(activeAlly.system.resources.hp.value, 10);
       assert.equal(activeAlly.system.gauge, 3);
-      assert.match(messages[0].content, /Camaraderie/);
-      assert.match(messages[0].content, /Boon/);
-      assert.match(messages[0].content, /Vigor/);
+      assert.match(messages.map(message => message.content).join(' '), /Camaraderie/);
+      assert.match(messages.map(message => message.content).join(' '), /Boon/);
+      assert.match(messages.map(message => message.content).join(' '), /Vigor/);
       await advanceUnitPhase(combat);
       assert.equal(partner.system.gauge, 2);
       await advanceUnitPhase(combat);
@@ -1378,26 +1519,131 @@ const tests = {
     }
   },
 
-  'Staff healing refines increase healing without changing weapon Might': async () => {
+  'Staff effects validate range and targets, spend an action and roll debilitating effects': async () => {
     const { buildRefineIndex } = await import('../modules/refineIndex.ts');
-    const { useStaffEffect } = await import('../modules/combat/actions.ts');
-    const refine = { id: 'mend', name: 'Mend', type: 'refine', flags: {}, system: { tags: ['healBonus:5'] } };
-    const packs = [{ collection: 'heroes-of-lite.hol-player-refines', documentName: 'Item', getDocuments: async () => [refine] }];
+    const { registerCombatAuthority, resolveAuthoritativeStaffEffect } = await import('../modules/combat/authority.ts');
+    const { default: HolActionMenu } = await import('../modules/combat/actionMenu.ts');
+    const { staffEffects } = await import('../modules/combat/staff.ts');
+    const refine = (id, tags) => ({ id, name: id, type: 'refine',
+      flags: { 'heroes-of-lite': { sourceId: `refine.${id}` } }, system: { tags } });
+    const refines = [refine('mend', ['healBonus:5']), refine('silence', ['status:silenced', 'target:enemy', 'requires:hit']),
+      refine('restore', ['statusCure:all']), refine('physic', [])];
+    const packs = [{ collection: 'heroes-of-lite.hol-player-refines', documentName: 'Item', getDocuments: async () => refines }];
     packs.get = id => packs.find(pack => pack.collection === id);
-    game.packs = packs;
-    game.items = [];
-    await buildRefineIndex();
     const staff = { id: 'staff', name: 'Staff', type: 'weapon',
-      system: { weaponGroup: 'staff', might: 5, range: { min: 1, max: 1 }, refines: [{ id: 'mend' }] } };
-    const caster = sheetFor({ inventory: { weapons: ['staff'], items: [], equipped: 'staff' } }, [staff]).document;
-    caster.update = async () => {};
-    const target = sheetFor({ resources: { hp: { value: 2 } }, stats: { hp: 30, atk: 3, spd: 3, dex: 3, def: 3, res: 3, luck: 3 } }).document;
-    target.update = async data => { target.system.resources.hp.value = data['system.resources.hp.value']; };
-    globalThis.ChatMessage = { create: async () => ({}), getSpeaker: () => ({}) };
-    const token = (actor, x) => ({ actor, name: 'Unit', document: { x, y: 0 } });
-    await useStaffEffect(token(caster, 0), token(target, 100));
-    assert.equal(target.system.resources.hp.value, 15);
-    assert.equal(staff.system.might, 5);
+      system: { weaponGroup: 'staff', might: 5, range: { min: 1, max: 7 }, refines: [{ id: 'mend' }, { id: 'silence' }] } };
+    const caster = sheetFor({ weaponProficiency: 'staff',
+      inventory: { weapons: ['staff'], items: [], equipped: 'staff' } }, [staff]).document;
+    const ally = sheetFor({ resources: { hp: { value: 2 } } }, [], ['poisoned']).document;
+    const enemy = sheetFor({}).document;
+    const actors = [caster, ally, enemy];
+    actors.forEach((actor, index) => {
+      actor.id = `a${index}`; actor.uuid = `Actor.a${index}`; actor.isOwner = true;
+      actor.testUserPermission = user => user.id === 'owner';
+      actor.update = async data => {
+        if ('system.resources.hp.value' in data) actor.system.resources.hp.value = data['system.resources.hp.value'];
+        if ('system.charge' in data) actor.system.charge = data['system.charge'];
+      };
+      actor.createEmbeddedDocuments = async (_type, docs) => actor.effects.push(...docs.map((doc, i) => ({ ...doc, id: `effect${i}` })));
+      actor.deleteEmbeddedDocuments = async (_type, ids) => { actor.effects = actor.effects.filter(effect => !ids.includes(effect.id)); };
+    });
+    const scene = { id: 'map', grid: { size: 100 } };
+    const tokens = actors.map((actor, index) => ({ id: `t${index}`, name: `Unit ${index}`, actor,
+      document: { uuid: `Token.${index}`, parent: scene, x: index * 100, y: 0, width: 1, height: 1, disposition: index === 2 ? -1 : 1 } }));
+    const entries = tokens.map((token, index) => ({ id: `c${index}`, actor: token.actor, token: token.document, flags: {},
+      update: updateCombatantFlags, async setFlag(scope, key, value) { this.flags[scope] ??= {}; this.flags[scope][key] = value; } }));
+    const phases = { types: ['Player', 'Enemy'], assignments: { c0: 'Player', c1: 'Player', c2: 'Enemy' },
+      index: 0, round: 1, activationRequired: true };
+    const combat = { id: 'encounter', combatants: entries, flags: { 'heroes-of-lite': {
+      phases, activeUnit: { id: 'c0', round: 1, type: 'Player' }
+    } } };
+    const owner = { id: 'owner', isGM: false, targets: new Set([tokens[1]]) };
+    const previous = { packs: game.packs, items: game.items, combat: game.combat, users: game.users, user: game.user,
+      chat: globalThis.ChatMessage, document: globalThis.document, roll: globalThis.Roll, config: globalThis.CONFIG,
+      hooks: globalThis.Hooks, canvas: globalThis.canvas, dialog: foundry.applications.api.DialogV2 };
+    let die = 20;
+    const messages = [];
+    game.packs = packs; game.items = []; game.combat = combat; game.users = { activeGM: { id: 'gm', isSelf: true } };
+    globalThis.document = { createElement: () => ({ set textContent(value) { this.innerHTML = value; }, innerHTML: '' }) };
+    globalThis.ChatMessage = { create: async data => { messages.push(data); return {}; }, getSpeaker: () => ({}) };
+    globalThis.CONFIG = { sounds: { dice: 'dice' } };
+    globalThis.Roll = class { constructor(formula) { this.count = Number.parseInt(formula, 10); }
+      async evaluate() { this.dice = [{ results: Array.from({ length: this.count }, () => ({ result: die })) }]; return this; } };
+    try {
+      await buildRefineIndex();
+      assert.deepEqual(staffEffects(staff).map(effect => [effect.key, effect.range]), [['heal', 1], ['silenced', 2]]);
+      await assert.rejects(resolveAuthoritativeStaffEffect(tokens[0], tokens[1], 'heal',
+        { id: 'stranger', isGM: false, targets: new Set([tokens[1]]) }), /do not control/);
+      tokens[1].document.x = 200;
+      await assert.rejects(resolveAuthoritativeStaffEffect(tokens[0], tokens[1], 'heal', owner), /range 1-1/);
+      assert.deepEqual(entries[0].flags, {});
+      tokens[1].document.x = 100;
+      await resolveAuthoritativeStaffEffect(tokens[0], tokens[1], 'heal', owner);
+      assert.equal(ally.system.resources.hp.value, 15);
+      assert.equal(ally.effects.length, 1);
+      assert.equal(caster.system.charge, 1);
+      assert.equal(entries[0].flags['heroes-of-lite'].wholeAction.round, 1);
+      await assert.rejects(resolveAuthoritativeStaffEffect(tokens[0], tokens[1], 'heal', owner), /already spent/);
+      phases.round = 2; combat.flags['heroes-of-lite'].activeUnit.round = 2;
+      owner.targets = new Set([tokens[2]]);
+      await assert.rejects(resolveAuthoritativeStaffEffect(tokens[0], tokens[2], 'heal', owner), /range 1-1/);
+      tokens[2].document.x = 100;
+      await assert.rejects(resolveAuthoritativeStaffEffect(tokens[0], tokens[2], 'heal', owner), /Target an ally/);
+      tokens[2].document.x = 300;
+      await assert.rejects(resolveAuthoritativeStaffEffect(tokens[0], tokens[2], 'silenced', owner), /range 1-2/);
+      tokens[2].document.x = 200;
+      await resolveAuthoritativeStaffEffect(tokens[0], tokens[2], 'silenced', owner);
+      assert.equal(enemy.effects[0].flags['heroes-of-lite'].status.phaseOwner, 'phase:Player');
+      assert.equal(caster.system.charge, 2);
+      assert.equal(messages.at(-1).rolls.length, 1);
+      phases.round = 3; combat.flags['heroes-of-lite'].activeUnit.round = 3;
+      await resolveAuthoritativeStaffEffect(tokens[0], tokens[2], 'silenced', owner);
+      assert.equal(enemy.effects.length, 1);
+      assert.equal(enemy.effects[0].flags['heroes-of-lite'].status.remaining, 3);
+      phases.round = 4; combat.flags['heroes-of-lite'].activeUnit.round = 4;
+      die = 1;
+      enemy.effects = [];
+      await resolveAuthoritativeStaffEffect(tokens[0], tokens[2], 'silenced', owner);
+      assert.match(messages.at(-1).content, /miss/);
+      assert.equal(enemy.effects.length, 0);
+      assert.equal(caster.system.charge, 4);
+      staff.system.refines = [{ id: 'restore' }, { id: 'physic' }];
+      assert.deepEqual(staffEffects(staff).map(effect => [effect.key, effect.range]), [['heal', 7], ['restore', 7]]);
+      phases.round = 5; combat.flags['heroes-of-lite'].activeUnit.round = 5;
+      owner.targets = new Set([tokens[1]]);
+      tokens[1].document.x = 700;
+      await resolveAuthoritativeStaffEffect(tokens[0], tokens[1], 'restore', owner);
+      assert.equal(ally.effects.length, 0);
+      assert.equal(ally.system.resources.hp.value, 15);
+      caster.effects.push({ id: 'silence', ...statusEffectData('silenced') });
+      phases.round = 6; combat.flags['heroes-of-lite'].activeUnit.round = 6;
+      await assert.rejects(resolveAuthoritativeStaffEffect(tokens[0], tokens[1], 'heal', owner), /Silenced/);
+
+      caster.effects = [];
+      staff.system.refines = [{ id: 'silence' }];
+      phases.round = 7; combat.flags['heroes-of-lite'].activeUnit.round = 7;
+      owner.targets = new Set([tokens[2]]);
+      game.user = owner;
+      game.users.get = id => id === owner.id ? owner : undefined;
+      globalThis.canvas = { scene, tokens: { placeables: tokens } };
+      foundry.applications.api.DialogV2 = { prompt: async () => 'silenced' };
+      let handler;
+      globalThis.Hooks = { on: (name, callback) => { if (name === 'createChatMessage') handler = callback; } };
+      registerCombatAuthority();
+      die = 20;
+      await HolActionMenu._onStaffEffect.call({ token: tokens[0], target: tokens[2] });
+      const request = messages.at(-1);
+      assert.equal(request.flags['heroes-of-lite'].staffRequest.effect, 'silenced');
+      const completed = new Promise(resolve => handler({
+        flags: request.flags, async delete() { resolve('deleted'); }
+      }, {}, owner.id));
+      assert.equal(await completed, 'deleted');
+      assert.equal(enemy.effects[0].flags['heroes-of-lite'].status.key, 'silenced');
+    } finally {
+      game.packs = previous.packs; game.items = previous.items; game.combat = previous.combat; game.users = previous.users; game.user = previous.user;
+      globalThis.ChatMessage = previous.chat; globalThis.document = previous.document; globalThis.Roll = previous.roll; globalThis.CONFIG = previous.config;
+      globalThis.Hooks = previous.hooks; globalThis.canvas = previous.canvas; foundry.applications.api.DialogV2 = previous.dialog;
+    }
   },
 
   'Refining an unpriced weapon preserves its unknown cost': async () => {
@@ -1428,6 +1674,8 @@ const tests = {
       system: { category: 'basic', appliesToWeaponGroups: ['dagger'], costG: 100, statBonuses: { maxRange: 1 }, tags: [] } };
     game.items = [close, reach];
     game.items.get = id => game.items.find(item => item.id === id);
+    game.packs = [];
+    game.packs.get = () => undefined;
     await (await import('../modules/refineIndex.ts')).buildRefineIndex();
     const warnings = [];
     globalThis.ui = { notifications: { warn: message => warnings.push(message) } };
@@ -1466,6 +1714,240 @@ const tests = {
     const ctx = await sheetFor({ stats: { hp: 15, atk: 3, spd: 3, dex: 6, def: 3, res: 3, luck: 3 } })._prepareContext({});
     assert.equal(ctx.derived.hit, 1);
   },
+
+  'Gauge refines update sheet stats, movement and attack range without mixing divisors': async () => withSeedRefines(async () => {
+    const { buildForecast } = await import('../modules/combat/engine.ts');
+    const combinations = [
+      ['strike', ['faster', 'precise'], { spd: 1, hit: 0.5 }],
+      ['strike', ['bulkier', 'luckier'], { def: 1, avoid: 0.5 }],
+      ['strike', ['calmed', 'precise'], { res: 1, hit: 0.5 }],
+      ['talons', ['faster', 'nimbler'], { spd: 1, move: 0.5 }],
+      ['breath', ['precise', 'broader'], { hit: 0.5, maxRange: 0.5 }]
+    ];
+    for (const [group, refines, expected] of combinations) {
+      const w = { ...weapon('w', 3, group), name: 'Shifter weapon' };
+      w.system.range = { min: 1, max: 1 };
+      w.system.refines = refines.map(id => ({ id: `refine.${id}` }));
+      const sheet = sheetFor({ inventory: { equipped: 'w' } }, [w]);
+      const base = (await sheet._prepareContext({})).profile;
+      for (const gauge of [1, 3, 4, 0]) {
+        sheet.document.system.gauge = gauge;
+        const { profile } = await sheet._prepareContext({});
+        for (const [key, multiplier] of Object.entries(expected)) {
+          const value = p => key === 'maxRange' ? p.equipped.range.max
+            : key in p.totals ? p.totals[key] : p.derived[key];
+          assert.equal(value(profile) - value(base), Math.ceil(gauge * multiplier), `${group} ${key} at ${gauge}`);
+        }
+        if (group === 'breath') {
+          const foe = (await sheetFor({}, [weapon('foe', 6)])._prepareContext({})).profile;
+          const max = profile.equipped.range.max;
+          assert.equal(buildForecast({ attacker: profile, defender: foe, distance: max }).attacker.canAct, true);
+          assert.equal(buildForecast({ attacker: profile, defender: foe, distance: max + 1 }).attacker.canAct, false);
+        }
+      }
+      sheet.document.system.gauge = 4;
+      sheet.document.system.inventory.equipped = '';
+      const unequipped = (await sheet._prepareContext({})).profile;
+      assert.equal(unequipped.totals.spd, base.totals.spd);
+      assert.equal(unequipped.derived.move, base.derived.move);
+    }
+    const w = { ...weapon('w', 3, 'talons'), name: 'Talons' };
+    w.system.refines = [{ id: 'refine.nimbler' }, { id: 'refine.luckier' }];
+    const shocked = await sheetFor({ gauge: 4, inventory: { equipped: 'w' } }, [w], ['shocked'])._prepareContext({});
+    assert.equal(shocked.derived.move, 0);
+    assert.equal(shocked.derived.avoid, 0);
+    assert.equal(shocked.derived.critAvoid, 15);
+  }),
+
+  'Parity healing uses the configured round, caps HP and precedes Poison': async () => withSeedRefines(async () => {
+    const { runPhaseStart, runPositivePhaseStart } = await import('../modules/combat/actions.ts');
+    for (const [refine, round, amount, damageRefine] of [
+      ['evenbrighter', 2, 6, 'oddshaped'], ['oddlyglowing', 1, 7, 'evenstronger']
+    ]) {
+      const w = { ...weapon('w', 6, 'shiftingStone'), name: 'Healing Stone' };
+      w.system.refines = [{ id: `refine.${damageRefine}` }, { id: `refine.${refine}` }];
+      const actor = sheetFor({ inventory: { equipped: 'w' }, resources: { hp: { value: 5 } } }, [w], ['poisoned']).document;
+      actor.update = async data => {
+        if ('system.resources.hp.value' in data) actor.system.resources.hp.value = data['system.resources.hp.value'];
+      };
+      const combat = { id: 'parity', round: round + 1,
+        flags: { 'heroes-of-lite': { phases: { types: ['Player'], assignments: {}, index: 0, round } } } };
+      const notes = await runPhaseStart(actor, combat);
+      assert.equal(actor.system.resources.hp.value, 5 + amount - 4);
+      assert.match(notes[0], new RegExp(`Healing Stone \\+${amount} HP`));
+      assert.match(notes[1], /Poisoned -4 HP/);
+      actor.system.resources.hp.value = 13;
+      assert.deepEqual(await runPositivePhaseStart(actor, combat), ['Healing Stone +2 HP']);
+      assert.equal(actor.system.resources.hp.value, 15);
+      assert.deepEqual(await runPositivePhaseStart(actor, combat), []);
+      actor.system.resources.hp.value = 5;
+      assert.deepEqual(await runPositivePhaseStart(actor, { round: round + 1 }), []);
+      assert.deepEqual(await runPositivePhaseStart(actor, null), []);
+      actor.system.inventory.equipped = '';
+      assert.deepEqual(await runPositivePhaseStart(actor, combat), []);
+      actor.system.inventory.equipped = 'w';
+      actor.system.resources.hp.value = 0;
+      assert.deepEqual(await runPositivePhaseStart(actor, combat), []);
+    }
+  }),
+
+  'Live forecasts and GM combat resolution use configured-round parity': async () => withSeedRefines(async () => {
+    const { default: HolCombatForecast } = await import('../modules/combat/forecast.ts');
+    const { resolveAuthoritativeCombat } = await import('../modules/combat/authority.ts');
+    const previous = { combat: game.combat, user: game.user, users: game.users, canvas: globalThis.canvas,
+      chat: globalThis.ChatMessage, roll: globalThis.Roll, config: globalThis.CONFIG, handlebars: foundry.applications.handlebars };
+    const w = { ...weapon('w', 6, 'shiftingStone'), name: 'Even Stronger Stone' };
+    w.system.refines = [{ id: 'refine.evenstronger' }];
+    const actor = sheetFor({ weaponProficiency: 'shiftingStone', inventory: { weapons: ['w'], equipped: 'w' } }, [w]).document;
+    const target = sheetFor({}).document;
+    actor.testUserPermission = () => true;
+    const scene = { id: 'parity-scene', grid: { size: 100 } };
+    const attackerToken = { id: 'a', name: 'Attacker', actor,
+      document: { uuid: 'Token.a', x: 0, y: 0, parent: scene } };
+    const defenderToken = { id: 'b', name: 'Defender', actor: target,
+      document: { uuid: 'Token.b', x: 100, y: 0, parent: scene } };
+    for (const unit of [actor, target]) {
+      unit.update = async data => {
+        if ('system.resources.hp.value' in data) unit.system.resources.hp.value = data['system.resources.hp.value'];
+        if ('system.charge' in data) unit.system.charge = data['system.charge'];
+      };
+    }
+    const entry = { id: 'a', actor, token: attackerToken.document, flags: {}, update: updateCombatantFlags,
+      async setFlag(scope, key, value) { this.flags[scope] ??= {}; this.flags[scope][key] = structuredClone(value); } };
+    const phases = { types: ['Player'], assignments: { a: 'Player' }, index: 0, round: 1 };
+    game.combat = { round: 2, combatants: [entry], flags: { 'heroes-of-lite': { phases } } };
+    game.user = { id: 'gm', isGM: true };
+    game.users = { activeGM: { isSelf: true } };
+    globalThis.canvas = { scene, grid: scene.grid };
+    globalThis.CONFIG = { sounds: { dice: 'dice' } };
+    globalThis.Roll = class {
+      constructor(formula) { this.count = Number.parseInt(formula, 10); }
+      async evaluate() { this.dice = [{ results: Array.from({ length: this.count }, () => ({ result: 1 })) }]; return this; }
+    };
+    globalThis.ChatMessage = { create: async () => ({}), getSpeaker: () => ({}) };
+    foundry.applications.handlebars = { renderTemplate: async () => 'combat' };
+    try {
+      const forecast = Object.assign(Object.create(HolCombatForecast.prototype), { attackerToken, defenderToken, _strategies: [] });
+      for (const round of [1, 2]) {
+        phases.round = round;
+        game.combat.round = round + 1;
+        target.system.resources.hp.value = 15;
+        const snapshot = forecast.computeForecast();
+        assert.equal(snapshot.forecast.turn, round);
+        assert.equal(snapshot.forecast.attacker.postCombatDamage, round === 2 ? 4 : 0);
+        await resolveAuthoritativeCombat(attackerToken, defenderToken, game.user);
+        assert.equal(target.system.resources.hp.value, round === 2 ? 11 : 15);
+      }
+    } finally {
+      game.combat = previous.combat; game.user = previous.user; game.users = previous.users;
+      globalThis.canvas = previous.canvas; globalThis.ChatMessage = previous.chat; globalThis.Roll = previous.roll;
+      globalThis.CONFIG = previous.config; foundry.applications.handlebars = previous.handlebars;
+    }
+  }),
+
+  'Cheap and Sealed cannot be removed or replaced after application': async () => withSeedRefines(async refines => {
+    const { buildRefineIndex } = await import('../modules/refineIndex.ts');
+    const previous = { item: globalThis.Item, ui: globalThis.ui };
+    const warnings = [];
+    globalThis.ui = { notifications: { warn: text => warnings.push(text) } };
+    const event = { preventDefault() {}, stopPropagation() {},
+      currentTarget: { dataset: { slot: '0' }, classList: { remove() {} } } };
+    try {
+      for (const id of ['cheap', 'sealed']) {
+        const seed = refines.find(refine => refine.id === `refine.${id}`);
+        const legacy = { ...seed, id: `legacy.${id}`, system: { ...seed.system, tags: [] } };
+        refines.push(legacy);
+        await buildRefineIndex();
+        let dropped = legacy;
+        globalThis.Item = { implementation: { fromDropData: async () => dropped } };
+        const sheet = Object.create(HolWeaponSheet.prototype);
+        const system = { weaponGroup: 'sword', might: 6, costG: 500, range: { min: 1, max: 1 }, refines: [{}, {}] };
+        const updates = [];
+        Object.defineProperty(sheet, 'document', { value: { system, pack: null, async update(data) {
+          updates.push(data);
+          for (const [key, value] of Object.entries(data)) {
+            if (key.startsWith('system.')) system[key.slice(7)] = value;
+          }
+        } } });
+        sheet._generateWeaponName = () => 'Weapon';
+        sheet._refreshWielderBonuses = async () => {};
+        await sheet._onDropRefine(event);
+        assert.equal(updates.length, 1);
+        await sheet._onRemoveRefine(event);
+        assert.match(warnings.pop(), /cannot be removed or changed/);
+        dropped = refines.find(refine => refine.system.category === 'basic' && refine.system.appliesToWeaponGroups.includes('sword'));
+        await sheet._onDropRefine(event);
+        assert.match(warnings.pop(), /Remove the existing refine/);
+        assert.equal(updates.length, 1);
+        assert.equal(system.refines[0].id, `legacy.${id}`);
+      }
+    } finally {
+      globalThis.Item = previous.item;
+      globalThis.ui = previous.ui;
+    }
+  }),
+
+  'Resolved Curse statuses are all persisted with source, duration and immunity rules': async () => withSeedRefines(async () => {
+    const { buildUnitProfile } = await import('../modules/rules.ts');
+    const { weaponTags } = await import('../modules/refineIndex.ts');
+    const { buildForecast, resolveCombat } = await import('../modules/combat/engine.ts');
+    const { applyCombatResult } = await import('../modules/combat/apply.ts');
+    const previous = { combat: game.combat, chat: globalThis.ChatMessage, handlebars: foundry.applications.handlebars };
+    const curse = { ...weapon('w', 0, 'curse'), name: 'Eerie Curse' };
+    curse.system.innateAttributes = ['refine.poison'];
+    curse.system.refines = [{ id: 'refine.eerie' }];
+    const source = sheetFor({ inventory: { equipped: 'w' } }, [curse]).document;
+    const target = sheetFor({}).document;
+    Object.assign(source, { id: 'source', uuid: 'Actor.source' });
+    Object.assign(target, { id: 'target', uuid: 'Actor.target' });
+    for (const actor of [source, target]) {
+      actor.update = async data => {
+        actor.system.resources.hp.value = data['system.resources.hp.value'];
+        if ('system.charge' in data) actor.system.charge = data['system.charge'];
+      };
+      actor.createEmbeddedDocuments = async (_type, docs) => actor.effects.push(...docs.map(doc => ({
+        ...doc, id: `effect${actor.effects.length}`, disabled: false
+      })));
+    }
+    const attackerToken = { name: 'Source', actor: source, document: { uuid: 'Token.source' } };
+    const defenderToken = { name: 'Target', actor: target, document: { uuid: 'Token.target' } };
+    game.combat = { flags: { 'heroes-of-lite': { phases: {
+      types: ['Player', 'Enemy'], assignments: { a: 'Player', b: 'Enemy' }, index: 0, round: 1
+    } } }, combatants: [
+      { id: 'a', token: attackerToken.document }, { id: 'b', token: defenderToken.document }
+    ] };
+    let card;
+    foundry.applications.handlebars = { renderTemplate: async (_path, data) => { card = data; return 'combat'; } };
+    globalThis.ChatMessage = { getSpeaker: () => ({}), create: async () => ({}) };
+    try {
+      const profiles = { attacker: buildUnitProfile(source, { weaponTags }), defender: buildUnitProfile(target, { weaponTags }) };
+      const forecast = buildForecast({ attacker: profiles.attacker, defender: profiles.defender });
+      const result = resolveCombat(forecast,
+        { attacker: { hp: 15, maxHp: 15 }, defender: { hp: 15, maxHp: 15 } }, () => 20);
+      const apply = () => applyCombatResult({ attackerToken, defenderToken, profiles, forecast, result });
+      await apply();
+      const flags = () => target.effects.map(effect => effect.flags['heroes-of-lite'].status);
+      assert.deepEqual(flags().map(flag => flag.key), ['poisoned', 'silenced']);
+      assert.ok(flags().every(flag => flag.sourceActorId === 'source' && flag.phaseOwner === 'phase:Player' && flag.remaining === 3));
+      assert.deepEqual(card.postCombat.map(entry => entry.statusLabel), ['Poisoned', 'Silenced']);
+      for (const flag of flags()) flag.remaining = 1;
+      await apply();
+      assert.equal(target.effects.length, 2);
+      assert.ok(flags().every(flag => flag.remaining === 1));
+      target.effects = [];
+      profiles.defender.skillTags = new Set(['immune:statusEffects']);
+      await apply();
+      assert.deepEqual(target.effects, []);
+      profiles.defender.skillTags = new Set(['mod:statusDuration:1']);
+      await apply();
+      assert.equal(target.effects.length, 2);
+      assert.ok(flags().every(flag => flag.remaining === 1));
+    } finally {
+      game.combat = previous.combat;
+      globalThis.ChatMessage = previous.chat;
+      foundry.applications.handlebars = previous.handlebars;
+    }
+  }),
 
   'Avoid is floor(Luck / 4) + 4, Crit Avoid is Avoid + 15': async () => {
     const ctx = await sheetFor({ stats: { hp: 15, atk: 3, spd: 3, dex: 6, def: 3, res: 3, luck: 4 } })._prepareContext({});

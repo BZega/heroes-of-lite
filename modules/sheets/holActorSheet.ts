@@ -736,7 +736,7 @@ export default class HolActorSheet extends foundry.applications.api.HandlebarsAp
         }
         const targets = Array.from(game.user.targets);
         if (targets.length !== 1) {
-            ui.notifications?.warn('Target exactly one enemy to attack.');
+            ui.notifications?.warn('Target exactly one unit first.');
             return;
         }
         try {
