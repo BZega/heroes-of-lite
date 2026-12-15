@@ -1,5 +1,8 @@
 Installation from a local copy
 
+For implemented coverage, repaired audit findings, and manual adjudication boundaries,
+see the [rules automation audit](assets/rules-automation-audit.md).
+
 Run `npm install` and `npm run build` in the repository, then copy the system into
 Foundry's systems directory, including the generated `dist` directory. Rebuild and
 recopy it after changing TypeScript. Source archives do not include `dist`; they
@@ -17,7 +20,10 @@ artwork, and category folders are reset. Custom compendium entries are not
 deleted, and custom items on preset units remain attached. World actors and
 items are not refreshed. Entries no longer present in the seed files are left
 in place. Back up any changes made directly to seeded entries before loading.
-Statuses and terrain have no bundled entries and are not changed.
+Statuses use native Active Effects, and terrain uses tagged Tiles/Regions and
+Map Objects rather than Item compendiums. The unused Statuses and Terrain packs
+are no longer registered. Their on-disk databases are not deleted; export any
+custom entries from an older installation before upgrading if you used them.
 
 GM-only seeded skills and refines are moved from player packs into the restricted
 GM Skills and GM Refines packs. The migration preserves document IDs when
@@ -26,7 +32,10 @@ Compendium UUIDs change when items move, so links and macros using the old
 UUIDs may need repair. Back up the world and packs before the first refresh.
 Custom entries are not moved; relocate any custom GM-only entries manually.
 Siege-only slaying refines are in GM Refines; their player-legal equivalents
-remain in Player Refines for other weapon groups.
+remain in Refines for other weapon groups. Refines is the renamed player-visible
+pack; its internal `hol-player-refines` ID is unchanged, so existing UUIDs keep
+working. Refresh removes empty obsolete GM Only folders from that pack, but
+preserves any folder containing custom entries or nested folders.
 
 The active GM must be connected for refresh to run. Errors appear in the GM's
 notifications and console. Compendium banners use Foundry's built-in icons.
@@ -144,6 +153,54 @@ other GM-approval skills.
 The wizard, personal button, picker and drag/drop share personal-slot validation:
 one personal maximum, in its unlocked replacement slot.
 
+The nineteen printed personal examples are now seeded with supported mechanics,
+including For a Cause's real zero-HP survival check, positional/combat bonuses,
+Rally/Perform effects, phase healing, Hunter's Grasp, Resourceful and Barter.
+They still require the GM's personal-skill permission; writing an arbitrary
+custom description does not create new automation.
+
+Inventory, utility items and checks
+
+The unit action controls include **Trade**, **Steal** when learned,
+**Redeem Gems**, and **Checks**, in both sheet modes. Trade transfers actual
+inventory with an adjacent ally, spends a half action and is limited to once
+per phase. Steal offers legal unequipped enemy items or level x 10 generated
+Gold. Gems redeem at their printed face value. Shop customers with Barter may
+offer the required consumable for a half-price purchase. Transactions run
+through the active GM and reject stale inventories, permissions and funds.
+
+Using Shine Barrier or Mine opens legal placement choices and spends the item
+and action authoritatively. Barriers block movement for their duration; Mines
+damage a unit that finishes movement on them and are then removed. Torch
+tracks its uses/two-turn lifetime and prompts the GM to reveal or conceal
+adjacent Fog Zones; Zone definitions and visibility decisions remain manual.
+**Checks**, or the non-combat stat dice controls, handle dice pools, DCs and
+degrees of success. Combat-stat checks are also available.
+
+Bosses, siege and Berserk
+
+The GM's **Configure Barriers / HP Markers** control configures unlinked boss
+tokens, including skill unlocks by remaining marker count. Assign both
+participants to encounter phases for barrier combat. Multi-square targets ask
+which occupied square is attacked, using its range, terrain and barrier.
+The final barrier break staggers the boss through the attacker's next phase;
+repair becomes available afterward and costs one Charge per chosen barrier.
+Lethal marker loss ends the exchange and refills the newly unlocked maximum HP.
+
+**Divide** creates a skill-less copy with matching prepared stats, traits,
+movement and carried weapons, in the source's encounter phase. It splits current
+HP, rounds down, and blocks group healing while any copy remains on a map.
+An interrupted creation exposes **Resume Divide** to the GM without paying twice.
+Remove defeated copies from the map to release that healing restriction.
+
+**Place Siege Emplacement** takes a siege Item UUID, a clear adjacent location,
+and ammunition (blank for unlimited). Its Tile is impassable. An adjacent unit
+uses **Siege** to attack at range 3-10 with no Attack contribution or follow-up;
+finite ammunition is spent once per exchange. Berserk attacks go to the active
+GM for selection of any legal target, friend or foe, including the actual range
+of a selected siege emplacement. Other actions cannot replace an available
+ordinary equipped-weapon attack.
+
 The GM-only **Optional Rules** dialog also controls starting purchases and
 additional starting weapons. Enabled options reveal the corresponding player
 buttons. Starting purchases deduct the printed Gold price; they are not free.
@@ -186,6 +243,56 @@ action available in the current configured phase. The target returns at 1 HP
 with Injured for 4 minus strength turns (none at strength 4), without marking its
 turn as spent. Encounter deletion clears statuses and restores surviving and
 map-removed units to full HP; permanently removed units are left untouched.
+
+Targetable walls, locked doors and treasure chests
+
+Restart Foundry after installing this update so the new **Map Object** Actor type
+is registered. On the Token controls, the GM uses **Create Map Object** (dungeon
+icon) to place a **Cracked Wall** or **Treasure Chest** at the centre of the view.
+Double-click the placed token to configure it. These are unlinked tokens: each
+has independent HP and chest state. Do not add map objects to the combat tracker.
+Older terrain tiles tagged Cracked Wall/Chest are not converted automatically;
+replace them with object tokens to gain targeting and interaction automation.
+
+Cracked walls have **20-50 HP** and zero Speed, Defense, Resistance and Avoid.
+Players target them like enemies and use the normal weapon/Attack forecast.
+Normal accuracy, damage, follow-ups and applicable Combat Arts are used; walls
+cannot counterattack, receive statuses, earn Charge or enter rematch history.
+Their full footprint blocks ordinary and skill movement, including fliers.
+At 0 HP they become Standard Terrain and cannot be attacked again. Their token
+remains as a visual marker, but no longer blocks placement or movement.
+
+Optionally link native Foundry walls to a cracked wall token: open the placed
+object's sheet and leave it open, switch to the Walls layer, select the native
+segments, then choose **Link selected native walls** on the open sheet.
+Each segment may belong to only one object.
+Destroying the object removes those segments' movement, vision, light and sound
+restrictions; repairing its HP restores the original restrictions. Native doors
+cannot be linked this way. An unlinked visual wall object blocks its footprint
+through HoL movement rules, but does not independently block native sight.
+
+For doors, create a normal Foundry door and set it to **Locked**. Select an
+adjacent unit and choose **Interact**, **Steal > Unlock**, or **Use** on a carried
+Door Key. The dialog lists adjacent native doors. Unlocking opens the door; its
+normal Foundry control then handles closing/reopening. Secret doors are not
+offered to players. Already-unlocked doors use native controls and consume no key.
+
+For chests, the GM drops a weapon or consumable onto the placed chest's sheet
+(or pastes its Item UUID). The player targets the adjacent chest and chooses
+**Interact**, **Steal > Unlock**, or **Use** on a Chest Key. Opening awards a new,
+independent inventory copy of the configured item, exactly once per chest.
+Chests are Standard Terrain and cannot be attacked. Keys retain their printed
+two uses; each successful opening consumes one use. Assigned Steal needs no key.
+Both methods cost a whole action in combat, generate no Charge, and also work
+outside combat. Interact is shared by the action menu and normal/battle sheets.
+
+The active GM must view the scene to process interactions. Requests recheck
+ownership, adjacency, blocking walls, phase/activation, skill assignment, key
+type/uses and current object state, and serialize against other unit actions.
+Interrupted openings remain blocked to prevent duplicate loot. Review inventory,
+key uses and spent actions before resetting a chest's **Opening** state to Closed;
+for an interrupted door, clear its `heroes-of-lite.opening` wall flag after review.
+Do not reset an already-opened chest unless deliberately restocking it.
 
 One-time scene setup
 Create terrain. On the Tiles layer, use **Create Terrain Tile** (mountain-sun
@@ -432,6 +539,44 @@ earn combat Charge merely for protecting, and end-of-combat earned Charge is
 not available to fund reactions in that exchange. The combat card records
 accepted arts, redirected damage and reflected damage.
 
+Positional skills and combat history
+
+Live forecasts and GM resolution share board queries for Solidarity, Heartseeker,
+Blood Tide, White Tide, Night Tide, Charm, Focus, and Magic Seal. Ranges use
+orthogonal tile distance between the nearest occupied squares, including large
+tokens. Player/Partner alliances follow configured encounter phases; outside
+configured phases, non-neutral token dispositions determine alliances. Hidden
+providers still work, while defeated and carried providers do not.
+
+Solidarity grants adjacent allies +1 Hit/Avoid; Blood Tide grants +3 Attack/+1
+Hit; White Tide grants +3 Speed/+1 Avoid; Night Tide grants +3 Defense/Resistance.
+Charm grants allies +1 Avoid within 3 tiles. These auras exclude their user.
+Heartseeker applies -2 Avoid to adjacent enemies during combat. Different named
+auras combine, but multiple providers of the same aura apply it only once per
+recipient (a table ruling where the rules do not specify stacking).
+Focus checks each combatant's own allies within 2 tiles independently.
+Avoid changes also affect Critical Avoid.
+
+Magic Seal prevents Anima, Light, Dark and Staff use within 10 tiles, including
+the provider's own weapons, staff Effects, and staff counterattacks. It does not
+disable Curses or other weapon families. The GM checks this before spending an
+action. Forecasts refresh for provider movement and skill/effect changes;
+changes during a Reflex decision invalidate the pending exchange rather than
+apply outdated numbers.
+
+Vengeful Cry grants +2 Attack/+2 Hit starting with a later combat against the
+same opposing token. Both participants' history is saved on the Scene by the GM
+after combat, not when opening forecasts or using staff Effects. Starting a new
+map resets this history along with Charge; phase/round changes do not.
+
+Keen Vision integrates with native Foundry token sight: an assigned, living,
+deployed user gets sight enabled with a minimum range of 4 grid spaces, converted
+to the Scene's distance units. Longer GM-configured ranges and vision modes
+are preserved. This is prepared data, not a permanent token edit, so removing
+the skill restores the original settings. Foundry still governs walls, lighting,
+hidden-token permissions and fog exploration; rulebook Zone reveals remain
+GM-managed. Reload Foundry after installing to load the system TokenDocument class.
+
 Staff effects
 
 Every equipped staff has an innate Heal effect. Target an ally and choose
@@ -444,12 +589,21 @@ extend Heal or Restore. The active GM validates and resolves these requests.
 The staff Combat Arts dialog shows the target's HP and a live shared Charge
 reservation for a Strategy and a support Technique. Imbue adds 5 HP to Heal
 for 2 Charge. Multitask costs 2 Charge and heals the primary ally by 5 after a
-non-healing staff effect (currently Restore), even if there were no curable
+non-healing staff effect (Restore, Rescue, or Warp), even if there were no curable
 statuses. It cannot accompany Heal or hostile staff effects. These can combine
 with Heavenly Light or Revitalize while the shared budget permits; Imbue does
 not increase Heavenly Light's separate 10 HP healing.
-Rescue and Warp effects, and staves with Harmful or Sacrificial, require manual
-resolution.
+Rescue targets an ally within 7 spaces and offers legal adjacent destinations
+around the caster. Warp targets an adjacent ally and offers legal destinations
+within 7 spaces of the caster, even with Physic. Choose a destination in the
+staff dialog; teleportation spends neither unit's movement and does not change
+the ally's activation or action budgets. Occupied, out-of-bounds, and impassable
+landing spaces are excluded; intervening walls and terrain do not block teleportation.
+The GM rechecks the destination before spending the caster's whole action.
+Harmful makes the primary target lose 5 HP after a staff Effect; Sacrificial
+makes the caster lose 5 HP. These stack, apply even when a debilitating Effect
+misses, and cannot reduce HP below zero. They do not trigger for ordinary staff
+combat or Cease Conflict.
 
 Charge accounting
 

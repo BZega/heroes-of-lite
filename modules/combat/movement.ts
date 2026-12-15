@@ -1,14 +1,16 @@
 import { SYSTEM_ID } from '../constants.ts';
 import { buildUnitProfile, terrainMoveCost, TERRAIN } from '../rules.ts';
 import { weaponTags } from '../refineIndex.ts';
-import { queueTokenTerrain, terrainAtPosition } from '../automation/terrain.ts';
+import { queueTokenTerrain, terrainAtCell } from '../automation/terrain.ts';
 import { activeUnit, availableWholeAction, halfActionsUsed, spentWholeAction } from './actionState.ts';
-import { phaseRound, phaseState } from './phaseState.ts';
+import { phaseRound, phaseState, unitPhase } from './phaseState.ts';
 import { withTurnLock } from './turnLock.ts';
 import { requestMovement } from './authority.ts';
-import { assertRescueAvailable, rescueState } from './rescueState.ts';
+import { assertRescueAvailable, isCarried, rescueState } from './rescueState.ts';
 import { isRescuePlacement } from './rescue.ts';
 import { isSkillPlacement } from './skillMovement.ts';
+import { blocksSpace } from '../mapObjects/state.ts';
+import { isLivingActor, isLivingProfile, hunterGraspActive } from '../personalSkills.ts';
 
 interface MovementBudget {
   encounterId: string;
@@ -26,13 +28,34 @@ interface ResolvedMovement {
 
 const resolved = new WeakMap<TokenDocument, ResolvedMovement>();
 
+function isEnemyUnit(a: TokenDocument, b: TokenDocument): boolean {
+  const first = unitPhase(game.combat, a)?.slice(6).toLowerCase();
+  const second = unitPhase(game.combat, b)?.slice(6).toLowerCase();
+  if (first && second) return !(first === second
+    || (['player', 'partner'].includes(first) && ['player', 'partner'].includes(second)));
+  return a.disposition !== b.disposition;
+}
+
+function isCarriedForMovement(token: TokenDocument): boolean {
+  return isCarried(token);
+}
+
+function gridDistance(a: Pick<TokenDocument, 'x' | 'y' | 'width' | 'height'>,
+  b: Pick<TokenDocument, 'x' | 'y' | 'width' | 'height'>, size: number): number {
+  const ax = a.x / size, ay = a.y / size, bx = b.x / size, by = b.y / size;
+  const dx = Math.max(0, Math.max(ax - (bx + b.width - 1), bx - (ax + a.width - 1)));
+  const dy = Math.max(0, Math.max(ay - (by + b.height - 1), by - (ay + a.height - 1)));
+  return Math.round(dx + dy);
+}
+
 export function movementState(token: Token): {
   tracked: boolean; used: number; total: number; remaining: number; reason: string;
   canter: boolean; turnKey: string; budget: MovementBudget | null;
 } {
   const profile = buildUnitProfile(token.actor!, { weaponTags, rescuing: !!rescueState(token.document).carrying });
   const combat = game.combat;
-  const total = profile.derived.move;
+  const hunterGrasp = hunterGraspActive(token.actor!);
+  const total = Math.max(0, profile.derived.move - (hunterGrasp ? 2 : 0));
   if (!combat || phaseRound(combat) < 1 || (combat.scene && combat.scene.id !== token.document.parent?.id)) {
     return { tracked: false, used: 0, total, remaining: total, reason: '', canter: false, turnKey: '', budget: null };
   }
@@ -57,12 +80,15 @@ export function movementState(token: Token): {
   try {
     assertRescueAvailable(token.document);
     if (!combatant) throw new Error('Add this unit to the encounter before moving.');
-    if (profile.currentHP <= 0) throw new Error('A defeated unit cannot move.');
+    if (!isLivingProfile(profile)) throw new Error('A defeated unit cannot move.');
     if (profile.status.blocksMove) throw new Error('This unit cannot move while Shocked.');
     if (state) {
       availableWholeAction(token, false, true, true);
       if (spentWholeAction(combatant, round, type)) {
-        if (!profile.skills.has('canter')) throw new Error('Movement ends when this unit spends its actions.');
+        if (!profile.skills.has('canter') || hunterGrasp
+          || profile.equipped?.tags.has('override:canter:disable')) {
+          throw new Error('Movement ends when this unit spends its actions.');
+        }
         canter = true;
       } else if (halfActionsUsed(token, true) > 0) {
         throw new Error('Finish moving before using actions.');
@@ -81,8 +107,10 @@ export function movementState(token: Token): {
     turnKey: `${combat.id}:${round}:${type}`, budget };
 }
 
-/** Walk every crossed square, including intermediate squares on long ruler segments. */
-export function movementCost(token: TokenDocument, path: MovementWaypoint[], snapped = true): number {
+/** Validate each crossed square and truncate movement at the first active Obstruct. */
+function analyzeMovement(token: TokenDocument, path: MovementWaypoint[], snapped = true): {
+  cost: number; path: MovementWaypoint[]; stoppedByObstruct: boolean;
+} {
   if (path.length < 2 || path.length > 2048 || path.some(point => !Number.isFinite(point.x) || !Number.isFinite(point.y))) {
     throw new Error('Invalid movement path.');
   }
@@ -92,16 +120,64 @@ export function movementCost(token: TokenDocument, path: MovementWaypoint[], sna
     throw new Error('Movement automation requires a square-grid scene.');
   }
   const profile = buildUnitProfile(token.actor!, { weaponTags });
-  const costAt = (x: number, y: number): number => {
-    const key = terrainAtPosition(scene, { x: (x + 0.5 - token.width / 2) * size,
-      y: (y + 0.5 - token.height / 2) * size }, token);
+  const width = Math.max(1, Math.round(token.width));
+  const height = Math.max(1, Math.round(token.height));
+  const pass = profile.skills.has('pass');
+  const obstructionProfiles = new Map<string, ReturnType<typeof buildUnitProfile>>();
+  const unitBlockError = (x: number, y: number, endpoint: boolean): string => {
+    const position = { x: (x - Math.floor(width / 2)) * size, y: (y - Math.floor(height / 2)) * size };
+    for (const other of scene?.tokens ?? []) {
+      if (other.id === token.id || isCarriedForMovement(other)) continue;
+      if (other.actor?.type === 'mapObject' && !blocksSpace(other)) continue;
+      const overlap = position.x < other.x + other.width * size
+        && position.x + width * size > other.x && position.y < other.y + other.height * size
+        && position.y + height * size > other.y;
+      if (!overlap) continue;
+      if (other.actor?.type === 'mapObject' && blocksSpace(other)) {
+        return 'An intact cracked wall blocks this path.';
+      }
+      const unit = other.actor?.type === 'unit';
+      if (endpoint || !unit) return 'The destination is occupied.';
+      if (!isLivingActor(other.actor!)) continue;
+      if (!pass && isEnemyUnit(token, other)) return 'An opposing unit blocks this path.';
+    }
+    return '';
+  };
+  const terrainAt = (x: number, y: number): { key: string; cost: number } => {
+    const key = terrainAtCell(scene, { x: x * size, y: y * size }, token);
     const result = terrainMoveCost(key, profile);
     if (!result.passable) throw new Error(`${token.name} cannot cross ${TERRAIN[key]!.label}.`);
-    return result.cost;
+    return { key, cost: result.cost };
+  };
+  const checkFootprint = (x: number, y: number): void => {
+    const left = x - Math.floor(width / 2);
+    const top = y - Math.floor(height / 2);
+    for (let dx = 0; dx < width; dx++) for (let dy = 0; dy < height; dy++) terrainAt(left + dx, top + dy);
+  };
+  const obstructedStep = (fromX: number, fromY: number, toX: number, toY: number): boolean => {
+    if (pass) return false;
+    const moving = { ...token, x: (toX - Math.floor(width / 2)) * size,
+      y: (toY - Math.floor(height / 2)) * size } as TokenDocument;
+    const previous = { ...token, x: (fromX - Math.floor(width / 2)) * size,
+      y: (fromY - Math.floor(height / 2)) * size } as TokenDocument;
+    for (const other of scene?.tokens ?? []) {
+      if (other.id === token.id || other.actor?.type !== 'unit' || isCarriedForMovement(other)
+        || !isLivingActor(other.actor!) || !isEnemyUnit(token, other)) continue;
+      let defender = obstructionProfiles.get(other.id);
+      if (!defender) {
+        defender = buildUnitProfile(other.actor!, { weaponTags });
+        obstructionProfiles.set(other.id, defender);
+      }
+      if (!defender.skills.has('obstruct') || defender.currentHP < defender.totals.hp / 2) continue;
+      if (gridDistance(moving, other, size) <= 1 && gridDistance(previous, other, size) > 1) return true;
+    }
+    return false;
   };
   let cost = 0;
   let spaces = 0;
-  for (let i = 1; i < path.length; i++) {
+  let stoppedByObstruct = false;
+  const resolvedPath: MovementWaypoint[] = [path[0]!];
+  movement: for (let i = 1; i < path.length; i++) {
     const from = path[i - 1]!;
     const to = path[i]!;
     if (snapped && (![to.x - from.x, to.y - from.y].every(delta => Math.abs(delta / size - Math.round(delta / size)) < 1e-6))) {
@@ -126,18 +202,58 @@ export function movementCost(token: TokenDocument, path: MovementWaypoint[], sna
       const crossX = x !== endX && (y === endY || tx <= ty + 1e-9);
       const crossY = y !== endY && (x === endX || ty <= tx + 1e-9);
       if (crossX && crossY) {
-        costAt(x + dx, y);
-        costAt(x, y + dy);
+        checkFootprint(x + dx, y);
+        checkFootprint(x, y + dy);
+        const sideA = unitBlockError(x + dx, y, false);
+        const sideB = unitBlockError(x, y + dy, false);
+        if (sideA || sideB) throw new Error(sideA || sideB);
       }
+      const previousX = x, previousY = y;
       if (crossX) { x += dx; tx += stepX; }
       if (crossY) { y += dy; ty += stepY; }
-      cost += costAt(x, y) + Number(crossX && crossY);
+      const endpoint = i === path.length - 1 && x === endX && y === endY;
+      const blocked = unitBlockError(x, y, endpoint);
+      if (blocked) throw new Error(blocked);
+      const obstructed = obstructedStep(previousX, previousY, x, y);
+      const entered: Array<{ x: number; y: number }> = [];
+      const left = x - Math.floor(width / 2);
+      const top = y - Math.floor(height / 2);
+      if (crossX) {
+        const edgeX = left + (dx > 0 ? width - 1 : 0);
+        for (let offset = 0; offset < height; offset++) entered.push({ x: edgeX, y: top + offset });
+      }
+      if (crossY) {
+        const edgeY = top + (dy > 0 ? height - 1 : 0);
+        for (let offset = 0; offset < width; offset++) entered.push({ x: left + offset, y: edgeY });
+      }
+      const cells = [...new Map(entered.map(cell => [`${cell.x},${cell.y}`, cell])).values()];
+      const costs = cells.map(cell => terrainAt(cell.x, cell.y).cost);
+      cost += Math.max(1, costs.filter(value => value > 1).reduce((sum, value) => sum + value, 0))
+        + Number(crossX && crossY);
+      if (obstructed) {
+        stoppedByObstruct = true;
+        const stop = endpoint ? to : { x: (x - Math.floor(width / 2)) * size,
+          y: (y - Math.floor(height / 2)) * size };
+        const last = resolvedPath.at(-1)!;
+        if (last.x !== stop.x || last.y !== stop.y) resolvedPath.push(stop);
+        break movement;
+      }
     }
+    const last = resolvedPath.at(-1)!;
+    if (last.x !== to.x || last.y !== to.y) resolvedPath.push(to);
   }
-  return cost;
+  return { cost, path: resolvedPath, stoppedByObstruct };
 }
 
-function validateMovement(token: Token, path: MovementWaypoint[]): { cost: number; budget: MovementBudget | null; turnKey: string } {
+/** Walk every crossed square, including intermediate squares on long ruler segments. */
+export function movementCost(token: TokenDocument, path: MovementWaypoint[], snapped = true): number {
+  return analyzeMovement(token, path, snapped).cost;
+}
+
+function validateMovement(token: Token, path: MovementWaypoint[]): {
+  cost: number; path: MovementWaypoint[]; stoppedByObstruct: boolean;
+  budget: MovementBudget | null; turnKey: string;
+} {
   assertRescueAvailable(token.document);
   const state = movementState(token);
   if (state.tracked && state.reason) throw new Error(state.reason);
@@ -145,13 +261,14 @@ function validateMovement(token: Token, path: MovementWaypoint[]): { cost: numbe
   if (!first || first.x !== token.document.x || first.y !== token.document.y) {
     throw new Error('The unit has moved since this request. Retry from its current position.');
   }
-  const cost = movementCost(token.document, path, state.tracked);
+  const movement = analyzeMovement(token.document, path, state.tracked);
+  const cost = movement.cost;
   if (state.tracked && cost > state.remaining) {
     throw new Error(`Not enough movement: this path costs ${cost}, with ${state.remaining} remaining (${state.used}/${state.total} used).`);
   }
   const budget = state.budget ? { ...state.budget,
-    [state.canter ? 'canterUsed' : 'used']: state.used + cost } : null;
-  return { cost, budget, turnKey: state.turnKey };
+    [state.canter ? 'canterUsed' : 'used']: movement.stoppedByObstruct ? state.total : state.used + cost } : null;
+  return { ...movement, budget, turnKey: state.turnKey };
 }
 
 export async function resolveAuthoritativeMovement(
@@ -162,9 +279,10 @@ export async function resolveAuthoritativeMovement(
     if (token.actor?.type !== 'unit' || !token.actor.testUserPermission(requester, 'OWNER')) throw new Error('You do not control this unit.');
     const move = validateMovement(token, path);
     if (!move.budget || move.turnKey !== turnKey) throw new Error('The encounter turn changed. Retry the movement.');
-    resolved.set(token.document, { cost: move.cost, budget: move.budget, destination: path[path.length - 1]! });
+    const destination = move.path.at(-1)!;
+    resolved.set(token.document, { cost: move.cost, budget: move.budget, destination });
     try {
-      if (!await token.document.move(path)) throw new Error('Foundry rejected the movement; no movement was spent.');
+      if (!await token.document.move(move.path)) throw new Error('Foundry rejected the movement; no movement was spent.');
       await queueTokenTerrain(token.document);
     } finally {
       resolved.delete(token.document);
@@ -202,7 +320,7 @@ export function registerMovementAutomation(): void {
         return;
       }
       if (!move.budget) return;
-      void requestMovement(token, path, move.turnKey).catch(reportFailure);
+      void requestMovement(token, move.path, move.turnKey).catch(reportFailure);
       return false;
     } catch (error) {
       reportFailure(error);
@@ -232,7 +350,7 @@ export function registerMovementAutomation(): void {
         { x: Number(changes.x ?? document.x), y: Number(changes.y ?? document.y) }];
       const move = validateMovement(token, path);
       if (!move.budget) return;
-      void requestMovement(token, path, move.turnKey).catch(reportFailure);
+      void requestMovement(token, move.path, move.turnKey).catch(reportFailure);
       return false;
     } catch (error) {
       reportFailure(error);

@@ -22,6 +22,10 @@ import { onIncomingDamage } from './skillLifecycle.ts';
 import type { CombatSide, CombatTechnique, StrategyParameters, StrikeTechniqueSelection } from '../../types/hol.ts';
 import { performanceContext } from './performance.ts';
 import { validateStrategyEffects } from './strategyEffects.ts';
+import { boardCombatContext } from './boardSkills.ts';
+import { attackerTargetCell, bossCombatContext, chooseTargetCell, targetedDistance, targetCell } from './bosses.ts';
+import { loadSiege, siegeProfile, type SiegeUse } from './siege.ts';
+import { profileAtTargetCell } from '../automation/terrain.ts';
 
 const percent = (value: number): string => `${Math.round(value * 100)}%`;
 
@@ -40,9 +44,12 @@ export default class HolCombatForecast extends foundry.applications.api.Handleba
   declare defenderToken: Token;
   private _submittingCombat = false;
   private _actorHook: number | null = null;
+  private _boardHooks: [string, number][] = [];
   private _strategies: CombatStrategy[] = [];
   private _techniques: StrikeTechniqueSelection[] = [];
   private _strategyParameters: StrategyParameters = {};
+  private _targetCell?: string;
+  private _siege?: SiegeUse;
 
   static override DEFAULT_OPTIONS = {
     id: 'hol-combat-forecast',
@@ -61,10 +68,13 @@ export default class HolCombatForecast extends foundry.applications.api.Handleba
     body: { template: appTemplate('combat-forecast.html') }
   };
 
-  constructor(attackerToken: Token, defenderToken: Token, options: Record<string, unknown> = {}) {
+  constructor(attackerToken: Token, defenderToken: Token, options: Record<string, unknown> = {},
+    combatOptions: { targetCell?: string; siege?: SiegeUse } = {}) {
     super(options);
     this.attackerToken = attackerToken;
     this.defenderToken = defenderToken;
+    this._targetCell = combatOptions.targetCell;
+    this._siege = combatOptions.siege;
     const { attacker, defender, distance, forecast } = this.computeForecast();
     const boost = Math.ceil(distance - forecast.attacker.range.max);
     const parameters = { curvedShot: { boost, attacks: 1 } };
@@ -81,7 +91,8 @@ export default class HolCombatForecast extends foundry.applications.api.Handleba
   }
 
   /** Open a forecast for the given tokens, validating the pairing first. */
-  static async open(attackerToken?: Token | null, defenderToken?: Token | null): Promise<HolCombatForecast | null> {
+  static async open(attackerToken?: Token | null, defenderToken?: Token | null,
+    options: { siegeId?: string } = {}): Promise<HolCombatForecast | null> {
     if ((attackerToken && isCarried(attackerToken.document)) || (defenderToken && isCarried(defenderToken.document))) {
       ui.notifications?.warn('Carried units are not on the battlefield.');
       return null;
@@ -98,22 +109,40 @@ export default class HolCombatForecast extends foundry.applications.api.Handleba
       ui.notifications?.warn('You do not control that unit.');
       return null;
     }
+    if (attackerToken.actor.type !== 'unit' || !defenderToken.actor
+      || (defenderToken.actor.type !== 'unit' && defenderToken.actor.type !== 'mapObject')) {
+      ui.notifications?.warn('Select a unit and target an enemy or cracked wall.');
+      return null;
+    }
+    const targetProfile = buildUnitProfile(defenderToken.actor, { weaponTags });
+    if (targetProfile.mapObject && (targetProfile.mapObject !== 'wall' || targetProfile.currentHP <= 0)) {
+      ui.notifications?.warn('Only intact cracked walls can be attacked. Use Steal or a Chest Key to open a chest.');
+      return null;
+    }
     const profile = buildUnitProfile(attackerToken.actor, { weaponTags });
-    if (profile.equipped?.group === 'staff') {
+    const cell = await chooseTargetCell(defenderToken.document);
+    if (cell === null) return null;
+    const siege = options.siegeId ? await loadSiege(attackerToken.document, options.siegeId) : undefined;
+    if (!siege && profile.equipped?.group === 'staff' && !targetProfile.mapObject) {
       const combat = await promptStaffEffect(attackerToken, defenderToken, profile.skills.has('wrathful-staff'));
       if (!combat) return null;
     }
-    const app = new this(attackerToken, defenderToken);
+    const app = new this(attackerToken, defenderToken, {}, { targetCell: cell, ...(siege ? { siege } : {}) });
     return app.render({ force: true }) as Promise<HolCombatForecast>;
   }
 
   /** Recompute the forecast from the live documents. */
   computeForecast(): ForecastSnapshot & { distance: number } {
-    const attacker = buildUnitProfile(this.attackerToken.actor!, { weaponTags });
-    const defender = buildUnitProfile(this.defenderToken.actor!, { weaponTags });
-    const distance = tokenDistance(this.attackerToken, this.defenderToken);
+    const origin = attackerTargetCell(this.attackerToken.document, this.defenderToken.document, this._targetCell);
+    const attacker = this._siege ? siegeProfile(this.attackerToken.actor!, this._siege, this.attackerToken.document, origin)
+      : profileAtTargetCell(this.attackerToken.actor!, this.attackerToken.document, origin);
+    const defender = profileAtTargetCell(this.defenderToken.actor!, this.defenderToken.document,
+      targetCell(this.defenderToken.document, this._targetCell));
+    const distance = targetedDistance(this.attackerToken.document, this.defenderToken.document, this._targetCell);
     const args = { attacker, defender, distance, turn: phaseRound(game.combat) || 1,
       context: { ...rescueCombatContext(this.attackerToken.document, this.defenderToken.document),
+        ...boardCombatContext(this.attackerToken.document, this.defenderToken.document),
+        ...bossCombatContext(this.attackerToken.document, this.defenderToken.document, this._targetCell),
         ...performanceContext(this.attackerToken.actor!, this.defenderToken.actor!),
         attackerStrategies: this._strategies, strategyParameters: this._strategyParameters ?? {} } };
     const cost = this._strategies.reduce((sum, key) => sum + strategyCost(attacker, key, this._strategyParameters), 0);
@@ -171,7 +200,7 @@ export default class HolCombatForecast extends foundry.applications.api.Handleba
         }))
       };
     });
-    const sideContext = (token: Token, profile: UnitProfile, side: ForecastSide) => ({
+    const sideContext = (token: Token, profile: UnitProfile, side: ForecastSide, foe: UnitProfile, foeSide: ForecastSide) => ({
       name: token.name,
       img: token.document?.texture?.src ?? token.actor?.img,
       hp: profile.currentHP,
@@ -183,7 +212,10 @@ export default class HolCombatForecast extends foundry.applications.api.Handleba
       hpPercent: profile.totals.hp > 0 ? Math.round((profile.currentHP / profile.totals.hp) * 100) : 0,
       weapon: side.weaponName,
       canAct: side.canAct,
-      damage: side.damage,
+      markers: profile.markers ?? 0,
+      barrier: side.barrier,
+      terrain: profile.terrain.label,
+      damage: onIncomingDamage(side, foeSide, foe.currentHP, false, profile.currentHP, profile.totals.hp),
       attackCount: side.attackCount,
       hitChance: percent(side.hitChance),
       critChance: percent(side.critChance),
@@ -194,10 +226,10 @@ export default class HolCombatForecast extends foundry.applications.api.Handleba
       staffCounter: side.staffCounter,
       skills: side.activeSkills ?? [],
       // The total swing this side can deal if every strike connects.
-      potential: side.damage * side.attackCount
+      potential: onIncomingDamage(side, foeSide, foe.currentHP, false, profile.currentHP, profile.totals.hp) * side.attackCount
     });
 
-    const weapons = ((this.attackerToken.actor?.system.inventory?.weapons ?? []) as string[])
+    const weapons = (this._siege ? [] : (this.attackerToken.actor?.system.inventory?.weapons ?? []) as string[])
       .map(id => this.attackerToken.actor?.items.get(id))
       .filter((item): item is Item => !!item && !!this.attackerToken.actor && canEquipWeapon(this.attackerToken.actor, item))
       .map(item => ({
@@ -206,6 +238,7 @@ export default class HolCombatForecast extends foundry.applications.api.Handleba
         equipped: item.id === this.attackerToken.actor?.system.inventory?.equipped
       }));
     const invalidWeapon = [this.attackerToken.actor, this.defenderToken.actor].some(actor => {
+      if (this._siege && actor === this.attackerToken.actor) return false;
       const id = actor?.system.inventory?.equipped;
       if (!actor || !id) return false;
       const item = actor.items.get(id);
@@ -213,17 +246,20 @@ export default class HolCombatForecast extends foundry.applications.api.Handleba
     });
 
     return {
+      targetedSquare: this._targetCell ?? '0,0',
+      siegeName: this._siege?.weapon.name,
+      siegeAmmo: this._siege ? this._siege.ammo === null ? 'unlimited' : this._siege.ammo : '',
       distance,
       spdDiff: forecast.spdDiff,
       vantage: forecast.vantage,
       desperation: forecast.desperation,
-      attacker: sideContext(this.attackerToken, attacker, forecast.attacker),
-      defender: sideContext(this.defenderToken, defender, forecast.defender),
+      attacker: sideContext(this.attackerToken, attacker, forecast.attacker, defender, forecast.defender),
+      defender: sideContext(this.defenderToken, defender, forecast.defender, attacker, forecast.attacker),
       order: forecast.order,
       weapons,
       phaseConfigured: (phaseState(game.combat)?.index ?? -1) >= 0,
       invalidWeapon,
-      hasSelectedWeapon: weapons.some(weapon => weapon.equipped),
+      hasSelectedWeapon: !!this._siege || weapons.some(weapon => weapon.equipped),
       strategies: availableCombatStrategies(attacker, defender).map(skill => {
         const parameters = this._strategyParameters ?? {};
         const selected = this._strategies.includes(skill.key);
@@ -259,7 +295,9 @@ export default class HolCombatForecast extends foundry.applications.api.Handleba
         remaining: remaining[side], reserved: reserved[side]
       })),
       outOfRange: !forecast.attacker.canAct || invalidWeapon || !!selectionError,
-      rangeHint: invalidWeapon
+      rangeHint: defender.mapObject === 'wall' && defender.currentHP <= 0
+        ? 'This wall is destroyed and is now passable.'
+        : invalidWeapon
         ? 'A combatant has a non-proficient or invalid equipped weapon. Equip a valid weapon before combat.'
         : forecast.attacker.armed
         ? `Range ${forecast.attacker.range.min}-${forecast.attacker.range.max}, target is ${distance} away`
@@ -372,14 +410,21 @@ export default class HolCombatForecast extends foundry.applications.api.Handleba
     }
     if (this._actorHook === null) {
       this._actorHook = Hooks.on('updateActor', (actor: Actor) => {
-        if (actor.uuid === this.attackerToken.actor?.uuid || actor.uuid === this.defenderToken.actor?.uuid) void this.render();
+        if (actor.uuid === this.attackerToken.actor?.uuid || actor.uuid === this.defenderToken.actor?.uuid
+          || this.attackerToken.document.parent?.tokens?.some(token => token.actor?.uuid === actor.uuid)) void this.render();
       });
+      for (const event of ['updateToken', 'createToken', 'deleteToken', 'updateCombat', 'updateScene', 'createItem', 'updateItem', 'deleteItem',
+        'createActiveEffect', 'updateActiveEffect', 'deleteActiveEffect']) {
+        this._boardHooks.push([event, Hooks.on(event, () => { void this.render(); })]);
+      }
     }
   }
 
   override _onClose(options: Record<string, unknown>): void {
     if (this._actorHook !== null) Hooks.off('updateActor', this._actorHook);
     this._actorHook = null;
+    for (const [event, id] of this._boardHooks) Hooks.off(event, id);
+    this._boardHooks = [];
     super._onClose(options);
   }
 
@@ -406,7 +451,10 @@ export default class HolCombatForecast extends foundry.applications.api.Handleba
     try {
       const { cost } = validateCombatStrategies(attacker, this._strategies, defender, this._strategyParameters);
       validateTechniqueSelections(attacker, defender, forecast, this._techniques ?? [], cost);
-      await requestCombat(this.attackerToken, this.defenderToken, this._strategies, this._techniques ?? [], this._strategyParameters ?? {});
+      await requestCombat(this.attackerToken, this.defenderToken, this._strategies, this._techniques ?? [], this._strategyParameters ?? {}, {
+        ...(this._targetCell !== undefined ? { targetCell: this._targetCell } : {}),
+        ...(this._siege ? { siegeId: this._siege.tile.id } : {})
+      });
       await this.close();
     } catch (error) {
       console.error('HoL | Could not request combat:', error);

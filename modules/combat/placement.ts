@@ -1,7 +1,8 @@
 import { buildUnitProfile, terrainMoveCost } from '../rules.ts';
 import { weaponTags } from '../refineIndex.ts';
-import { terrainAtPosition } from '../automation/terrain.ts';
+import { terrainAtCell } from '../automation/terrain.ts';
 import { isCarried } from './rescueState.ts';
+import { blocksSpace } from '../mapObjects/state.ts';
 
 export type Occupant = Pick<TokenDocument, 'id' | 'x' | 'y' | 'width' | 'height'>;
 
@@ -16,12 +17,17 @@ export function landingError(token: TokenDocument, point: Point, occupants?: Occ
   if (bounds && (point.x < bounds.sceneX || point.y < bounds.sceneY
     || point.x + token.width * size > bounds.sceneX + bounds.sceneWidth
     || point.y + token.height * size > bounds.sceneY + bounds.sceneHeight)) return 'The destination is outside the scene.';
-  const others = occupants ?? Array.from(scene.tokens).filter(other => !isCarried(other));
+  const others = occupants ?? Array.from(scene.tokens).filter(other => !isCarried(other) && blocksSpace(other));
   if (others.some(other => other.id !== token.id && point.x < other.x + other.width * size
     && point.x + token.width * size > other.x && point.y < other.y + other.height * size
     && point.y + token.height * size > other.y)) return 'The destination is occupied.';
   const profile = buildUnitProfile(token.actor!, { weaponTags });
-  if (!terrainMoveCost(terrainAtPosition(scene, point, token), profile).passable) return `${token.name} cannot enter that terrain.`;
+  for (let x = 0; x < Math.ceil(token.width); x++) {
+    for (let y = 0; y < Math.ceil(token.height); y++) {
+      const key = terrainAtCell(scene, { x: point.x + x * size, y: point.y + y * size }, token);
+      if (!terrainMoveCost(key, profile).passable) return `${token.name} cannot enter that terrain.`;
+    }
+  }
   return '';
 }
 
@@ -40,6 +46,29 @@ export function adjacentPoints(anchor: TokenDocument, mover: TokenDocument): Poi
   return points;
 }
 
+export function assertLegalPlacement(token: TokenDocument, position: Point): void {
+  const error = landingError(token, position);
+  if (error) throw new PlacementError(error);
+  const object = token.object;
+  if (!object?.checkCollision) throw new Error('View the unit on the active scene before checking its placement.');
+  const size = token.parent!.grid.size;
+  const origin = { x: token.x + token.width * size / 2, y: token.y + token.height * size / 2 };
+  const destination = { x: position.x + token.width * size / 2, y: position.y + token.height * size / 2 };
+  if (object.checkCollision(destination, { origin, type: 'move', mode: 'any' })) {
+    throw new PlacementError('A wall blocks the destination.');
+  }
+}
+
+export function legalAdjacentPlacements(token: TokenDocument): Point[] {
+  return adjacentPoints(token, token).filter(position => {
+    try { assertLegalPlacement(token, position); return true; }
+    catch (error) {
+      if (error instanceof PlacementError) return false;
+      throw error;
+    }
+  });
+}
+
 export interface SkillPlacement {
   token: TokenDocument;
   path: Point[];
@@ -50,7 +79,7 @@ export function validatePlacements(placements: SkillPlacement[], transitThrough:
   if (!scene || !placements.length) throw new Error('No movement placements were supplied.');
   const moving = new Set(placements.map(entry => entry.token.id));
   if (moving.size !== placements.length) throw new Error('A unit has conflicting movement destinations.');
-  const stationary = Array.from(scene.tokens).filter(token => !moving.has(token.id) && !isCarried(token));
+  const stationary = Array.from(scene.tokens).filter(token => !moving.has(token.id) && !isCarried(token) && blocksSpace(token));
   const ends = placements.map(({ token, path }) => {
     const end = path.at(-1);
     if (!end || path.length < 2 || token.parent?.id !== scene.id || path[0]!.x !== token.x || path[0]!.y !== token.y) {

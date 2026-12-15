@@ -1,13 +1,14 @@
 import assert from 'node:assert/strict';
 import { movementCost, movementState, registerMovementAutomation, resolveAuthoritativeMovement } from '../modules/combat/movement.ts';
-import { createTerrainTile, registerTerrainAutomation, syncSceneTerrain, syncTokenTerrain, terrainForToken } from '../modules/automation/terrain.ts';
+import { createTerrainTile, profileAtTargetCell, registerTerrainAutomation, syncSceneTerrain, syncTokenTerrain, terrainAtCell, terrainForToken } from '../modules/automation/terrain.ts';
 import { registerCombatAuthority } from '../modules/combat/authority.ts';
 import { statusEffectData } from '../modules/effects/statuses.ts';
 import { autoDropRescuedUnit, registerRescueAutomation, rescueCombatContext, rescueDropSpaces, resolveAuthoritativeRescue } from '../modules/combat/rescue.ts';
 import { assertRescueAvailable, carriedUnit, isCarried, rescueRecovery } from '../modules/combat/rescueState.ts';
 import { availableWholeAction, finishUnitTurn } from '../modules/combat/actionState.ts';
-import { buildUnitProfile } from '../modules/rules.ts';
+import { buildUnitProfile, terrainEffectsFor, terrainMoveCost } from '../modules/rules.ts';
 import { buildForecast } from '../modules/combat/engine.ts';
+import { evaluateSkills } from '../modules/combat/skillEffects.ts';
 import { advanceUnitPhase } from '../modules/combat/phases.ts';
 import { requestEquipment, requestRescue, requestMovementSkill, resolveAuthoritativeActionSkill, resolveAuthoritativeActivation, resolveAuthoritativeCombat, resolveAuthoritativeWait } from '../modules/combat/authority.ts';
 import { validateTransform } from '../modules/combat/actions.ts';
@@ -15,8 +16,43 @@ import { guidanceAvailable, offerPostCombatMovement, pendingMovement, resolveMov
 import { rescueTurnKey } from '../modules/combat/rescue.ts';
 import { availableCombatStrategies, validateCombatStrategies } from '../modules/combat/strategies.ts';
 import { promptPostCombatMovement, registerPostCombatMovementPrompts } from '../modules/combat/movementPrompt.ts';
+import { readFile } from 'node:fs/promises';
+import { buildRefineIndex } from '../modules/refineIndex.ts';
+import { promptStaffEffect, staffDestinations, staffEffects } from '../modules/combat/staff.ts';
+import { requestStaffEffect, resolveAuthoritativeStaffEffect } from '../modules/combat/authority.ts';
+import { boardCombatContext, boardSkillBenefits, recordCombatHistory } from '../modules/combat/boardSkills.ts';
+import { resetMapCharge } from '../modules/combat/actions.ts';
+import { keyKind, registerObjectInteractions, resolveObjectInteraction } from '../modules/mapObjects/interactions.ts';
+import { createMapObject, linkedObjectWalls, syncObjectWalls } from '../modules/mapObjects/objects.ts';
+import { landingError } from '../modules/combat/placement.ts';
 
 const SYSTEM = 'heroes-of-lite';
+const skillSeeds = JSON.parse(await readFile(new URL('../data/seed/skills.json', import.meta.url), 'utf8'));
+
+function seedSkill(actor, key) {
+  const seed = skillSeeds.find(skill => skill.id === `skill.${key}`);
+  assert.ok(seed, key);
+  const item = equipSkill(actor, key, seed.type, seed.tags);
+  item.name = seed.name;
+  return item;
+}
+
+function arm(actor, group = 'sword', might = 6) {
+  const item = { id: 'weapon', type: 'weapon', name: group, system: {
+    weaponGroup: group, damageType: ['anima', 'light', 'dark', 'curse'].includes(group) ? 'magical' : 'physical',
+    might, range: { min: 1, max: 7 }
+  } };
+  actor.items.set(item.id, item);
+  actor.system.weaponProficiency = group;
+  actor.system.inventory = { equipped: item.id, weapons: [item.id], items: [] };
+  return item;
+}
+
+function liveForecast(a, b) {
+  return buildForecast({ attacker: buildUnitProfile(a.actor), defender: buildUnitProfile(b.actor),
+    distance: Math.abs(a.document.x - b.document.x) / 100 + Math.abs(a.document.y - b.document.y) / 100,
+    context: boardCombatContext(a.document, b.document) });
+}
 
 function assignPaths(target, changes) {
   for (const [path, value] of Object.entries(changes)) {
@@ -38,7 +74,8 @@ function fixture() {
   globalThis.ui = { notifications: { warn: text => warnings.push(text), error: text => warnings.push(text), info() {} } };
   const gm = { id: 'gm', isGM: true, isSelf: true, targets: new Set() };
   const player = { id: 'player', isGM: false, targets: new Set() };
-  const scene = { id: 'map', grid: { size: 100, distance: 5, type: 1 }, tiles: [], regions: [], tokens: [],
+  const scene = { id: 'map', flags: {}, grid: { size: 100, distance: 5, type: 1 }, tiles: [], regions: [], tokens: [],
+    async setFlag(scope, key, value) { assignPaths(this, { [`flags.${scope}.${key}`]: value }); },
     async updateEmbeddedDocuments(type, entries, operation = {}) {
       assert.equal(type, 'Token');
       const updates = entries.map(({ _id, ...changes }) => ({ doc: this.tokens.find(token => token.id === _id), changes }));
@@ -151,12 +188,763 @@ function equipSkill(actor, key, type = 'passive', tags = []) {
   return skill;
 }
 
+async function staffFixture(refines) {
+  const f = fixture();
+  const seeds = JSON.parse(await readFile(new URL('../data/seed/refines.json', import.meta.url), 'utf8'));
+  game.packs = []; game.packs.get = () => undefined;
+  game.items = seeds.map(system => ({ id: system.id, name: system.name, type: 'refine', system }));
+  await buildRefineIndex();
+  const staff = { id: 'staff', name: 'Staff', type: 'weapon',
+    system: { weaponGroup: 'staff', might: 5, range: { min: 1, max: 7 }, refines: refines.map(id => ({ id: `refine.${id}` })) } };
+  f.actor.items.set(staff.id, staff);
+  f.actor.system.weaponProficiency = 'staff';
+  f.actor.system.inventory = { equipped: staff.id, weapons: [staff.id], items: [] };
+  f.actor.system.charge = 5;
+  return { ...f, staff };
+}
+
 function postRequest(doc, key, option = 0) {
   return { kind: 'postCombat', key, targetId: null, pendingId: pendingMovement(doc)?.id,
     turnKey: rescueTurnKey(doc), option };
 }
 
+async function withMapObjects(run) {
+  const previous = { Actor: globalThis.Actor, Item: globalThis.Item, fromUuid: globalThis.fromUuid, foundry: globalThis.foundry,
+    CONST: globalThis.CONST, Roll: globalThis.Roll, CONFIG: globalThis.CONFIG };
+  class MapItem {
+    constructor(source) { Object.assign(this, source); }
+    toObject() { return structuredClone({ _id: this.id, name: this.name, type: this.type, img: '', system: this.system, flags: this.flags ?? {} }); }
+  }
+  let nextId = 0;
+  globalThis.Item = MapItem;
+  globalThis.CONST = { WALL_DOOR_TYPES: { DOOR: 1, SECRET: 2 }, WALL_DOOR_STATES: { CLOSED: 0, OPEN: 1, LOCKED: 2 } };
+  globalThis.foundry = { utils: { randomID: () => `new${++nextId}` },
+    applications: { handlebars: { renderTemplate: async () => 'combat result' } } };
+  globalThis.CONFIG = { sounds: { dice: '' } };
+  globalThis.Roll = class {
+    constructor(formula) { this.count = Number(formula.match(/^\d+/)[0]); }
+    async evaluate() { this.dice = [{ results: Array.from({ length: this.count }, () => ({ result: 10 })) }]; return this; }
+  };
+  const f = fixture();
+  const itemCollection = items => {
+    const collection = new Map(items);
+    collection.map = fn => Array.from(collection.values(), item => fn(item.toObject ? item : new MapItem(item)));
+    return collection;
+  };
+  f.actor.items = itemCollection([]);
+  f.scene.tokens.get = id => f.scene.tokens.find(token => token.id === id);
+  f.scene.walls = new Map();
+  const updateActor = f.actor.update;
+  f.actor.update = async function({ items, ...changes }) {
+    if (items) this.items = itemCollection(items.map(item => [item._id, new MapItem({ ...item, id: item._id })]));
+    await updateActor.call(this, changes);
+  };
+  const key = (kind = 'chest', uses = 2) => {
+    const item = new MapItem({ id: `${kind}-key`, type: 'consumable', name: `Renamed ${kind} key`,
+      system: { uses, range: '1' }, flags: { [SYSTEM]: { sourceId: `consumable.${kind}key` } } });
+    f.actor.items.set(item.id, item); f.actor.system.inventory.items.push(item.id);
+    return item;
+  };
+  const object = (kind = 'chest', x = 100, y = 0) => {
+    const id = `object${f.scene.tokens.length}`;
+    const actor = { ...f.actor, id, uuid: `Actor.${id}`, name: kind, type: 'mapObject', flags: {}, items: new Map(), effects: [],
+      system: { kind, maxHP: 30, resources: { hp: { value: 30 } }, openState: 'closed', lootUuid: 'Item.reward', wallIds: '' },
+      update: updateActor };
+    const doc = { ...f.doc, id, uuid: `Scene.map.Token.${id}`, name: kind, actor, x, y, flags: {}, disposition: 0, actorLink: false };
+    const token = { id, name: kind, actor, document: doc };
+    actor.token = doc;
+    f.scene.tokens.push(doc); canvas.tokens.placeables.push(token);
+    f.player.targets.add(token);
+    return { actor, doc, token };
+  };
+  const door = (c = [100, 0, 100, 100], extra = {}) => {
+    const id = `door${f.scene.walls.size}`;
+    const wall = { id, parent: f.scene, c, door: 1, ds: 2, move: 1, sight: 20, light: 20, sound: 20, flags: {}, ...extra,
+      async update(changes) {
+        assignPaths(this, changes);
+        for (const path of Object.keys(changes)) {
+          if (path === `flags.${SYSTEM}.-=objectWall`) delete this.flags[SYSTEM].objectWall;
+        }
+      } };
+    f.scene.walls.set(id, wall);
+    return wall;
+  };
+  const reward = new MapItem({ id: 'reward', uuid: 'Item.reward', name: '<Treasure>', type: 'weapon',
+    system: { might: 6, weaponGroup: 'sword', refines: [] }, flags: { [SYSTEM]: { sourceId: 'weapon.sword.iron' } } });
+  globalThis.fromUuid = async uuid => uuid === reward.uuid ? reward : null;
+  const request = (target, item = null) => ({ sceneId: f.scene.id, tokenId: f.token.id, targetId: target.id,
+    targetType: target.actor ? 'chest' : 'door', method: item ? 'key' : 'steal', itemId: item?.id ?? '', turnKey: rescueTurnKey(f.doc) });
+  try { await run({ ...f, key, object, door, reward, request }); }
+  finally { for (const [name, value] of Object.entries(previous)) globalThis[name] = value; }
+}
+
 const tests = {
+  'Unconditional passive stat grants are profiled once for combat and non-combat consumers': () => {
+    const f = fixture();
+    for (const key of ['celerity', 'hp-3', 'attack-2', 'speed-2', 'dexterity-2', 'defense-2',
+      'resistance-2', 'luck-2', 'expertise']) seedSkill(f.actor, key);
+    const profile = buildUnitProfile(f.actor);
+    assert.deepEqual(profile.totals, { hp: 18, atk: 8, spd: 5, dex: 5, def: 5, res: 5, luck: 5 });
+    assert.deepEqual([profile.currentHP, profile.derived.hit, profile.derived.move,
+      profile.nonCombatStats.fate, profile.nonCombatStats.finesse, profile.nonCombatStats.acrobatics], [15, 2, 6, 1, 1, 1]);
+    const foe = buildUnitProfile(f.addUnit('foe', 200, 0, 'Enemy').actor);
+    const mods = evaluateSkills(profile, { self: profile, foe, role: 'attacker', distance: 1, turn: 1, selfTerrainActive: false });
+    assert.deepEqual(mods.stats, { hp: 0, atk: 0, spd: 0, dex: 0, def: 0, res: 0, luck: 0 });
+    assert.deepEqual([mods.hit, mods.movement], [0, 0]);
+    const personal = fixture();
+    seedSkill(personal.actor, 'tactically-minded');
+    personal.actor.system.resources.hp.value = 7;
+    const tactical = buildUnitProfile(personal.actor);
+    assert.deepEqual([tactical.totals.atk, tactical.totals.def, tactical.totals.res], [1, 5, 5]);
+  },
+  'Shifting Stone-only effects are gated while Blessed Strike and Distant Shot traits stay global': () => {
+    const f = fixture();
+    seedSkill(f.actor, 'blessed-strike');
+    seedSkill(f.actor, 'distant-shot');
+    const foe = buildUnitProfile(f.addUnit('foe', 200, 0, 'Enemy').actor);
+    arm(f.actor, 'sword');
+    let profile = buildUnitProfile(f.actor);
+    let mods = evaluateSkills(profile, { self: profile, foe, role: 'attacker', distance: 2, turn: 1, selfTerrainActive: false });
+    assert.equal(mods.damageUsesLowerDefRes, false);
+    assert.equal(mods.maxRange, 0);
+    assert.ok(profile.traits.includes('Furred'));
+    assert.ok(profile.traits.includes('Scaled'));
+    arm(f.actor, 'shiftingStone');
+    profile = buildUnitProfile(f.actor);
+    mods = evaluateSkills(profile, { self: profile, foe, role: 'attacker', distance: 2, turn: 1, selfTerrainActive: false });
+    assert.equal(mods.damageUsesLowerDefRes, true);
+    assert.equal(mods.maxRange, 1);
+  },
+  'Coral Cover and Shadow Gambit modify terrain effects and standard movement correctly': () => {
+    const f = fixture();
+    f.actor.system.terrain = 'fort';
+    const standard = terrainMoveCost('plain', buildUnitProfile(f.actor));
+    assert.equal(standard.cost, 1);
+    seedSkill(f.actor, 'coral-cover');
+    let profile = buildUnitProfile(f.actor);
+    assert.deepEqual([profile.derived.avoid, profile.totals.def, profile.terrainHpStart], [8, 3, 6]);
+    assert.equal(profile.terrain.hpStart, 6);
+    assert.equal(terrainMoveCost('plain', profile).cost, 1);
+    assert.equal(terrainMoveCost('forest', profile).cost, 4);
+    f.actor.system.terrain = 'cursedVein';
+    assert.equal(terrainEffectsFor('cursedVein', profile.skills).inflicts, 'silenced');
+    f.actor.system.skills = [];
+    seedSkill(f.actor, 'shadow-gambit');
+    profile = buildUnitProfile(f.actor);
+    assert.deepEqual([profile.derived.avoid, profile.totals.def, profile.terrainHpStart], [4, 3, 0]);
+    const effects = terrainEffectsFor('cursedVein', profile.skills);
+    assert.equal(effects.inflicts, undefined);
+    assert.equal(effects.cureStatus, false);
+    assert.equal(profile.terrain.inflicts, undefined);
+    assert.equal(profile.terrain.cureStatus, false);
+    assert.equal(terrainMoveCost('water', profile).cost, 1);
+  },
+  'Large footprints sum entered terrain penalties, and target-cell profiles replace current terrain': () => {
+    const f = fixture();
+    f.doc.width = 2;
+    f.doc.height = 2;
+    f.tile('forest', 200, 0);
+    assert.equal(movementCost(f.doc, f.path([0], [100])), 2);
+    f.tile('forest', 200, 100);
+    assert.equal(movementCost(f.doc, f.path([0], [100])), 4);
+    f.scene.tiles = [];
+    assert.equal(movementCost(f.doc, f.path([0], [100])), 1);
+    f.doc.width = 1;
+    f.doc.height = 1;
+    f.actor.system.terrain = 'fort';
+    f.tile('forest', 100, 0);
+    assert.equal(terrainAtCell(f.scene, { x: 100, y: 0 }, f.doc), 'forest');
+    const targetProfile = profileAtTargetCell(f.actor, f.doc, { x: 100, y: 0 });
+    assert.equal(targetProfile.terrainKey, 'forest');
+    assert.deepEqual([targetProfile.totals.def, targetProfile.derived.avoid], [4, 6]);
+    seedSkill(f.actor, 'coral-cover');
+    const coralTarget = profileAtTargetCell(f.actor, f.doc, { x: 100, y: 0 });
+    assert.deepEqual([coralTarget.totals.def, coralTarget.derived.avoid, coralTarget.terrainHpStart], [5, 8, 0]);
+  },
+  'Ordinary movement blocks opponents and occupied endpoints, allows KO passage and honors Pass and Obstruct': async () => {
+    const f = fixture();
+    const ally = f.addUnit('ally', 200, 0, 'Player');
+    assert.equal(movementCost(f.doc, f.path([0], [300])), 3);
+    assert.throws(() => movementCost(f.doc, f.path([0], [200])), /occupied/);
+    ally.doc.x = 1000;
+    const foe = f.addUnit('foe', 200, 0, 'Enemy');
+    assert.throws(() => movementCost(f.doc, f.path([0], [300])), /opposing unit/);
+    assert.throws(() => movementCost(f.doc, f.path([0], [200])), /occupied/);
+    foe.actor.system.resources.hp.value = 0;
+    assert.equal(movementCost(f.doc, f.path([0], [300])), 3);
+    assert.throws(() => movementCost(f.doc, f.path([0], [200])), /occupied/);
+    foe.actor.system.resources.hp.value = 15;
+    seedSkill(foe.actor, 'obstruct');
+    assert.equal(movementCost(f.doc, f.path([0], [100])), 1);
+    assert.equal(movementCost(f.doc, f.path([0], [300])), 1);
+    await f.move(f.path([0], [300]));
+    assert.equal(f.doc.x, 100);
+    assert.equal(f.doc.flags[SYSTEM].movement.used, 5);
+    const pass = fixture();
+    pass.addUnit('foe', 200, 0, 'Enemy');
+    seedSkill(pass.actor, 'pass');
+    assert.equal(movementCost(pass.doc, pass.path([0], [300])), 3);
+  },
+  'Brave suppresses Canter after actions are spent': async () => {
+    const f = fixture();
+    const refines = JSON.parse(await readFile(new URL('../data/seed/refines.json', import.meta.url), 'utf8'));
+    game.packs = [];
+    game.packs.get = () => undefined;
+    game.items = refines.map(system => ({ id: system.id, name: system.name, type: 'refine', system }));
+    await buildRefineIndex();
+    equipSkill(f.actor, 'canter');
+    const weapon = arm(f.actor, 'sword');
+    f.entry.flags[SYSTEM] = {};
+    f.entry.flags[SYSTEM].wholeAction = { round: 1, type: 'Player' };
+    assert.equal(movementState(f.token).canter, true);
+    weapon.system.refines = [{ id: 'refine.brave' }];
+    const state = movementState(f.token);
+    assert.equal(state.canter, false);
+    assert.match(state.reason, /Movement ends when this unit spends its actions/);
+  },
+  'GM object creation persists unlinked targetable tokens with configured HP and rejects invalid placement before creating Actors': async () => {
+    await withMapObjects(async f => {
+      const actors = [];
+      globalThis.Actor = { async createDocuments(sources) {
+        actors.push(...sources);
+        return sources.map(source => ({ async getTokenDocument(changes) {
+          return { toObject: () => ({ ...source.prototypeToken, ...changes, actorId: 'object-actor' }) };
+        } }));
+      } };
+      f.scene.createEmbeddedDocuments = async (type, sources) => {
+        assert.equal(type, 'Token');
+        return sources.map(source => ({ ...source, parent: f.scene }));
+      };
+      const wall = await createMapObject('wall', 20, '', { x: 155, y: 265 });
+      assert.equal(actors[0].type, 'mapObject');
+      assert.equal(actors[0].system.resources.hp.value, 20);
+      assert.equal(actors[0].system.maxHP, 20);
+      assert.equal(wall.actorLink, false);
+      assert.equal(wall.bar1.attribute, 'resources.hp');
+      assert.deepEqual([wall.x, wall.y], [100, 200]);
+      const chest = await createMapObject('chest', 30, f.reward.uuid);
+      assert.equal(actors[1].system.lootUuid, f.reward.uuid);
+      assert.equal(chest.actorLink, false);
+      await assert.rejects(createMapObject('wall', 51), /20-50/);
+      f.scene.grid.type = 0;
+      await assert.rejects(createMapObject('wall'), /square-grid/);
+      f.scene.grid.type = 1; game.user = f.player;
+      await assert.rejects(createMapObject('chest'), /Only the GM/);
+      assert.equal(actors.length, 2);
+    });
+  },
+  'Cracked walls use normal combat, zero defensive stats and independent HP, then become passable and restore linked senses on repair': async () => {
+    await withMapObjects(async f => {
+      const wall = f.object('wall');
+      const native = f.door(undefined, { door: 0, sight: 10, light: 20, sound: 30 });
+      wall.actor.system.wallIds = native.id;
+      const weapon = arm(f.actor, 'sword', 6);
+      await resolveAuthoritativeCombat(f.token, wall.token, f.player);
+      assert.equal(wall.actor.system.resources.hp.value, 21, 'nonlethal damage persists between combats');
+      assert.deepEqual([native.move, native.sight, native.light, native.sound], [1, 10, 20, 30]);
+      f.phases.round = 2; f.activate(f.token);
+      weapon.system.might = 20;
+      f.actor.system.stats.spd = 8;
+      const forecast = liveForecast(f.token, wall.token);
+      assert.deepEqual(forecast.defender.totals, { hp: 30, atk: 0, spd: 0, dex: 0, def: 0, res: 0, luck: 0 });
+      assert.equal(buildUnitProfile(wall.actor).derived.avoid, 0);
+      assert.equal(forecast.defender.canAct, false);
+      assert.equal(forecast.attackerFollowUp, true);
+      assert.throws(() => movementCost(f.doc, f.path([0], [200])), /cracked wall/);
+      assert.match(landingError(f.doc, { x: 100, y: 0 }), /occupied/);
+      await resolveAuthoritativeCombat(f.token, wall.token, f.player);
+      assert.equal(wall.actor.system.resources.hp.value, 0);
+      assert.equal(wall.actor.system.charge, undefined);
+      assert.deepEqual(wall.actor.effects, []);
+      assert.equal(f.scene.flags[SYSTEM]?.combatHistory, undefined, 'terrain is not a Vengeful Cry opponent');
+      assert.equal(movementCost(f.doc, f.path([0], [200])), 2);
+      assert.equal(landingError(f.doc, { x: 100, y: 0 }), '');
+      assert.deepEqual([native.move, native.sight, native.light, native.sound], [0, 0, 0, 0]);
+      assert.deepEqual(f.entry.flags[SYSTEM].wholeAction, { round: 2, type: 'Player' });
+      assert.ok(f.messages.length);
+      await assert.rejects(resolveAuthoritativeCombat(f.token, wall.token, f.player), /already spent|cannot attack/);
+      wall.actor.system.resources.hp.value = 30;
+      await syncObjectWalls(wall.doc);
+      assert.deepEqual([native.move, native.sight, native.light, native.sound], [1, 10, 20, 30]);
+      const copy = f.object('wall', 500);
+      copy.actor.system.wallIds = native.id;
+      assert.throws(() => linkedObjectWalls(wall.doc), /two map objects/);
+      copy.actor.system.wallIds = '';
+      wall.actor.system.wallIds = 'missing';
+      assert.throws(() => linkedObjectWalls(wall.doc), /missing/);
+    });
+  },
+  'Intact wall footprints block large units and hidden walls, while chests are passable and cannot be attacked': async () => {
+    await withMapObjects(async f => {
+      f.doc.width = 2; f.doc.height = 2;
+      const wall = f.object('wall', 200, 100);
+      wall.doc.hidden = true;
+      assert.throws(() => movementCost(f.doc, f.path([0], [200])), /cracked wall/);
+      wall.doc.y = 500;
+      const chest = f.object('chest', 200);
+      arm(f.actor);
+      assert.equal(liveForecast(f.token, chest.token).attacker.canAct, false);
+      assert.equal(liveForecast(chest.token, f.token).attacker.canAct, false);
+      assert.equal(landingError(f.doc, { x: 200, y: 0 }), '');
+      assert.equal(movementCost(f.doc, f.path([0], [200])), 2);
+    });
+  },
+  'Chest Keys consume exactly one use and a whole action, grant a distinct loot copy and reject duplicate concurrent opens': async () => {
+    await withMapObjects(async f => {
+      const chest = f.object(), key = f.key();
+      assert.equal(keyKind(key), 'chest');
+      const request = f.request(chest.doc, key);
+      await resolveObjectInteraction(request, f.player);
+      assert.equal(chest.actor.system.openState, 'open');
+      assert.equal(f.actor.items.get(key.id).system.uses, 1);
+      const ids = f.actor.system.inventory.weapons;
+      assert.equal(ids.length, 1);
+      assert.notEqual(ids[0], f.reward.id);
+      assert.equal(f.actor.items.get(ids[0]).name, f.reward.name);
+      assert.equal(f.reward.system.might, 6);
+      assert.deepEqual(f.entry.flags[SYSTEM].wholeAction, { round: 1, type: 'Player' });
+      assert.match(f.messages.at(-1).content, /&lt;Treasure&gt;/);
+      game.combat = null;
+      const second = f.object('chest', 0, 100);
+      const requests = await Promise.allSettled([resolveObjectInteraction(f.request(second.doc, f.actor.items.get(key.id)), f.player),
+        resolveObjectInteraction(f.request(second.doc, f.actor.items.get(key.id)), f.player)]);
+      assert.deepEqual(requests.map(result => result.status), ['fulfilled', 'rejected']);
+      assert.equal(f.actor.items.get(key.id).system.uses, 0);
+      assert.equal(f.actor.system.inventory.weapons.length, 2, 'identical rewards remain separate inventory items');
+    });
+  },
+  'Opening validation rejects wrong, spent and uncarried keys, distant or hidden chests, blocked access and missing loot without costs': async () => {
+    await withMapObjects(async f => {
+      const chest = f.object(), key = f.key('door');
+      await assert.rejects(resolveObjectInteraction(f.request(chest.doc, key), f.player), /matching key/);
+      key.flags[SYSTEM].sourceId = 'consumable.chestkey';
+      key.system.uses = 0;
+      await assert.rejects(resolveObjectInteraction(f.request(chest.doc, key), f.player), /matching key/);
+      key.system.uses = 2; f.actor.system.inventory.items = [];
+      await assert.rejects(resolveObjectInteraction(f.request(chest.doc, key), f.player), /matching key/);
+      f.actor.system.inventory.items = [key.id];
+      chest.doc.x = 200;
+      await assert.rejects(resolveObjectInteraction(f.request(chest.doc, key), f.player), /adjacent/);
+      chest.doc.x = 100; chest.doc.hidden = true;
+      await assert.rejects(resolveObjectInteraction(f.request(chest.doc, key), f.player), /visible/);
+      chest.doc.hidden = false; f.doc.object.checkCollision = () => true;
+      await assert.rejects(resolveObjectInteraction(f.request(chest.doc, key), f.player), /blocks access/);
+      f.doc.object.checkCollision = () => false; chest.actor.system.lootUuid = '';
+      await assert.rejects(resolveObjectInteraction(f.request(chest.doc, key), f.player), /configure/);
+      chest.actor.system.lootUuid = 'Item.missing';
+      await assert.rejects(resolveObjectInteraction(f.request(chest.doc, key), f.player), /missing/);
+      assert.equal(key.system.uses, 2);
+      assert.deepEqual(f.entry.flags, {});
+      assert.equal(chest.actor.system.openState, 'closed');
+    });
+  },
+  'Steal must be assigned, unlocks native doors without a key, and never requires the object to be an encounter combatant': async () => {
+    await withMapObjects(async f => {
+      const door = f.door(), chest = f.object();
+      await assert.rejects(resolveObjectInteraction(f.request(door), f.player), /Equip Steal/);
+      seedSkill(f.actor, 'steal');
+      f.actor.system.skills = [];
+      await assert.rejects(resolveObjectInteraction(f.request(door), f.player), /Equip Steal/);
+      f.actor.system.skills = ['steal'];
+      await resolveObjectInteraction(f.request(door), f.player);
+      assert.equal(door.ds, 1);
+      assert.deepEqual(f.entry.flags[SYSTEM].wholeAction, { round: 1, type: 'Player' });
+      game.combat = null;
+      await resolveObjectInteraction(f.request(chest.doc), f.player);
+      assert.equal(chest.actor.system.openState, 'open');
+      assert.equal(f.actor.system.inventory.weapons.length, 1);
+      assert.equal(f.actor.system.charge, undefined, 'unlocking generates no Charge');
+    });
+  },
+  'Door Keys open adjacent native doors from either side and reject diagonal distance, secret doors, stale turns and already-unlocked doors': async () => {
+    for (const c of [[100, 0, 100, 100], [0, 0, 0, 100], [0, 100, 100, 100], [0, 0, 100, 0]]) {
+      await withMapObjects(async f => {
+        const key = f.key('door'), door = f.door(c);
+        await resolveObjectInteraction(f.request(door, key), f.player);
+        assert.equal(door.ds, 1);
+        assert.equal(f.actor.items.get(key.id).system.uses, 1);
+      });
+    }
+    await withMapObjects(async f => {
+      const key = f.key('door'), door = f.door([200, 100, 200, 200]);
+      await assert.rejects(resolveObjectInteraction(f.request(door, key), f.player), /adjacent/);
+      door.c = [100, 0, 100, 100]; door.door = 2;
+      await assert.rejects(resolveObjectInteraction(f.request(door, key), f.player), /visible/);
+      door.door = 1; door.ds = 0;
+      await assert.rejects(resolveObjectInteraction(f.request(door, key), f.player), /already unlocked/);
+      door.ds = 2;
+      const request = f.request(door, key);
+      request.turnKey = 'old';
+      await assert.rejects(resolveObjectInteraction(request, f.player), /turn changed/);
+      assert.deepEqual(f.entry.flags, {});
+      assert.equal(key.system.uses, 2);
+    });
+  },
+  'Chest opening revalidates changes during UUID loading and interrupted grants remain blocked against duplicated loot': async () => {
+    await withMapObjects(async f => {
+      const chest = f.object(), key = f.key();
+      globalThis.fromUuid = async () => { chest.doc.x = 200; return f.reward; };
+      await assert.rejects(resolveObjectInteraction(f.request(chest.doc, key), f.player), /changed/);
+      assert.equal(chest.actor.system.openState, 'closed');
+      assert.deepEqual(f.entry.flags, {});
+      chest.doc.x = 100;
+      globalThis.fromUuid = async () => f.reward;
+      const update = f.actor.update;
+      f.actor.update = async () => { throw new Error('test persistence failure'); };
+      await assert.rejects(resolveObjectInteraction(f.request(chest.doc, key), f.player), /Opening was interrupted/);
+      assert.equal(chest.actor.system.openState, 'opening');
+      assert.equal(key.system.uses, 2);
+      assert.deepEqual(f.entry.flags[SYSTEM].wholeAction, { round: 1, type: 'Player' });
+      f.actor.update = update; game.combat = null;
+      await assert.rejects(resolveObjectInteraction(f.request(chest.doc, key), f.player), /interrupted opening/);
+      assert.equal(f.actor.system.inventory.weapons.length, 0);
+      chest.actor.system.openState = 'closed';
+      f.actor.update = async () => f.actor;
+      await assert.rejects(resolveObjectInteraction(f.request(chest.doc, key), f.player), /inventory update was rejected/);
+      assert.equal(chest.actor.system.openState, 'opening', 'a cancelled document update cannot report success');
+    });
+  },
+  'Object chat requests use the authenticated author and reject unowned units before granting loot or spending keys': async () => {
+    await withMapObjects(async f => {
+      registerObjectInteractions();
+      const chest = f.object(), key = f.key();
+      f.actor.testUserPermission = user => user.isGM;
+      game.user = f.player;
+      const rejected = await ChatMessage.create({ flags: { [SYSTEM]: { objectRequest: { ...f.request(chest.doc, key), requesterId: f.gm.id } } } });
+      assert.equal(await rejected.completed, 'failed');
+      assert.match(rejected.content, /do not control/);
+      assert.equal(chest.actor.system.openState, 'closed');
+      assert.equal(key.system.uses, 2);
+      assert.deepEqual(f.entry.flags, {});
+      f.actor.testUserPermission = user => user.id === f.player.id || user.isGM;
+      const accepted = await ChatMessage.create({ flags: { [SYSTEM]: { objectRequest: f.request(chest.doc, key) } } });
+      assert.equal(await accepted.completed, 'deleted');
+      assert.equal(chest.actor.system.openState, 'open');
+      assert.equal(f.actor.items.get(key.id).system.uses, 1);
+    });
+  },
+  'Solidarity, all three Tides and Charm grant exact ally-only bonuses once per named aura': () => {
+    for (const [key, stats, hit, avoid, radius] of [
+      ['solidarity', {}, 1, 1, 1], ['blood-tide', { atk: 3 }, 1, 0, 1],
+      ['white-tide', { spd: 3 }, 0, 1, 1], ['night-tide', { def: 3, res: 3 }, 0, 0, 1],
+      ['charm', {}, 0, 1, 3]
+    ]) {
+      const f = fixture();
+      const provider = f.addUnit('provider', radius * 100), copy = f.addUnit('copy', 0, -radius * 100);
+      const foe = f.addUnit('foe', -100, 0, 'Enemy');
+      arm(f.actor); arm(foe.actor);
+      seedSkill(provider.actor, key); seedSkill(copy.actor, key);
+      const forecast = liveForecast(f.token, foe.token);
+      assert.deepEqual(boardSkillBenefits(f.doc).stats, stats, key);
+      assert.equal(forecast.attacker.mods.hit, hit, key);
+      assert.equal(forecast.attacker.mods.avoid, avoid, key);
+      assert.equal(forecast.defender.mods.hit, 0, key);
+      assert.equal(forecast.defender.mods.avoid, 0, key);
+      for (const [stat, amount] of Object.entries(stats)) assert.equal(forecast.attacker.totals[stat], 3 + amount, key);
+      assert.equal(boardSkillBenefits(provider.doc).active.length, 0, `${key}: no self aura`);
+      provider.doc.x += 100; copy.doc.y -= 100;
+      assert.equal(boardSkillBenefits(f.doc).active.length, 0, `${key}: outside radius`);
+      provider.doc.x = radius * 100; provider.doc.y = 100;
+      assert.equal(boardSkillBenefits(f.doc).active.length, 0, `${key}: Manhattan boundary`);
+    }
+  },
+  'Distinct auras combine, recognize Partner phases and large footprints, and ignore defeated or carried providers': () => {
+    const f = fixture(), foe = f.addUnit('foe', -100, 0, 'Enemy');
+    const provider = f.addUnit('provider', 100), partner = f.addUnit('partner', 200);
+    for (const key of ['solidarity', 'blood-tide', 'white-tide', 'night-tide', 'charm']) seedSkill(provider.actor, key);
+    seedSkill(partner.actor, 'solidarity');
+    f.phases.types.push('Partner'); f.phases.assignments[provider.entry.id] = 'Partner';
+    provider.doc.disposition = 0;
+    provider.doc.hidden = true;
+    f.doc.width = 2; provider.doc.x = 200; partner.doc.x = 300;
+    arm(f.actor); arm(foe.actor);
+    f.actor.system.stats.spd = 4;
+    const combined = boardSkillBenefits(f.doc);
+    assert.deepEqual(combined.stats, { atk: 3, spd: 3, def: 3, res: 3 });
+    assert.equal(combined.hit, 2); assert.equal(combined.avoid, 3);
+    const forecast = liveForecast(f.token, foe.token);
+    assert.equal(forecast.attacker.power, 12);
+    assert.equal(forecast.defender.critAvoidTarget, 22);
+    assert.equal(forecast.attackerFollowUp, true);
+    assert.equal(forecast.defender.damage, 3);
+    arm(foe.actor, 'anima');
+    assert.equal(liveForecast(f.token, foe.token).defender.damage, 3);
+    f.actor.effects.push({ id: 'shock', ...statusEffectData('shocked') });
+    assert.equal(liveForecast(f.token, foe.token).defender.avoid, 0);
+    assert.equal(liveForecast(f.token, foe.token).defender.critAvoidTarget, 15);
+    f.actor.effects = [];
+    provider.actor.system.resources.hp.value = 0;
+    assert.deepEqual(boardSkillBenefits(f.doc).active, []);
+    provider.actor.system.resources.hp.value = 15;
+    provider.doc.flags[SYSTEM] = { rescue: { carriedBy: f.doc.id } };
+    assert.deepEqual(boardSkillBenefits(f.doc).active, []);
+    provider.doc.flags = {}; provider.actor.system.skills = [];
+    assert.deepEqual(boardSkillBenefits(f.doc).active, []);
+  },
+  'Heartseeker penalizes adjacent enemies during combat, including its own opponent, without affecting allies or staff Effects': () => {
+    const f = fixture(), foe = f.addUnit('foe', 100, 0, 'Enemy');
+    const ally = f.addUnit('ally', 0, 100);
+    arm(f.actor); arm(foe.actor);
+    seedSkill(foe.actor, 'heartseeker');
+    let forecast = liveForecast(f.token, foe.token);
+    assert.equal(forecast.attacker.mods.avoid, -2);
+    assert.equal(forecast.defender.mods.avoid, 0);
+    assert.equal(forecast.defender.avoid, 2);
+    assert.equal(forecast.defender.critAvoidTarget, 17);
+    assert.equal(boardSkillBenefits(ally.doc).avoid, 0);
+    assert.equal(boardSkillBenefits(f.doc, undefined, false).avoid, 0);
+    foe.doc.y = 100;
+    forecast = liveForecast(f.token, foe.token);
+    assert.equal(forecast.attacker.mods.avoid, 0);
+    foe.doc.y = 0; foe.doc.disposition = 0;
+    assert.equal(boardSkillBenefits(f.doc).avoid, -2, 'Configured enemy phases override neutral disposition');
+  },
+  'Focus independently counts each combatant allies within two Manhattan tiles, excluding self, enemies, carried and defeated units': () => {
+    const f = fixture(), foe = f.addUnit('foe', 500, 0, 'Enemy');
+    arm(f.actor, 'bow'); arm(foe.actor, 'bow');
+    seedSkill(f.actor, 'focus'); seedSkill(foe.actor, 'focus');
+    let forecast = liveForecast(f.token, foe.token);
+    assert.equal(forecast.attacker.mods.hit, 2); assert.equal(forecast.defender.mods.hit, 2);
+    const ally = f.addUnit('ally', 100, 100);
+    forecast = liveForecast(f.token, foe.token);
+    assert.equal(forecast.attacker.mods.hit, 0); assert.equal(forecast.defender.mods.hit, 2);
+    ally.doc.x = 200;
+    assert.equal(liveForecast(f.token, foe.token).attacker.mods.hit, 2);
+    const enemyAlly = f.addUnit('enemy-ally', 600, 0, 'Enemy');
+    assert.equal(liveForecast(f.token, foe.token).defender.mods.hit, 0);
+    enemyAlly.actor.system.resources.hp.value = 0;
+    assert.equal(liveForecast(f.token, foe.token).defender.mods.hit, 2);
+    ally.doc.x = 100; ally.doc.flags[SYSTEM] = { rescue: { carriedBy: f.doc.id } };
+    assert.equal(liveForecast(f.token, foe.token).attacker.mods.hit, 2);
+  },
+  'Magic Seal disables only Anima, Light, Dark and Staff at ten spaces, includes its user, and prevents staff spending': async () => {
+    const f = await staffFixture([]), foe = f.addUnit('foe', 100, 0, 'Enemy');
+    const provider = f.addUnit('seal', 1000, 0, 'Enemy');
+    seedSkill(provider.actor, 'gm.magic-seal');
+    arm(foe.actor, 'staff');
+    const ally = f.addUnit('ally', 0, 100);
+    await assert.rejects(resolveAuthoritativeStaffEffect(f.token, ally.token, 'heal', f.gm), /Magic Seal/);
+    assert.deepEqual(f.entry.flags, {});
+    assert.equal(f.actor.system.charge, 5);
+    for (const group of ['anima', 'light', 'dark', 'staff']) {
+      arm(f.actor, group);
+      const forecast = liveForecast(f.token, foe.token);
+      assert.equal(forecast.attacker.canAct, false, group);
+      assert.equal(forecast.defender.canAct, false, `${group}: staff counters are sealed too`);
+    }
+    for (const group of ['sword', 'curse', 'shiftingStone']) {
+      arm(f.actor, group);
+      assert.equal(liveForecast(f.token, foe.token).attacker.canAct, true, group);
+    }
+    arm(provider.actor, 'anima');
+    assert.equal(boardSkillBenefits(provider.doc).magicSealed, true);
+    arm(f.actor, 'anima'); provider.doc.x = 1100;
+    assert.equal(liveForecast(f.token, foe.token).attacker.canAct, true);
+    provider.doc.x = 1000; provider.actor.system.resources.hp.value = 0;
+    assert.equal(liveForecast(f.token, foe.token).attacker.canAct, true);
+    provider.actor.system.resources.hp.value = 15; provider.doc.flags[SYSTEM] = { rescue: { carriedBy: foe.doc.id } };
+    assert.equal(liveForecast(f.token, foe.token).attacker.canAct, true);
+  },
+  'Vengeful Cry tracks both opponents per token and resets on map start, not phase changes or forecasts': async () => {
+    const f = fixture(), foe = f.addUnit('foe', 100, 0, 'Enemy');
+    arm(f.actor); arm(foe.actor);
+    seedSkill(f.actor, 'vengeful-cry'); seedSkill(foe.actor, 'vengeful-cry');
+    assert.equal(liveForecast(f.token, foe.token).attacker.mods.hit, 0);
+    assert.equal(liveForecast(f.token, foe.token).defender.mods.hit, 0);
+    assert.equal(f.scene.flags[SYSTEM]?.combatHistory, undefined);
+    await recordCombatHistory(f.doc, foe.doc);
+    f.phases.round = 2;
+    const repeat = liveForecast(f.token, foe.token);
+    assert.equal(repeat.attacker.mods.hit, 2); assert.equal(repeat.attacker.mods.stats.atk, 2);
+    assert.equal(repeat.defender.mods.hit, 2); assert.equal(repeat.defender.mods.stats.atk, 2);
+    const replacement = f.addUnit('replacement', 200, 0, 'Enemy');
+    replacement.actor = foe.actor; replacement.doc.actor = foe.actor;
+    assert.equal(liveForecast(f.token, replacement.token).attacker.mods.hit, 0, 'Different token of the same Actor is a different opponent');
+    await resetMapCharge(f.combat);
+    assert.equal(liveForecast(f.token, foe.token).attacker.mods.hit, 0);
+    assert.equal(liveForecast(f.token, foe.token).defender.mods.hit, 0);
+  },
+  'Keen Vision prepares native four-space sight and detection, preserves GM settings, and refreshes reversibly on skill changes': async () => {
+    const f = fixture();
+    seedSkill(f.actor, 'keen-vision');
+    const previous = { tokenDocument: globalThis.TokenDocument, foundry: globalThis.foundry };
+    globalThis.TokenDocument = class {
+      constructor() {
+        Object.assign(this, { actor: f.actor, actorId: f.actor.id, parent: f.scene, flags: {},
+          _source: { sight: { enabled: false, range: 0, visionMode: 'basic' } } });
+        this.prepareData();
+      }
+      prepareData() { this.sight = structuredClone(this._source.sight); this._prepareDetectionModes(); }
+      _prepareDetectionModes() { this.detectionModes = { basicSight: { enabled: this.sight.enabled, range: this.sight.range } }; }
+    };
+    try {
+      const { default: HolToken, registerKeenVision } = await import('../modules/documents/holToken.ts');
+      const token = new HolToken();
+      assert.deepEqual(token.sight, { enabled: true, range: 20, visionMode: 'basic' });
+      assert.equal(token.detectionModes.basicSight.range, 20);
+      assert.deepEqual(token._source.sight, { enabled: false, range: 0, visionMode: 'basic' });
+      token._source.sight = { enabled: true, range: 50, visionMode: 'darkvision' };
+      token.prepareData();
+      assert.deepEqual(token.sight, token._source.sight);
+      token._source.sight = { enabled: false, range: 0, visionMode: 'basic' };
+      let initialized = 0, refreshed = 0;
+      canvas.tokens.placeables = [{ document: token, actor: f.actor, initializeVisionSource() { initialized++; } }];
+      canvas.perception = { update() { refreshed++; } };
+      registerKeenVision();
+      f.actor.system.skills = [];
+      f.call('updateActor', f.actor);
+      assert.deepEqual(token.sight, token._source.sight);
+      assert.equal(token.detectionModes.basicSight.enabled, false);
+      seedSkill(f.actor, 'keen-vision');
+      f.call('updateItem', { actor: f.actor });
+      assert.equal(token.sight.range, 20);
+      assert.equal(initialized, 2); assert.equal(refreshed, 2);
+      f.actor.system.resources.hp.value = 0; f.call('updateActor', f.actor);
+      assert.equal(token.sight.enabled, false);
+      f.actor.system.resources.hp.value = 15; token.flags[SYSTEM] = { rescue: { carriedBy: 'carrier' } };
+      token.prepareData();
+      assert.equal(token.sight.enabled, false);
+      token.flags = {}; f.scene.grid.distance = 10; token.prepareData();
+      assert.equal(token.sight.range, 40);
+    } finally { globalThis.TokenDocument = previous.tokenDocument; globalThis.foundry = previous.foundry; }
+  },
+  'Warp teleports an adjacent spent ally through GM authority without spending either movement budget': async () => {
+    const f = await staffFixture(['warp', 'physic']);
+    f.doc.x = 1000; f.doc.y = 1000;
+    f.scene.dimensions = { sceneX: 0, sceneY: 0, sceneWidth: 3000, sceneHeight: 3000 };
+    const ally = f.addUnit('ally', 1100, 1000);
+    ally.actor.system.resources.hp.value = 3;
+    ally.doc.object = { checkCollision() { throw new Error('Teleportation must not check intervening walls.'); } };
+    f.doc.flags[SYSTEM] = { movement: { encounterId: f.combat.id, round: 1, type: 'Player', used: 2, canterUsed: 0 } };
+    ally.doc.flags[SYSTEM] = { movement: { encounterId: f.combat.id, round: 1, type: 'Player', used: 6, canterUsed: 0 } };
+    ally.entry.flags[SYSTEM] = { wholeAction: { round: 1, type: 'Player' } };
+    const original = structuredClone([f.doc.flags, ally.doc.flags, ally.entry.flags]);
+    equipSkill(f.actor, 'multitask', 'strategy', ['combatArt']);
+    f.tile('forest', 1600, 1100);
+    const destination = { x: 1600, y: 1100 };
+    assert.ok(staffDestinations(f.token, ally.token, 'warp').some(point => point.x === destination.x && point.y === destination.y));
+    assert.ok(!staffDestinations(f.token, ally.token, 'warp').some(point => point.x === 1800 && point.y === 1000));
+    ally.doc.x = 1200;
+    await assert.rejects(resolveAuthoritativeStaffEffect(f.token, ally.token, 'warp', f.gm,
+      undefined, undefined, destination), /range 1-1/);
+    ally.doc.x = 1100;
+    game.user = f.player; f.gm.isSelf = false; f.player.targets.add(ally.token);
+    await requestStaffEffect(f.token, ally.token, 'warp', undefined, 'multitask', destination);
+    const message = f.messages.at(-1);
+    assert.deepEqual(message.flags[SYSTEM].staffRequest.destination, destination);
+    assert.equal(ally.doc.x, 1100);
+    game.user = f.gm; f.gm.isSelf = true;
+    f.call('createChatMessage', message, {}, f.player.id);
+    assert.equal(await message.completed, 'deleted');
+    assert.deepEqual({ x: ally.doc.x, y: ally.doc.y }, destination);
+    assert.deepEqual([f.doc.flags, ally.doc.flags, ally.entry.flags], original);
+    assert.deepEqual({ x: f.doc.x, y: f.doc.y }, { x: 1000, y: 1000 });
+    assert.equal(ally.actor.system.terrain, 'forest');
+    assert.equal(ally.actor.system.resources.hp.value, 8);
+    assert.equal(f.actor.system.charge, 4);
+    assert.equal(f.entry.flags[SYSTEM].wholeAction.round, 1);
+    assert.equal(isCarried(ally.doc), false);
+  },
+  'Rescue staff validates range and current legal landing spaces before spending actions': async () => {
+    const f = await staffFixture(['rescue']);
+    const ally = f.addUnit('ally', 700);
+    f.scene.dimensions = { sceneX: 0, sceneY: 0, sceneWidth: 1000, sceneHeight: 1000 };
+    const destination = { x: 0, y: 100 };
+    const use = point => resolveAuthoritativeStaffEffect(f.token, ally.token, 'rescue', f.gm, undefined, undefined, point);
+    assert.deepEqual(staffEffects(f.staff).map(effect => [effect.key, effect.range]), [['heal', 1], ['rescue', 7]]);
+    for (const point of [undefined, { x: 0, y: -100 }, { x: 0, y: 50 }, { x: 200, y: 0 }, { x: NaN, y: 100 }]) {
+      await assert.rejects(use(point), /destination/);
+    }
+    const blocker = f.addUnit('blocker', 0, 100);
+    await assert.rejects(use(destination), /destination/);
+    blocker.doc.x = 100; blocker.doc.y = 100;
+    f.tile('wall', 0, 100);
+    await assert.rejects(use(destination), /destination/);
+    f.scene.tiles = [];
+    ally.doc.x = 800;
+    await assert.rejects(use(destination), /range 1-7/);
+    ally.doc.x = 700;
+    f.phases.assignments[ally.entry.id] = 'Enemy';
+    await assert.rejects(use(destination), /Target an ally/);
+    f.phases.assignments[ally.entry.id] = 'Player';
+    assert.deepEqual(f.entry.flags, {});
+    assert.equal(f.actor.system.charge, 5);
+    await use(destination);
+    assert.deepEqual({ x: ally.doc.x, y: ally.doc.y }, destination);
+    assert.equal(f.entry.flags[SYSTEM].wholeAction.round, 1);
+    assert.equal(f.actor.system.charge, 6);
+    assert.deepEqual(ally.entry.flags, {});
+    assert.equal(isCarried(ally.doc), false);
+  },
+  'Staff teleport dialog cancellation spends nothing and sends the selected destination only on confirmation': async () => {
+    const f = await staffFixture(['rescue']);
+    const ally = f.addUnit('ally', 500);
+    const previous = globalThis.foundry;
+    try {
+      let answers = ['rescue', null];
+      globalThis.foundry = { applications: { api: { DialogV2: { prompt: async () => answers.shift() } } } };
+      assert.equal(await promptStaffEffect(f.token, ally.token), false);
+      assert.deepEqual(f.messages, []);
+      assert.equal(f.actor.system.charge, 5);
+      assert.deepEqual(f.entry.flags, {});
+      const expected = staffDestinations(f.token, ally.token, 'rescue')[0];
+      answers = ['rescue', '0'];
+      await promptStaffEffect(f.token, ally.token);
+      const message = f.messages.at(-1);
+      assert.deepEqual(message.flags[SYSTEM].staffRequest.destination, expected);
+      assert.equal(await message.completed, 'deleted');
+      assert.deepEqual({ x: ally.doc.x, y: ally.doc.y }, expected);
+    } finally { globalThis.foundry = previous; }
+  },
+  'Harmful and Sacrificial apply once after staff effects, preserve healing, and floor HP at zero': async () => {
+    const f = await staffFixture(['harmful', 'sacrificial']);
+    const ally = f.addUnit('ally', 100);
+    ally.actor.system.resources.hp.value = 2;
+    f.actor.system.resources.hp.value = 10;
+    equipSkill(f.actor, 'live-to-serve');
+    equipSkill(f.actor, 'heavenly-light', 'technique', ['combatArt']);
+    const nearby = f.addUnit('nearby', 200), distant = f.addUnit('distant', 1000);
+    nearby.actor.system.resources.hp.value = 1; distant.actor.system.resources.hp.value = 1;
+    await resolveAuthoritativeStaffEffect(f.token, ally.token, 'heal', f.gm, 'heavenly-light');
+    assert.equal(ally.actor.system.resources.hp.value, 5);
+    assert.equal(f.actor.system.resources.hp.value, 10);
+    assert.equal(nearby.actor.system.resources.hp.value, 11);
+    assert.equal(distant.actor.system.resources.hp.value, 11);
+    assert.match(f.messages.at(-1).content, /Harmful: target loses 5 HP/);
+    assert.match(f.messages.at(-1).content, /Sacrificial: user loses 5 HP/);
+    f.phases.round++; f.activate(f.token);
+    f.staff.system.refines = [{ id: 'refine.harmful' }, { id: 'refine.restore' }];
+    ally.actor.system.resources.hp.value = 3;
+    await resolveAuthoritativeStaffEffect(f.token, ally.token, 'restore', f.gm);
+    assert.equal(ally.actor.system.resources.hp.value, 0);
+    assert.equal(f.actor.system.resources.hp.value, 10);
+    f.phases.round++; f.activate(f.token);
+    f.staff.system.refines = [{ id: 'refine.sacrificial' }, { id: 'refine.rescue' }];
+    ally.actor.system.resources.hp.value = 15;
+    f.actor.system.resources.hp.value = 3;
+    await resolveAuthoritativeStaffEffect(f.token, ally.token, 'rescue', f.gm, undefined, undefined, { x: 0, y: 100 });
+    assert.equal(f.actor.system.resources.hp.value, 0);
+    assert.equal(ally.actor.system.resources.hp.value, 15);
+  },
+  'Harmful staff loss applies even on a missed status Effect without triggering an extra accuracy roll': async () => {
+    const f = await staffFixture(['harmful', 'silence']);
+    const enemy = f.addUnit('enemy', 200, 0, 'Enemy');
+    const previous = { roll: globalThis.Roll, config: globalThis.CONFIG };
+    let rolls = 0;
+    globalThis.CONFIG = { sounds: { dice: 'dice' } };
+    globalThis.Roll = class {
+      constructor(formula) { this.count = Number.parseInt(formula, 10); }
+      async evaluate() { rolls++; this.dice = [{ results: Array.from({ length: this.count }, () => ({ result: 1 })) }]; return this; }
+    };
+    try {
+      await resolveAuthoritativeStaffEffect(f.token, enemy.token, 'silenced', f.gm);
+      assert.equal(enemy.actor.system.resources.hp.value, 10);
+      assert.deepEqual(enemy.actor.effects, []);
+      assert.match(f.messages.at(-1).content, /miss; Harmful/);
+      assert.equal(rolls, 1);
+      assert.equal(f.actor.system.resources.hp.value, 15);
+    } finally { globalThis.Roll = previous.roll; globalThis.CONFIG = previous.config; }
+  },
   'Tiles override Regions in sort order, support rotation, and restore Plain instead of manual terrain': async () => {
     const f = fixture();
     f.scene.regions.push({ sort: 0, flags: { [SYSTEM]: { terrain: 'water' } }, object: { testPoint: () => true } });
@@ -333,6 +1121,32 @@ const tests = {
     f.call('deleteTile', { parent: f.scene });
     await syncSceneTerrain();
     assert.equal(f.actor.system.terrain, 'plain');
+  },
+  'Terrain statuses affect deferred-KO units at zero HP but not defeated units': async () => {
+    const f = fixture();
+    f.actor.system.resources.hp.value = 0;
+    f.tile('pitfall', 0);
+    await syncTokenTerrain(f.doc);
+    assert.equal(f.actor.effects.length, 0);
+    f.actor.flags[SYSTEM] = { deferredKO: true };
+    await syncTokenTerrain(f.doc);
+    assert.equal(f.actor.effects[0].flags[SYSTEM].status.key, 'shocked');
+    assert.equal(f.actor.system.resources.hp.value, 0);
+  },
+  'Deferred-KO units can move and block enemies but still fail HP thresholds': () => {
+    const f = fixture();
+    f.actor.system.resources.hp.value = 0;
+    assert.match(movementState(f.token).reason, /defeated/);
+    f.actor.flags[SYSTEM] = { deferredKO: true };
+    assert.equal(movementState(f.token).reason, '');
+    const foe = f.addUnit('foe', 200, 0, 'Enemy');
+    foe.actor.system.resources.hp.value = 0;
+    foe.actor.flags[SYSTEM] = { deferredKO: true };
+    assert.throws(() => movementCost(f.doc, f.path([0], [300])), /opposing unit/);
+    foe.doc.x = 100;
+    foe.doc.y = 100;
+    seedSkill(foe.actor, 'obstruct');
+    assert.equal(movementCost(f.doc, f.path([0], [300])), 3);
   },
   'Outside combat movement is free but crossing impassable terrain is still rejected': async () => {
     const f = fixture();
@@ -544,7 +1358,7 @@ const tests = {
       f.combat.flags[SYSTEM].phases.round], ['Enemy', 0, 2]);
   },
   'Action movement skills move the right tokens, spend one action, and preserve both movement budgets': async () => {
-    const cases = { shove: [500, 700], smite: [500, 800], 'draw-back': [400, 500],
+    const cases = { shove: [500, 700], smite: [500, 800], 'draw-back': [400, 500], swap: [600, 500],
       pivot: [700, 600], reposition: [500, 400] };
     for (const [key, expected] of Object.entries(cases)) {
       const f = fixture();
@@ -619,6 +1433,7 @@ const tests = {
     f.tile('water', 600, 500);
     await assert.rejects(resolveMovementSkill(f.token, postRequest(f.doc, 'lunge'), f.gm), /terrain/);
     assert.deepEqual([f.doc.x, foe.doc.x], [500, 700]);
+    f.actor.system.movementType = 'flier';
     foe.actor.system.movementType = 'flier';
     await resolveMovementSkill(f.token, postRequest(f.doc, 'lunge'), f.gm);
     assert.deepEqual([f.doc.x, foe.doc.x], [600, 500]);

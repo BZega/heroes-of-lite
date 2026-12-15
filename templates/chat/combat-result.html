@@ -27,7 +27,7 @@
                 {{#each this.reflexes}}<small class="strike-arts">{{this}}</small>{{/each}}
             </span>
             {{#if this.combatEnded}}
-            <span class="strike-result">Combat ends; opponent's weapon unequipped.</span>
+            <span class="strike-result">{{#if this.markerSpent}}HP marker spent; HP refilled and statuses cleared. Combat ends.{{else}}Combat ends; opponent's weapon unequipped.{{/if}}</span>
             {{else}}
             <span class="strike-roll">
                 {{#if this.automatic}}Automatic hit &amp; critical{{else}}
@@ -38,6 +38,7 @@
                 {{#if this.hit}}{{#if this.crit}}CRIT {{/if}}{{this.damage}} dmg{{else}}Miss{{/if}}
                 {{#if this.healed}}<small class="strike-arts">HP change: {{this.healed}}</small>{{/if}}
                 {{#if this.reflected}}<small class="strike-arts">Reflected: {{this.reflected}} damage</small>{{/if}}
+                {{#if this.backfire}}<small class="strike-arts">Hexed backfire: user takes {{this.backfire}} damage instead.</small>{{/if}}
             </span>
             {{/if}}
         </li>

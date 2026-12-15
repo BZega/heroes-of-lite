@@ -5,6 +5,9 @@ import { isStabilizing, knockoutState, knockoutUpdate } from '../optionalRules.t
 import { choosePerformStats, readPerformStats } from '../perform.ts';
 import { slugForSkill } from '../skills.ts';
 import { combatArtCost } from '../combat/techniques.ts';
+import { readMapObject } from '../mapObjects/state.ts';
+import { readDeferredKOState, reviewForACause } from '../personalSkills.ts';
+import { divisionHealingBlocked } from '../combat/bosses.ts';
 
 export function pointUpdate(
   system: Record<string, any>, changes: Record<string, any>
@@ -47,16 +50,27 @@ export function pointUpdate(
  */
 export default class HeroesOfLiteActor extends Actor {
   override async _preUpdate(changes: Record<string, any>, options: Record<string, unknown>, user: GameUser): Promise<boolean | void> {
+    if (this.type === 'mapObject') {
+      if (!user.isGM) {
+        ui.notifications.error('Only the GM may configure map objects.');
+        return false;
+      }
+      const current = readMapObject(this);
+      const next = readMapObject({ type: this.type, system: foundry.utils.mergeObject(this.system.toObject(),
+        foundry.utils.expandObject(changes).system ?? {}) });
+      if (this.token && next.kind !== current.kind) throw new Error('Create a new map object to change its type after placement.');
+      if (current.resources.hp.value === 0 && next.wallIds !== current.wallIds) throw new Error('Repair the object before changing its linked walls.');
+    }
     if (this.type === 'unit') {
       const read = (path: string): unknown => Object.hasOwn(changes, path) ? changes[path]
         : path.split('.').reduce<unknown>((object, key) =>
           object && typeof object === 'object' ? (object as Record<string, unknown>)[key] : undefined, changes);
       const permissions = read(`flags.${SYSTEM_ID}.creationPermissions`);
       if (!user.isGM && (read('flags') === null || read(`flags.${SYSTEM_ID}`) === null
-        || read(`flags.-=${SYSTEM_ID}`) !== undefined || ['refineRewards', 'commerceReceipts'].some(key =>
+        || read(`flags.-=${SYSTEM_ID}`) !== undefined || ['refineRewards', 'commerceReceipts', 'boss', 'divisionCopy', 'divisionGroup', 'divisionPending', 'deferredKO', 'huntersGrasp'].some(key =>
           read(`flags.${SYSTEM_ID}.${key}`) !== undefined || read(`flags.${SYSTEM_ID}.-=${key}`) !== undefined
           || Object.keys(changes).some(path => path.startsWith(`flags.${SYSTEM_ID}.${key}.`))))) {
-        ui.notifications.error('Only the GM may record or reset shop and level-up refinement receipts.');
+        ui.notifications.error('Only the GM may change protected system state.');
         return false;
       }
       const slots = read('system.skills') ?? (read(`flags.${SYSTEM_ID}.performStats`) !== undefined ? this.system.skills : undefined);
@@ -103,12 +117,42 @@ export default class HeroesOfLiteActor extends Actor {
       }
       const hp = read('system.resources.hp.value');
       if (typeof hp === 'number') {
+        const boss = this.flags?.[SYSTEM_ID]?.boss as Record<string, unknown> | undefined;
+        const oldMarkers = boss?.markers;
+        const bossChanges = read(`flags.${SYSTEM_ID}.boss`) as { markers?: unknown } | undefined;
+        const nextMarkers = read(`flags.${SYSTEM_ID}.boss.markers`) ?? bossChanges?.markers;
+        const markerResetCandidate = options.holMarkerReset === true && user.isGM && game.user?.isGM
+          && Number.isInteger(oldMarkers) && Number(oldMarkers) > 0
+          && Number.isInteger(nextMarkers) && nextMarkers === Number(oldMarkers) - 1;
+        const markerReset = !!markerResetCandidate && hp === buildUnitProfile(this.clone({
+          flags: { [SYSTEM_ID]: { boss: { ...boss, markers: nextMarkers } } }
+        }, { keepId: true })).totals.hp;
+        if (!markerReset && hp > Number(this.system.resources.hp.value) && divisionHealingBlocked(this)) {
+          throw new Error('Divide prevents healing while a copy remains on the battlefield.');
+        }
         const state = knockoutState(this);
-        if (hp > 0 && state && !isStabilizing(this)) {
+        if (!markerReset && hp > 0 && state && !this.flags?.[SYSTEM_ID]?.deferredKO && !isStabilizing(this)) {
           ui.notifications.warn(state.removed ? 'This unit has been removed from the party.' : 'Stabilize the unit before restoring HP.');
           return false;
         }
-        const next = knockoutUpdate(this, hp);
+        const reviewed = user.isGM && options.holForACauseReviewed === true;
+        const proposed = read(`flags.${SYSTEM_ID}.deferredKO`);
+        if (reviewed && proposed != null && !readDeferredKOState(proposed)) {
+          throw new Error('Invalid deferred KO state.');
+        }
+        let deferred = reviewed && !!readDeferredKOState(proposed);
+        if (!reviewed && hp <= 0 && Number(this.system.resources.hp.value) > 0) {
+          const clock = await reviewForACause(this);
+          if (clock) {
+            deferred = true;
+            foundry.utils.setProperty(changes, `flags.${SYSTEM_ID}.deferredKO`, clock);
+          }
+        }
+        if (hp > 0 && (this.flags?.[SYSTEM_ID]?.deferredKO || deferred) && !(reviewed && deferred)) {
+          foundry.utils.setProperty(changes, `flags.${SYSTEM_ID}.deferredKO`, null);
+          deferred = false;
+        }
+        const next = deferred ? null : knockoutUpdate(this, hp);
         if (next) foundry.utils.setProperty(changes, `flags.${SYSTEM_ID}.knockout`, next);
       }
       const result = pointUpdate(this.system, changes);

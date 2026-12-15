@@ -27,7 +27,8 @@
 
   "documentTypes": {
     "Actor": {
-      "unit": {}
+      "unit": {},
+      "mapObject": {}
     },
     "Item": {
       "weapon": {},
@@ -55,25 +56,8 @@
       "ownership": { "PLAYER": "OBSERVER", "ASSISTANT": "OWNER" }
     },
     {
-      "name": "hol-statuses",
-      "label": "Statuses",
-      "banner": "icons/magic/symbols/chevron-elipse-circle-blue.webp",
-      "path": "packs/hol-statuses",
-      "type": "Item",
-      "ownership": { "PLAYER": "OBSERVER", "ASSISTANT": "OWNER" }
-    },
-
-    {
-      "name": "hol-terrain",
-      "label": "Terrain",
-      "banner": "icons/weapons/bows/bow-ornamental-carved-brown.webp",
-      "path": "packs/hol-terrain",
-      "type": "Item",
-      "ownership": { "PLAYER": "OBSERVER", "ASSISTANT": "OWNER" }
-    },
-    {
       "name": "hol-player-refines",
-      "label": "Player Refines",
+      "label": "Refines",
       "banner": "icons/commodities/gems/gem-cluster-blue-white.webp",
       "path": "packs/hol-player-refines",
       "type": "Item",
@@ -117,7 +101,7 @@
       "name": "Heroes of Lite",
       "sorting": "a",
       "color": "#315a62",
-      "packs": ["hol-templates-actors", "hol-weapons", "hol-skills", "hol-gm-skills", "hol-consumables", "hol-player-refines", "hol-gm-refines", "hol-statuses", "hol-terrain"]
+      "packs": ["hol-templates-actors", "hol-weapons", "hol-skills", "hol-gm-skills", "hol-consumables", "hol-player-refines", "hol-gm-refines"]
     }
   ],
   "readme": "README.md",

@@ -4,6 +4,7 @@
             <img class="forecast-portrait" src="{{attacker.img}}" alt="{{attacker.name}}" />
             <div class="forecast-name">{{attacker.name}}</div>
             <div class="forecast-weapon">{{attacker.weapon}}</div>
+            <small>{{attacker.terrain}}{{#if attacker.barrier}} &middot; Intact barrier{{/if}}{{#if attacker.markers}} &middot; {{attacker.markers}} extra HP bars{{/if}}</small>
             <div class="forecast-hp">
                 <div class="forecast-hp-bar"><div class="forecast-hp-fill" style="width: {{attacker.hpPercent}}%"></div></div>
                 <span>{{attacker.hp}} / {{attacker.maxHp}}</span>
@@ -40,6 +41,8 @@
         <div class="forecast-middle">
             <div class="forecast-vs">VS</div>
             <div class="forecast-distance">{{distance}} tile{{#unless (eq distance 1)}}s{{/unless}}</div>
+            <small>Target square {{targetedSquare}}</small>
+            {{#if siegeName}}<small>{{siegeName}} &middot; Ammo: {{siegeAmmo}}</small>{{/if}}
             <ol class="forecast-order">
                 {{#each order}}
                 <li class="order-{{this.side}}">{{this.label}}</li>
@@ -50,6 +53,7 @@
             <img class="forecast-portrait" src="{{defender.img}}" alt="{{defender.name}}" />
             <div class="forecast-name">{{defender.name}}</div>
             <div class="forecast-weapon">{{defender.weapon}}</div>
+            <small>{{defender.terrain}}{{#if defender.barrier}} &middot; Intact barrier{{/if}}{{#if defender.markers}} &middot; {{defender.markers}} extra HP bars{{/if}}</small>
             <div class="forecast-hp">
                 <div class="forecast-hp-bar"><div class="forecast-hp-fill" style="width: {{defender.hpPercent}}%"></div></div>
                 <span>{{defender.hp}} / {{defender.maxHp}}</span>

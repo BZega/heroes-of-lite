@@ -80,11 +80,21 @@ const legacySkill = new MockItem({
   name: 'Distant Counter', type: 'skill', flags: { [system]: { sourceId: 'skill.gm.distant-counter' } }, system: {}
 });
 const customRefine = new MockItem({ name: 'Custom GM', type: 'refine', flags: {}, system: { category: 'gmOnly' } });
+const playerRefines = packs.get(`${system}.hol-player-refines`);
+for (const [id, name] of [['old-gm', 'Gm Only'], ['custom-gm', 'GM Only']]) {
+  const folder = { id, name, toObject: () => ({ folder: null }), async delete() {
+    assert.equal(playerRefines.locked, false);
+    playerRefines.folders.splice(playerRefines.folders.indexOf(this), 1);
+  } };
+  playerRefines.folders.push(folder);
+}
+legacyHeavy.folder = 'old-gm'; legacyHarmful.folder = 'old-gm'; customRefine.folder = 'custom-gm';
 packs.get(`${system}.hol-player-refines`).documents.push(legacyHarmful, customRefine);
 packs.get(`${system}.hol-gm-refines`).documents.push(gmHarmful);
 packs.get(`${system}.hol-skills`).documents.push(legacySkill);
 globalThis.Item = MockItem;
 globalThis.Actor = MockActor;
+globalThis.TokenDocument = class {};
 globalThis.Hooks = { once(name, fn) { hooks[name] = fn; } };
 globalThis.foundry = {
   applications: {
@@ -94,7 +104,7 @@ globalThis.foundry = {
   abstract: { TypeDataModel: class {} },
   data: { fields: {} },
   documents: { Folder: { async createDocuments(data, { pack }) {
-    const folder = { ...data[0], id: `folder${++nextId}` };
+    const folder = { ...data[0], id: `folder${++nextId}`, toObject: () => structuredClone(data[0]) };
     packs.get(pack).folders.push(folder);
     return [folder];
   } } }
@@ -126,9 +136,14 @@ assert.equal(findSeed('hol-gm-refines', 'refine.harmful').id, gmHarmful.id);
 assert.deepEqual(gmHarmful.flags[system].legacyItemIds, [legacyHarmful.id]);
 assert.deepEqual(gmHarmful.flags.other, { keep: true });
 assert.ok(packs.get(`${system}.hol-player-refines`).documents.includes(customRefine));
+assert.ok(!playerRefines.folders.some(folder => folder.id === 'old-gm'));
+assert.ok(playerRefines.folders.some(folder => folder.id === 'custom-gm'), 'custom content keeps its folder');
 assert.equal(findSeed('hol-skills', 'skill.gm.distant-counter'), undefined);
 assert.equal(findSeed('hol-gm-skills', 'skill.gm.distant-counter').id, legacySkill.id);
 const manifest = JSON.parse(await readFile(new URL('../system.json', import.meta.url), 'utf8'));
+assert.equal(manifest.packs.find(pack => pack.name === 'hol-player-refines').label, 'Refines');
+assert.ok(!manifest.packs.some(pack => ['hol-statuses', 'hol-terrain'].includes(pack.name)));
+assert.ok(!manifest.packFolders.some(folder => folder.packs.some(name => ['hol-statuses', 'hol-terrain'].includes(name))));
 for (const name of ['hol-gm-refines', 'hol-gm-skills']) {
   assert.deepEqual(manifest.packs.find(pack => pack.name === name).ownership, { PLAYER: 'NONE', ASSISTANT: 'OWNER' });
 }

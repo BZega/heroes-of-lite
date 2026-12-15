@@ -9,6 +9,8 @@ import { triangleRelation, EFFECTIVE_TAGS, matchesTurnParity } from '../rules.ts
 import { onAfterCombat, onBeforeCombat, onBeforeStrike, onIncomingDamage } from './skillLifecycle.ts';
 import { availableCombatTechniques, validateTechniqueSelections } from './techniques.ts';
 import { readStrategyParameters, strategyCost } from './strategies.ts';
+import { heritorTriangleAdvantage, personalCombatBonuses, personalStatBonuses } from '../personalSkills.ts';
+import type { DeferredKOState } from '../personalSkills.ts';
 import type {
   AccuracyMode, CombatContext, CombatForecast, CombatLogEntry, CombatResult,
   CombatSide, CombatState, ForecastSide, SkillModifiers,
@@ -75,6 +77,8 @@ const IMMUNITY_TAGS: Record<string, string> = {
 };
 
 interface SideOptions {
+  adjacentAllies?: number;
+  foeCanCounter?: boolean;
   isInitiator: boolean;
   mods: SkillModifiers;
   foeMods: SkillModifiers;
@@ -90,7 +94,8 @@ interface SideOptions {
 
 /** Build one side's attacking profile against the other. */
 function buildSide(profile: UnitProfile, foeProfile: UnitProfile, { isInitiator, mods, foeMods, turn, rescuePenalty, foeRescuePenalty, techniques = [],
-  guaranteed = false, nonlethal = false, advantage = false, disadvantage = false }: SideOptions): ForecastSide {
+  guaranteed = false, nonlethal = false, advantage = false, disadvantage = false,
+  adjacentAllies = 0, foeCanCounter = true }: SideOptions): ForecastSide {
   const weapon = profile.equipped;
   const tags = new Set(weapon?.tags ?? []);
   if (nonlethal) tags.add('limit:noLethal');
@@ -108,8 +113,15 @@ function buildSide(profile: UnitProfile, foeProfile: UnitProfile, { isInitiator,
   };
   const totals = addStats(profile.totals, mods.stats);
   const foeTotals = addStats(foeProfile.totals, foeMods.stats);
+  const personal = personalCombatBonuses(profile, foeProfile, { adjacentAllies, foeCanCounter });
+  const foePersonal = personalCombatBonuses(foeProfile, profile, { adjacentAllies: 0, foeCanCounter: true });
+  totals.atk += personal.attack;
 
   let triangle: TriangleRelation = triangleRelation(weapon?.group ?? '', foeProfile.equipped?.group ?? '', tags);
+  const foeWeak = heritorTriangleAdvantage(foeProfile, tags);
+  if (personal.forceDisadvantage && foeWeak) triangle = 'neutral';
+  else if (personal.forceDisadvantage) triangle = 'disadvantage';
+  else if (foeWeak) triangle = 'advantage';
   // Cancel Affinity switches the triangle off for both combatants (p.33).
   if (mods.cancelTriangle || foeMods.cancelTriangle) triangle = 'neutral';
 
@@ -125,9 +137,10 @@ function buildSide(profile: UnitProfile, foeProfile: UnitProfile, { isInitiator,
   const wrathfulStaff = mods.staffInitiate || (profile.skills?.has('wrathful-staff') ?? false);
   const staffCounter = weapon?.group === 'staff' && !isInitiator && !wrathfulStaff;
   const damageType = staffCounter ? 'physical' : weapon?.damageType ?? 'physical';
-  const might = !armed || staffCounter ? 0 : weapon!.might * multiplier;
+  const might = !armed || staffCounter ? 0 : (weapon!.might + personal.might) * multiplier;
 
-  let power = totals.atk + might + profile.powerBonus;
+  const siege = weapon?.group === 'siege';
+  let power = (siege ? 0 : totals.atk) + might + profile.powerBonus;
   const tri = Math.floor(power / 5);
   if (triangle === 'advantage') power += tri;
   if (triangle === 'disadvantage') power -= tri;
@@ -146,20 +159,22 @@ function buildSide(profile: UnitProfile, foeProfile: UnitProfile, { isInitiator,
   const reduction = foeMods.damageTaken + typedReduction;
   const bonusStats: Partial<Record<CombatTechnique, StatKey>> = { 'dragon-fang': 'atk', 'finesse-blade': 'dex', ignis: 'def', glacies: 'res' };
   const bonus = techniques.reduce((sum, key) => sum + (bonusStats[key] ? Math.floor(totals[bonusStats[key]!] / 2) : 0), 0);
-  const baseDamage = Math.max(1, power - mitigation + mods.bonusDamage + bonus + reduction);
+  const baseDamage = Math.max(1, power - mitigation + mods.bonusDamage + bonus + reduction
+    + personal.damageDealt + foePersonal.damageTaken);
 
-  const hit = profile.derived.hit + mods.hit
+  const hit = profile.derived.hit + mods.hit + personal.hit
     + (triangle === 'advantage' ? 2 : triangle === 'disadvantage' ? -2 : 0);
   const avoid = foeProfile.derived.avoid + foeMods.avoid;
 
   // Triangle Adept converts the triangle into full Advantage / Disadvantage (p.33).
-  const mode = accuracyMode(hit, avoid, {
+  const statusRollLower = foeProfile.skills.has('monstrous') && [...tags].some(tag => tag.startsWith('status:'));
+  const mode = statusRollLower ? 'normal' : accuracyMode(hit, avoid, {
     forceAdvantage: advantage || foeRescuePenalty || (mods.amplifyTriangle && triangle === 'advantage'),
     forceDisadvantage: disadvantage || rescuePenalty || (mods.amplifyTriangle && triangle === 'disadvantage')
   });
 
   // A Killer refine or Wrath lowers the *opponent's* Critical Avoid.
-  const critAvoidTarget = foeProfile.derived.critAvoid
+  const critAvoidTarget = foeProfile.derived.critAvoid + foeMods.avoid
     + (numericTag(tags, 'mod:enemyCritAvoid:') ?? 0)
     + mods.enemyCritAvoid;
   const canCrit = !tags.has('limit:noCrit');
@@ -171,6 +186,11 @@ function buildSide(profile: UnitProfile, foeProfile: UnitProfile, { isInitiator,
   const critNeeded = requiredRoll(hit, critAvoidTarget);
 
   return {
+    forACause: profile.skills.has('for-a-cause'),
+    deferredKO: profile.deferredKO,
+    statusRollLower,
+    damageMultiplier: foeProfile.skills.has('anathema')
+      ? weapon?.group === 'light' ? 2 : weapon?.group === 'anima' || weapon?.group === 'dark' ? 0.5 : 1 : 1,
     armed,
     weaponName: weapon?.name ?? 'Unarmed',
     weaponGroup: weapon?.group ?? '',
@@ -242,7 +262,17 @@ export function buildForecast({ attacker, defender, distance = 1, turn = 1, cont
     const initiator = side === 'attacker';
     const benefits = initiator ? context.attackerPerformance : context.defenderPerformance;
     const foeBenefits = initiator ? context.defenderPerformance : context.attackerPerformance;
+    const foe = initiator ? defender : attacker;
+    const foeMods = initiator ? defenderMods : attackerMods;
+    const foeBoard = initiator ? context.defenderBoard : context.attackerBoard;
+    const foeStaffCounter = foe.equipped?.group === 'staff' && !foeMods.staffInitiate && !foe.skills.has('wrathful-staff');
+    const foeRange = foeStaffCounter ? { min: 1, max: 1 } : foe.equipped?.range;
+    const foeCanCounter = !!foe.equipped && !foe.status.blocksCounter && !foeBoard?.magicSealed
+      && !(foe.status.blocksMagic && foe.equipped.damageType === 'magical')
+      && !!foeRange && (foeMods.counterAtAnyRange || distance >= foeRange.min && distance <= foeRange.max + foeMods.maxRange);
     return {
+      adjacentAllies: (initiator ? context.attackerBoard : context.defenderBoard)?.alliesWithin(1) ?? context.alliesWithin?.(1) ?? 0,
+      foeCanCounter,
       isInitiator: initiator, mods: initiator ? attackerMods : defenderMods,
       foeMods: initiator ? defenderMods : attackerMods, turn,
       rescuePenalty: initiator
@@ -258,6 +288,10 @@ export function buildForecast({ attacker, defender, distance = 1, turn = 1, cont
 
   const a = buildSide(attacker, defender, sideOptions('attacker'));
   const d = buildSide(defender, attacker, sideOptions('defender'));
+  a.barrier = context.attackerBarrier;
+  d.barrier = context.defenderBarrier;
+  a.healingBlocked = context.attackerHealingBlocked;
+  d.healingBlocked = context.defenderHealingBlocked;
   if (attackerMods.criticalOnly && !a.automaticCrit) {
     a.critChance = a.canCrit ? rollChance(Math.max(a.hitNeeded, a.critNeeded), a.mode) : 0;
     a.hitChance = a.critChance;
@@ -266,7 +300,11 @@ export function buildForecast({ attacker, defender, distance = 1, turn = 1, cont
 
   const inAttackerRange = distance >= a.range.min && distance <= a.range.max;
   // Staves cannot initiate combat without Wrathful Staff (rules p.10).
-  a.canAct = a.armed && attacker.currentHP > 0 && defender.currentHP > 0 && inAttackerRange
+  a.canAct = !attacker.mapObject && defender.mapObject !== 'chest'
+    && a.armed && (attacker.currentHP > 0 || !!attacker.deferredKO) && (defender.currentHP > 0 || !!defender.deferredKO) && inAttackerRange
+    && (a.weaponGroup !== 'siege' || !!attacker.usingSiege)
+    && !context.attackerBlocked
+    && !context.attackerBoard?.magicSealed
     && !(attacker.status.blocksMagic && attacker.equipped?.damageType === 'magical')
     && (a.weaponGroup !== 'staff' || a.wrathfulStaff);
 
@@ -274,10 +312,13 @@ export function buildForecast({ attacker, defender, distance = 1, turn = 1, cont
   const defenderInRange = defenderMods.counterAtAnyRange
     || (distance >= d.range.min && distance <= d.range.max);
   d.canAct = d.armed
+    && d.weaponGroup !== 'siege'
+    && !context.defenderBoard?.magicSealed
     && defenderInRange
     && !defender.status.blocksCounter
     && !(defender.status.blocksMagic && defender.equipped?.damageType === 'magical')
-    && defender.currentHP > 0;
+    && (defender.currentHP > 0 || !!defender.deferredKO)
+    && !context.defenderBlocked;
 
   const spdDiff = a.totals.spd - d.totals.spd;
   const followUpBlocked = attackerMods.denyFollowupBoth || defenderMods.denyFollowupBoth;
@@ -285,9 +326,11 @@ export function buildForecast({ attacker, defender, distance = 1, turn = 1, cont
   const attackerFollowUp = a.canAct && !followUpBlocked && !defenderMods.denyFoeFollowup
     && !subdue && !triangleAttack
     && !a.tags.has('limit:noFollowUp')
+    && a.weaponGroup !== 'siege'
     && (spdDiff >= 4 || (attackerMods.guaranteedFollowup && d.canAct));
   const defenderFollowUp = d.canAct && !followUpBlocked && !attackerMods.denyFoeFollowup
     && !d.tags.has('limit:noFollowUp')
+    && d.weaponGroup !== 'siege'
     && (-spdDiff >= 4 || defenderMods.guaranteedFollowup);
 
   // Brave doubles each of the initiator's attacks (rules, Brave refine).
@@ -328,6 +371,7 @@ export function buildForecast({ attacker, defender, distance = 1, turn = 1, cont
   d.attackCount = order.filter(entry => entry.side === 'defender').length;
 
   const forecast: CombatForecast = {
+    markers: { attacker: attacker.markers ?? 0, defender: defender.markers ?? 0 },
     distance,
     turn,
     spdDiff,
@@ -352,9 +396,27 @@ export function buildForecast({ attacker, defender, distance = 1, turn = 1, cont
       if (!selected && !triangleAttack && !context.attackerPerformance && !context.defenderPerformance) continue;
       entry.profile = { ...buildSide(self, foe, {
         ...sideOptions(entry.side, index), techniques: selected?.skills
-      }), canAct: base.canAct };
+      }), canAct: base.canAct, barrier: base.barrier };
     }
   }
+  const liveProfile = (original: UnitProfile, currentHP: number): UnitProfile => {
+    const was = personalStatBonuses(original.skills, original.currentHP, original.totals.hp);
+    const now = personalStatBonuses(original.skills, currentHP, original.totals.hp);
+    return { ...original, currentHP, totals: { ...original.totals,
+      atk: original.totals.atk + now.atk - was.atk,
+      def: original.totals.def + now.def - was.def,
+      res: original.totals.res + now.res - was.res } };
+  };
+  forecast.rebuildStrike = (side, strike, hp) => {
+    const foe = side === 'attacker' ? 'defender' : 'attacker';
+    const selfProfile = liveProfile(side === 'attacker' ? attacker : defender, hp[side]);
+    const foeProfile = liveProfile(side === 'attacker' ? defender : attacker, hp[foe]);
+    const ordinal = order.slice(0, strike).filter(entry => entry.side === side).length;
+    const entry = order[strike]!;
+    return { ...buildSide(selfProfile, foeProfile, { ...sideOptions(side, ordinal),
+      techniques: entry.techniques?.map(option => option.key) }),
+    canAct: forecast[side].canAct, barrier: forecast[side].barrier, healingBlocked: forecast[side].healingBlocked };
+  };
   return forecast;
 }
 
@@ -374,7 +436,7 @@ export function resolveCombat(
 }
 
 export interface ReactionWindow {
-  stage: 'before' | 'accuracy' | 'hit';
+  stage: 'before' | 'accuracy' | 'hit' | 'knockout';
   side: CombatSide;
   target: CombatSide;
   strike: number;
@@ -384,6 +446,7 @@ export interface ReactionWindow {
 }
 
 export interface ReactionOutcome {
+  deferredKO?: DeferredKOState | null;
   redirected?: boolean;
   halve?: boolean;
   reflect?: boolean;
@@ -402,14 +465,18 @@ export function* combatSteps(
   const maxHp: Record<CombatSide, number> = { attacker: state.attacker.maxHp, defender: state.defender.maxHp };
   const log: CombatLogEntry[] = [];
   const chargeSpent = { attacker: 0, defender: 0 };
+  const markersSpent = { attacker: 0, defender: 0 };
+  const deferred = new Set<CombatSide>((['attacker', 'defender'] as CombatSide[]).filter(side => forecast[side].deferredKO));
+  const deferredKO: Partial<Record<CombatSide, DeferredKOState>> = {};
+  const forACauseReviewed: CombatSide[] = [];
   let unequipped: CombatSide | undefined;
 
   for (const [strike, entry] of forecast.order.entries()) {
-    if (hp.attacker <= 0 || hp.defender <= 0) break;
+    if (hp.attacker <= 0 && !deferred.has('attacker') || hp.defender <= 0 && !deferred.has('defender')) break;
 
     const side = entry.side;
     const foe = side === 'attacker' ? 'defender' : 'attacker';
-    const profile = entry.profile ?? forecast[side];
+    const profile = forecast.rebuildStrike?.(side, strike, hp) ?? entry.profile ?? forecast[side];
     const cost = (entry.techniques ?? []).reduce((sum, option) => sum + option.cost, 0);
     chargeSpent[side] += cost;
     const techniques = entry.techniques?.map(option => option.name);
@@ -439,12 +506,20 @@ export function* combatSteps(
     let damage = 0;
     let healed = 0;
     let reflected = 0;
+    let backfire = 0;
+    let markerSpent: CombatSide | undefined;
     const reflexes = [...(beforeReaction?.notes ?? [])];
-    if (hitLanded) {
+    const backfires = profile.tags.has('accuracyCheckBetween:1-6') && total >= 1 && total <= 6;
+    if (hitLanded || backfires) {
       const before = hp[foe];
       damage = onIncomingDamage(profile, forecast[foe], hp[foe], crit, hp[side], maxHp[side]);
+      if (backfires) {
+        backfire = damage;
+        hp[side] = Math.max(0, hp[side] - damage);
+        damage = 0;
+      }
       if (beforeReaction?.halve) damage = Math.floor(damage / 2);
-      const reaction = yield { stage: 'hit', side, target: foe, strike, damage,
+      const reaction = backfires ? undefined : yield { stage: 'hit', side, target: foe, strike, damage,
         hp: { ...hp } };
       chargeSpent[foe] += reaction?.chargeSpent ?? 0;
       reflexes.push(...(reaction?.notes ?? []));
@@ -452,16 +527,38 @@ export function* combatSteps(
       hp[foe] = Math.max(0, hp[foe] - damage);
       const taken = reaction?.damageTaken ?? Math.min(before, damage);
 
-      if (profile.lifesteal || profile.techniqueHeals) {
-        const amount = Math.trunc((reaction?.redirected ? taken : damage) * (profile.lifesteal / 100))
+      if (!backfire && (profile.lifesteal || profile.techniqueHeals)) {
+        let amount = Math.trunc((reaction?.redirected ? taken : damage) * (profile.lifesteal / 100))
           + Math.floor(taken / 2) * profile.techniqueHeals * (forecast[foe].mods.reverseLifesteal ? -1 : 1);
+        if (amount > 0 && profile.healingBlocked) amount = 0;
         const after = Math.max(0, Math.min(maxHp[side], hp[side] + amount));
         healed = after - hp[side];
         hp[side] = after;
+        if (after > 0) {
+          deferred.delete(side);
+          delete deferredKO[side];
+        }
       }
-      if (beforeReaction?.reflect) {
+      if (beforeReaction?.reflect && !backfires) {
         reflected = Math.min(before, damage);
         hp[side] = Math.max(0, hp[side] - reflected);
+      }
+      for (const candidate of ['attacker', 'defender'] as CombatSide[]) {
+        if (hp[candidate] <= 0 && (forecast.markers?.[candidate] ?? 0) > markersSpent[candidate]) {
+          markersSpent[candidate] += 1;
+          hp[candidate] = maxHp[candidate];
+          markerSpent ??= candidate;
+        }
+      }
+      if (!markerSpent) for (const candidate of ['attacker', 'defender'] as CombatSide[]) {
+        if (hp[candidate] > 0 || deferred.has(candidate) || !forecast[candidate].forACause) continue;
+        const decision = yield { stage: 'knockout', side, target: candidate, strike, damage, hp: { ...hp } };
+        forACauseReviewed.push(candidate);
+        if (decision?.deferredKO) {
+          deferred.add(candidate);
+          deferredKO[candidate] = decision.deferredKO;
+          reflexes.push('For a Cause: knockout delayed');
+        }
       }
     }
 
@@ -472,7 +569,10 @@ export function* combatSteps(
       roll: value,
       total,
       mode: profile.mode,
-      hit: hitLanded,
+      hit: hitLanded && !backfires,
+      statusHit: !backfire && accuracy.statusHit,
+      ...(backfire ? { backfire } : {}),
+      ...(markerSpent ? { markerSpent, combatEnded: true } : {}),
       crit,
       ...(profile.automaticHit ? { automatic: true } : {}),
       damage,
@@ -480,9 +580,17 @@ export function* combatSteps(
       ...(techniques?.length ? { techniques, chargeSpent: cost, healed } : {}),
       ...(reflexes.length ? { reflexes, reflected } : {})
     });
+    if (markerSpent) break;
   }
 
   const { postCombat, chargeGained } = onAfterCombat(forecast, hp, log);
+  for (const side of ['attacker', 'defender'] as CombatSide[]) {
+    if (!markersSpent[side]) continue;
+    hp[side] = maxHp[side];
+    for (let index = postCombat.length - 1; index >= 0; index--) {
+      if (postCombat[index]!.target === side) postCombat.splice(index, 1);
+    }
+  }
 
   return {
     log,
@@ -490,10 +598,13 @@ export function* combatSteps(
     postCombat,
     chargeGained,
     chargeSpent,
+    markersSpent,
+    deferredKO,
+    forACauseReviewed,
     ...(unequipped ? { unequipped } : {}),
     defeated: {
-      attacker: hp.attacker <= 0,
-      defender: hp.defender <= 0
+      attacker: hp.attacker <= 0 && !deferred.has('attacker'),
+      defender: hp.defender <= 0 && !deferred.has('defender')
     }
   };
 }

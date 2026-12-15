@@ -1,11 +1,11 @@
 import { SYSTEM_ID, WEAPON_GROUP_LABELS, appTemplate } from '../constants.ts';
-import { STARTING_WEAPONS } from '../creation.ts';
+import { escapeHTML, STARTING_WEAPONS } from '../creation.ts';
 import { getDragEventData } from '../helpers.ts';
 import { commerceItem, refineWeapon, resolveRefine, type CommerceItem } from '../refinement.ts';
 import {
-  commerceCatalog, commerceSettings, defaultShopOffers, forgeQuote, pendingRefineRewards,
+  commerceCatalog, commerceSettings, defaultShopOffers, forgeQuote, hasAssignedBarter, pendingRefineRewards,
   playerCommerceCatalog, refineDefinitions, requestCommerce, rewardQuote, saveCommerce, weaponState,
-  type CommerceRequest, type CommerceSettings, type ShopOffer
+  barterPrice, type CommerceRequest, type CommerceSettings, type ShopOffer
 } from '../commerce.ts';
 
 type Mode = 'shop' | 'stock' | 'forge' | 'forge-stock' | 'customize' | 'reward';
@@ -314,8 +314,33 @@ export default class CommerceApp extends foundry.applications.api.HandlebarsAppl
       const settings = this.displayedSettings ?? commerceSettings();
       const offer = settings.offers.find(offer => offer.id === element.dataset.offer);
       if (!offer || !this.actor) throw new Error('Choose an item and character.');
-      await requestCommerce(this.actor, { kind: 'buy', revision: settings.revision, offerId: offer.id, price: Number(offer.price) });
-      ui.notifications.info(`Purchased ${offer.item.name}.`);
+      let barterSacrificeId: string | undefined;
+      if (hasAssignedBarter(this.actor)) {
+        const carried = [...(this.actor.system.inventory.weapons ?? []), ...(this.actor.system.inventory.items ?? [])]
+          .flatMap(id => {
+            const item = this.actor!.items.get(id);
+            return item && ['weapon', 'consumable'].includes(item.type)
+              && this.actor!.system.inventory.equipped !== id ? [item] : [];
+          });
+        if (carried.length) {
+          const selection = await foundry.applications.api.DialogV2.prompt({
+            window: { title: 'Barter' },
+            content: `<p>Buy ${escapeHTML(offer.item.name)} for ${Number(offer.price)}g, or offer a carried unequipped item and pay half price?</p>
+              <select name="sacrifice"><option value="">Pay full price (${Number(offer.price)}g)</option>
+              ${carried.map(item => `<option value="${escapeHTML(item.id)}">Barter ${escapeHTML(item.name)} for ${barterPrice(Number(offer.price))}g</option>`).join('')}</select>`,
+            ok: { label: 'Review Purchase', callback: (_event: Event, button: HTMLButtonElement) =>
+              (button.form?.elements.namedItem('sacrifice') as HTMLSelectElement).value }
+          });
+          if (selection == null) return;
+          if (selection) barterSacrificeId = String(selection);
+        }
+      }
+      const price = barterSacrificeId ? barterPrice(Number(offer.price)) : Number(offer.price);
+      await requestCommerce(this.actor, {
+        kind: 'buy', revision: settings.revision, offerId: offer.id, price,
+        ...(barterSacrificeId ? { barterSacrificeId } : {})
+      });
+      ui.notifications.info(`Purchased ${offer.item.name}${barterSacrificeId ? ' with Barter' : ''}.`);
     });
   }
   static async _onForge(this: CommerceApp): Promise<void> {

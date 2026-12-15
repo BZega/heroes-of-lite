@@ -616,7 +616,7 @@
     "statBonuses": {
       "might": 6
     },
-    "tags": ["accuracyCheckBetween:1-6", "selfDamagerequires:hit"]
+    "tags": ["accuracyCheckBetween:1-6", "selfDamage:accuracy1-6"]
   },
   {
     "id": "refine.heavy",

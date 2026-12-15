@@ -30,6 +30,7 @@ declare global {
     updateSource(changes: Record<string, unknown>, options?: Record<string, unknown>): Record<string, unknown>;
     delete(): Promise<this>;
     toObject(): Record<string, any>;
+    prepareData(): void;
     _preCreate(data: Record<string, any>, options: Record<string, unknown>, user: unknown): Promise<boolean | void>;
     _preUpdate(data: Record<string, any>, options: Record<string, unknown>, user: GameUser): Promise<boolean | void>;
     getFlag(scope: string, key: string): unknown;
@@ -50,6 +51,7 @@ declare global {
   }
 
   class ActiveEffect extends FoundryDocument {
+    readonly parent: Actor | Item | null;
     disabled: boolean;
     origin: string;
     statuses: Set<string>;
@@ -74,6 +76,7 @@ declare global {
     /** Present only on a token's synthetic actor. */
     readonly token: TokenDocument | null;
     readonly prototypeToken: TokenDocument;
+    getTokenDocument(data?: Record<string, unknown>): Promise<TokenDocument>;
     testUserPermission(user: GameUser, permission: string): boolean;
     clone(data?: Record<string, unknown>, options?: { keepId?: boolean }): this;
     getActiveTokens(linked?: boolean, document?: false): Token[];
@@ -98,6 +101,8 @@ declare global {
   }
 
   class TokenDocument extends FoundryDocument {
+    sight: { enabled: boolean; range: number; visionMode: string };
+    protected _prepareDetectionModes(): void;
     readonly actorId: string | null;
     readonly hidden: boolean;
     x: number;
@@ -137,13 +142,26 @@ declare global {
   }
 
   class Scene extends FoundryDocument {
+    readonly walls: EmbeddedCollection<WallDocument>;
     readonly tokens: EmbeddedCollection<TokenDocument>;
     readonly regions: EmbeddedCollection<RegionDocument>;
     readonly tiles: EmbeddedCollection<TileDocument>;
     readonly grid: { size: number; distance: number; type?: number };
     readonly dimensions?: { sceneX: number; sceneY: number; sceneWidth: number; sceneHeight: number };
     createEmbeddedDocuments(name: 'Tile', data: object[]): Promise<TileDocument[]>;
+    createEmbeddedDocuments(name: 'Token', data: object[]): Promise<TokenDocument[]>;
     updateEmbeddedDocuments(name: 'Token', data: object[], operation?: Record<string, unknown>): Promise<TokenDocument[]>;
+  }
+
+  class WallDocument extends FoundryDocument {
+    readonly parent: Scene | null;
+    c: [number, number, number, number];
+    door: number;
+    ds: number;
+    move: number;
+    sight: number;
+    light: number;
+    sound: number;
   }
 
   class RegionDocument extends FoundryDocument {
@@ -196,6 +214,7 @@ declare global {
     readonly round: number;
     readonly combatant: Combatant | null;
     readonly scene: Scene | null;
+    createEmbeddedDocuments(name: 'Combatant', data: object[]): Promise<Combatant[]>;
     endCombat(): Promise<unknown>;
   }
 
@@ -269,6 +288,7 @@ declare global {
   const game: Game;
 
   class Token {
+    initializeVisionSource(options?: { deleted?: boolean }): void;
     readonly id: string;
     readonly name: string;
     readonly document: TokenDocument;
@@ -280,12 +300,14 @@ declare global {
   }
 
   interface Canvas {
+    perception: { update(flags: { refreshVision?: boolean; initializeVision?: boolean }): void };
     grid: { size: number; distance: number } | null;
     tokens: { controlled: Token[]; placeables: Token[] } | null;
     scene: Scene | null;
     stage?: { pivot: Point };
     tiles?: { controlled: { document: TileDocument }[]; activate(): unknown };
     regions?: { controlled: { document: RegionDocument }[] };
+    walls?: { controlled: { document: WallDocument }[] };
   }
 
   const canvas: Canvas | null;

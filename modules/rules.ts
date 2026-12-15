@@ -9,6 +9,9 @@ import { STATUS_DEFS, activeStatusKeys } from './effects/statuses.ts';
 import { skillCapForLevel } from './skills.ts';
 import { weaponRefines } from './refineIndex.ts';
 import { performPenalties } from './perform.ts';
+import { readMapObject } from './mapObjects/state.ts';
+import { personalStatBonuses } from './personalSkills.ts';
+import { bossSkillEnabled, readBossState } from './combat/bosses.ts';
 import type {
   AggregateStatus, DerivedStats, EquippedWeapon, KnownSkill, MovementReport, MovementType,
   StatBlock, StatKey, StatusKey, TerrainEntry, TerrainMoveClass, TerrainMoveResult, TriangleRelation,
@@ -58,6 +61,24 @@ interface MovementContext {
   equipped?: { group?: string } | null;
 }
 
+const PERMANENT_GRANT = /^grant:(hp|atk|spd|dex|def|res|luck|hit|avoid|movement):([+-]?\d+(?:\.\d+)?)$/;
+const profileGrantProfiles = new WeakSet<UnitProfile>();
+
+export function profileIncludesPassiveGrants(profile: UnitProfile): boolean {
+  return profileGrantProfiles.has(profile);
+}
+
+function alwaysOnPassive(skill: Pick<KnownSkill, 'type' | 'tags'>): boolean {
+  return skill.type === 'passive'
+    && !(skill.tags ?? []).some(value => value.startsWith('condition:') || value.startsWith('aura:')
+      || value.startsWith('requires:') || value === 'combatArt');
+}
+
+/** Whether this tag is an unconditional passive grant already included in the unit profile. */
+export function isProfileGrant(skill: Pick<KnownSkill, 'type' | 'tags'>, tag: string): boolean {
+  return alwaysOnPassive(skill) && PERMANENT_GRANT.test(tag);
+}
+
 /** Movement cost for a unit entering one tile of the given terrain. */
 export function terrainMoveCost(terrainKey: string, profile: MovementContext): TerrainMoveResult & { rule: TerrainMoveClass } {
   const terrain = TERRAIN[terrainKey] ?? TERRAIN['']!;
@@ -92,7 +113,7 @@ export function terrainMoveCost(terrainKey: string, profile: MovementContext): T
   if (skills.has('shadow-gambit') && rule !== 'impassable') {
     cost = 1;
     notes.push('Shadow Gambit');
-  } else if (skills.has('coral-cover') && Number.isFinite(cost)) {
+  } else if (skills.has('coral-cover') && Number.isFinite(cost) && cost > 1) {
     // Coral Cover doubles penalties as well as benefits (rules p.38).
     cost *= 2;
     notes.push('Coral Cover');
@@ -103,6 +124,32 @@ export function terrainMoveCost(terrainKey: string, profile: MovementContext): T
     passable: Number.isFinite(cost),
     rule,
     note: notes.join(', ')
+  };
+}
+
+export interface EffectiveTerrainEffects {
+  avoid: number;
+  def: number;
+  hpStart: number;
+  cureStatus: boolean;
+  inflicts?: TerrainEntry['inflicts'];
+}
+
+/** Apply Coral Cover / Shadow Gambit to a terrain tile's non-movement effects. */
+export function terrainEffectsFor(
+  terrainKey: string, skills: ReadonlySet<string>, ignoresTerrain = false
+): EffectiveTerrainEffects {
+  const terrain = TERRAIN[terrainKey] ?? TERRAIN['']!;
+  if (skills.has('shadow-gambit')) {
+    return { avoid: 0, def: 0, hpStart: 0, cureStatus: false };
+  }
+  const scale = skills.has('coral-cover') ? 2 : 1;
+  return {
+    avoid: ignoresTerrain ? 0 : terrain.avoid * scale,
+    def: ignoresTerrain ? 0 : terrain.def * scale,
+    hpStart: terrain.hpStart * scale,
+    cureStatus: !!terrain.cureStatus,
+    ...(terrain.inflicts ? { inflicts: terrain.inflicts } : {})
   };
 }
 
@@ -257,6 +304,8 @@ export function matchesTurnParity(tags: Iterable<string>, turn: number): boolean
 
 export interface BuildProfileOptions {
   rescuing?: boolean;
+  /** Terrain occupied by the unit for targeted combat calculations. */
+  terrainKey?: string;
   /** Resolver for a weapon's refine tags. */
   weaponTags?: (item: Item) => Set<string>;
 }
@@ -264,9 +313,36 @@ export interface BuildProfileOptions {
 /** Compute every derived value for a unit in one place. */
 export function buildUnitProfile(
   actor: Actor,
-  { weaponTags = (): Set<string> => new Set<string>(), rescuing = false }: BuildProfileOptions = {}
+  { weaponTags = (): Set<string> => new Set<string>(), rescuing = false, terrainKey: terrainOverride }: BuildProfileOptions = {}
 ): UnitProfile {
+  if (actor?.type === 'mapObject') {
+    const object = readMapObject(actor);
+    const zero = { hp: 0, atk: 0, spd: 0, dex: 0, def: 0, res: 0, luck: 0 };
+    return {
+      mapObject: object.kind, level: 1, movementType: 'infantry', statuses: new Set(),
+      status: aggregateStatuses(new Set()), terrainKey: 'plain', terrain: TERRAIN.plain!, ignoresTerrain: true,
+      terrainHpStart: 0, isShifter: false, isTransformed: false,
+      totals: { ...zero, hp: object.maxHP },
+      derived: { hit: 0, avoid: 0, critAvoid: 15, crit: 0, power: 0, tri: 0, size: 0, con: 0, aid: 0, move: 0, charge: 0, gauge: 0 },
+      equipped: null, powerBonus: 0, traits: [], skills: new Set(), skillList: [], skillTags: new Set(),
+      currentHP: object.resources.hp.value,
+      nonCombatStats: { strength: 0, intellect: 0, perception: 0, charisma: 0, fate: 0, finesse: 0, acrobatics: 0 },
+      unallocatedPoints: 0, unallocatedCombatPoints: 0, overspentPoints: 0, overspentCombatPoints: 0,
+      caps: { hp: 50, stat: 0 }, skillCap: 0
+    };
+  }
   const system = actor?.system ?? {};
+  const deferredKO = !!actor.flags?.['heroes-of-lite']?.deferredKO;
+  const boss = readBossState(actor);
+  const divisionData = actor?.flags?.['heroes-of-lite']?.divisionCopy;
+  const divisionCopy = divisionData && typeof divisionData === 'object'
+    ? divisionData as { totals?: Partial<StatBlock>; traits?: unknown; move?: unknown } : null;
+  const divisionTotals = divisionCopy?.totals;
+  const divisionSnapshot = !!divisionTotals
+    && (['hp', 'atk', 'spd', 'dex', 'def', 'res', 'luck'] as const)
+      .every(key => Number.isFinite(divisionTotals[key]))
+    && Array.isArray(divisionCopy?.traits) && divisionCopy!.traits.every(trait => typeof trait === 'string')
+    && Number.isFinite(divisionCopy?.move);
   const combatStats = system.stats ?? {};
   const bonusStats = system.bonuses ?? {};
   const tempStats = system.temp ?? {};
@@ -276,7 +352,8 @@ export function buildUnitProfile(
   const level = Math.max(1, toInt(system.level) || 1);
   const movementType: MovementType = system.movementType || 'infantry';
   const sizeCategory: string = system.size || 'medium';
-  const terrainKey = Object.hasOwn(TERRAIN, system.terrain ?? '') ? (system.terrain ?? '') : '';
+  const terrainKey = Object.hasOwn(TERRAIN, terrainOverride ?? system.terrain ?? '')
+    ? (terrainOverride ?? system.terrain ?? '') : '';
 
   const statuses = activeStatusKeys(actor);
   const status = aggregateStatuses(statuses);
@@ -284,10 +361,45 @@ export function buildUnitProfile(
   const injuredMod = status.combatPenalty;
   const perform = performPenalties(actor);
 
-  const sumStat = (key: StatKey, extra = 0): number =>
-    toInt(combatStats[key] ?? STAT_FLOOR[key]) + toInt(bonusStats[key]) + toInt(tempStats[key]) + (perform[key] ?? 0) + extra;
+  const skills = new Set<string>();
+  const skillList: KnownSkill[] = [];
+  for (const skillId of system.skills ?? []) {
+    const skill = skillId ? actor?.items?.get(skillId) : null;
+    if (!skill || !bossSkillEnabled(actor, skill.id)) continue;
+    const key = String(
+      skill.flags?.['heroes-of-lite']?.skillKey
+      ?? skill.flags?.['heroes-of-lite']?.sourceId
+      ?? skill.name.toLowerCase().replace(/\s+/g, '-')
+    ).replace(/^skill\./, '');
+    skills.add(key);
+    skillList.push({
+      key,
+      name: skill.name,
+      type: skill.system?.type ?? 'passive',
+      requiredCharge: Number(skill.system?.requiredCharge) || 0,
+      tags: skill.system?.tags ?? []
+    });
+  }
 
-  const totals: StatBlock = {
+  const permanent = { hp: 0, atk: 0, spd: 0, dex: 0, def: 0, res: 0, luck: 0, hit: 0, avoid: 0, movement: 0 };
+  for (const skill of skillList) {
+    for (const tag of skill.tags ?? []) {
+      if (!isProfileGrant(skill, tag)) continue;
+      const match = PERMANENT_GRANT.exec(tag);
+      if (match) permanent[match[1] as keyof typeof permanent] += Number(match[2]);
+    }
+  }
+
+  const baseHP = toInt(combatStats.hp ?? STAT_FLOOR.hp) + toInt(bonusStats.hp) + toInt(tempStats.hp)
+    + (perform.hp ?? 0) + permanent.hp;
+  const personal = personalStatBonuses(skills, system.resources?.hp?.value ?? baseHP, baseHP);
+  const personalStat = (key: StatKey): number =>
+    key === 'atk' || key === 'def' || key === 'res' ? personal[key] : 0;
+  const sumStat = (key: StatKey, extra = 0): number =>
+    toInt(combatStats[key] ?? STAT_FLOOR[key]) + toInt(bonusStats[key]) + toInt(tempStats[key])
+    + (perform[key] ?? 0) + permanent[key] + personalStat(key) + extra;
+
+  const derivedTotals: StatBlock = {
     hp:   sumStat('hp'),
     atk:  sumStat('atk', injuredMod),
     spd:  sumStat('spd', injuredMod),
@@ -296,16 +408,16 @@ export function buildUnitProfile(
     res:  sumStat('res', injuredMod),
     luck: sumStat('luck')
   };
+  const totals: StatBlock = divisionSnapshot ? { ...divisionTotals as StatBlock } : derivedTotals;
 
   const movement = MOVEMENT_TYPES[movementType] ?? MOVEMENT_TYPES.infantry;
   const sizeNumber = SIZE_NUMBERS[sizeCategory] ?? 2;
   const terrain = TERRAIN[terrainKey] ?? TERRAIN['']!;
-
   // Fliers ignore terrain effects "aside from effects that cause the unit to lose or gain HP".
   const ignoresTerrain = movementType === 'flier';
-  const terrainAvoid = ignoresTerrain ? 0 : terrain.avoid;
-  const terrainDef = ignoresTerrain ? 0 : terrain.def;
-  totals.def += terrainDef;
+  const terrainEffects = terrainEffectsFor(terrainKey, skills, ignoresTerrain);
+  const effectiveTerrain: TerrainEntry = { ...terrain, ...terrainEffects, inflicts: terrainEffects.inflicts };
+  if (!divisionSnapshot) totals.def += terrainEffects.def;
 
   // ---- Equipped weapon ----
   const equippedId = system.inventory?.equipped || '';
@@ -353,8 +465,8 @@ export function buildUnitProfile(
   } : null;
 
   // ---- Derived combat values (rules p.14) ----
-  const hit = Math.floor(totals.dex / 4) + toInt(modifiers.hit) + gaugeBonuses.hit;
-  const avoid = isShocked ? 0 : Math.floor(totals.luck / 4) + 4 + terrainAvoid + toInt(modifiers.avoid) + gaugeBonuses.avoid;
+  const hit = Math.floor(totals.dex / 4) + toInt(modifiers.hit) + permanent.hit + gaugeBonuses.hit;
+  const avoid = isShocked ? 0 : Math.floor(totals.luck / 4) + 4 + terrainEffects.avoid + toInt(modifiers.avoid) + gaugeBonuses.avoid;
   const critAvoid = isShocked ? 15 : avoid + 15;
   const power = totals.atk + might + toInt(modifiers.power);
   const tri = Math.floor(power / 5) + toInt(modifiers.tri);
@@ -373,42 +485,36 @@ export function buildUnitProfile(
     size: effectiveSize,
     con,
     aid,
-    move: isShocked ? 0 : Math.max(0, movement.move + toInt(modifiers.mov) + gaugeBonuses.movement),
+    move: isShocked ? 0 : divisionSnapshot ? Number(divisionCopy!.move)
+      : Math.max(0, movement.move + toInt(modifiers.mov) + permanent.movement + gaugeBonuses.movement),
     charge: toInt(system.charge),
     gauge
   };
 
   // ---- Traits (rules p.14) ----
   const traits = new Set<string>();
-  if (movement.trait) traits.add(movement.trait);
-  if (WEAPON_TRAITS[group]) traits.add(WEAPON_TRAITS[group]!);
-  if (isTransformed && SHIFTER_TRAITS[group]) traits.add(SHIFTER_TRAITS[group]!);
-  for (const entry of String(system.trait ?? '').split(',')) {
-    const trimmed = entry.trim();
-    if (trimmed) traits.add(trimmed);
+  if (divisionSnapshot) {
+    for (const trait of divisionCopy!.traits as string[]) traits.add(trait);
+  } else {
+    if (movement.trait) traits.add(movement.trait);
+    if (WEAPON_TRAITS[group]) traits.add(WEAPON_TRAITS[group]!);
+    if (isTransformed && SHIFTER_TRAITS[group]) traits.add(SHIFTER_TRAITS[group]!);
+    for (const entry of String(system.trait ?? '').split(',')) {
+      const trimmed = entry.trim();
+      if (trimmed) traits.add(trimmed);
+    }
+    for (const skill of skillList) {
+      if (!alwaysOnPassive(skill)) continue;
+      for (const tag of skill.tags ?? []) {
+        if (tag.startsWith('grant:trait:')) {
+          const trait = tag.slice('grant:trait:'.length);
+          traits.add(trait ? `${trait[0]!.toUpperCase()}${trait.slice(1)}` : trait);
+        }
+      }
+    }
   }
 
   // ---- Known skills, keyed by the slug prerequisites reference ----
-  const skills = new Set<string>();
-  const skillList: KnownSkill[] = [];
-  for (const skillId of system.skills ?? []) {
-    const skill = skillId ? actor?.items?.get(skillId) : null;
-    if (!skill) continue;
-    const key = String(
-      skill.flags?.['heroes-of-lite']?.skillKey
-      ?? skill.flags?.['heroes-of-lite']?.sourceId
-      ?? skill.name.toLowerCase().replace(/\s+/g, '-')
-    ).replace(/^skill\./, '');
-    skills.add(key);
-    skillList.push({
-      key,
-      name: skill.name,
-      type: skill.system?.type ?? 'passive',
-      requiredCharge: Number(skill.system?.requiredCharge) || 0,
-      tags: skill.system?.tags ?? []
-    });
-  }
-
   if (rescuing && skills.has('deliverer') && !status.blocksMove) derived.move += 2;
 
   // ---- Point budgets and caps ----
@@ -424,15 +530,17 @@ export function buildUnitProfile(
   const nonCombatRemaining = 6 - Object.values(allocatable).reduce((sum, value) => sum + value, 0);
   const combatRemaining = 12 + (level - 1) * 3 - spentCombatPoints;
 
-  return {
+  const profile: UnitProfile = {
+    deferredKO,
+    ...(boss ? { markers: boss.markers } : {}),
     level,
     movementType,
     statuses,
     status,
     terrainKey,
-    terrain,
+    terrain: effectiveTerrain,
     ignoresTerrain,
-    terrainHpStart: terrain.hpStart,
+    terrainHpStart: terrainEffects.hpStart,
     isShifter,
     isTransformed,
     totals,
@@ -459,4 +567,6 @@ export function buildUnitProfile(
     caps: { hp: caps.hp, stat: caps.stat },
     skillCap: skillCapForLevel(level)
   };
+  profileGrantProfiles.add(profile);
+  return profile;
 }

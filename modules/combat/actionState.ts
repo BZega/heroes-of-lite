@@ -2,6 +2,8 @@ import { SYSTEM_ID } from '../constants.ts';
 import { buildUnitProfile } from '../rules.ts';
 import { phaseState, unitPhase } from './phaseState.ts';
 import { assertRescueAvailable, isCarried, rescueRecovery } from './rescueState.ts';
+import { assertBossCanAct } from './bosses.ts';
+import { isLivingActor } from '../personalSkills.ts';
 
 export function spentWholeAction(combatant: Combatant, round: number, type: string): boolean {
   return phaseFlag(combatant, 'wholeAction', round, type);
@@ -40,7 +42,7 @@ export function activeUnit(combat: Combat): Combatant | null {
   if (data.round !== state.round || data.type !== type) return null;
   const combatant = combat.combatants.find(entry => entry.id === data.id);
   if (!combatant || !combatant.actor || (combatant.token && (isCarried(combatant.token) || rescueRecovery(combatant.token, combat)))
-    || buildUnitProfile(combatant.actor).currentHP <= 0
+    || !isLivingActor(combatant.actor)
     || state.assignments[combatant.id] !== type
     || endedTurn(combatant, state.round, type)) return null;
   return combatant;
@@ -51,6 +53,7 @@ export function availableWholeAction(
   token: Token, requirePhase = false, requireActive = true, allowSpent = false
 ): Combatant | null {
   assertRescueAvailable(token.document);
+  if (token.actor) assertBossCanAct(token.actor);
   const combat = game.combat;
   const state = phaseState(combat);
   if (!combat || !state || state.index < 0) {
@@ -129,7 +132,7 @@ export function refreshableUnit(token: TokenDocument): Combatant {
   if (!combat || !state || state.index < 0 || state.blocked || !combatant || !state.assignments[combatant.id]) {
     throw new Error('Refreshing requires a deployed unit in a running, configured encounter.');
   }
-  if (!token.actor || buildUnitProfile(token.actor).currentHP <= 0) throw new Error('A defeated unit cannot be refreshed.');
+  if (!token.actor || !isLivingActor(token.actor)) throw new Error('A defeated unit cannot be refreshed.');
   return combatant;
 }
 

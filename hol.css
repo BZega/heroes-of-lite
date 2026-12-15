@@ -2617,7 +2617,7 @@
 .hol-chat-card .hol-chat-footer { border-top-color: #8a5a28; }
 
 /* Character and asset sheets */
-.heroes-of-lite.hol-sheet:is(.actor-sheet, .item-sheet) {
+.heroes-of-lite.hol-sheet:is(.actor-sheet, .item-sheet, .map-object-sheet) {
   --hol-navy: #213c4b;
   --hol-navy-dark: #142a36;
   --hol-crimson: #a23f40;
@@ -2642,7 +2642,7 @@
   --hol-header: linear-gradient(120deg, #172f3d, #315c60);
 }
 
-.heroes-of-lite.hol-sheet:is(.actor-sheet, .item-sheet) .hol-sheet-inner {
+.heroes-of-lite.hol-sheet:is(.actor-sheet, .item-sheet, .map-object-sheet) .hol-sheet-inner {
   container-type: inline-size;
   font-family: "Segoe UI", "Signika", sans-serif;
 }
@@ -3050,6 +3050,20 @@
 }
 
 @container (max-width: 720px) {
+  .heroes-of-lite.hol-sheet.actor-sheet .character-sheet-inner {
+    overflow-y: auto;
+  }
+
+  .heroes-of-lite.hol-sheet.actor-sheet .normal-mode-wrapper,
+  .heroes-of-lite.hol-sheet.actor-sheet .normal-mode-wrapper .sheet-body {
+    flex: none;
+  }
+
+  .heroes-of-lite.hol-sheet.actor-sheet .normal-mode-wrapper .main-layout {
+    flex: none;
+    overflow: visible;
+  }
+
   .heroes-of-lite.hol-sheet.actor-sheet .main-layout {
     display: flex;
     flex-direction: column;
@@ -3129,6 +3143,15 @@
 .skill-choice { display: flex; align-items: flex-start; gap: 12px; padding: 12px; margin-bottom: 8px; }
 .skill-choice > div { flex: 1; min-width: 0; }
 .skill-choice button { width: auto; flex: 0 0 auto; }
+.map-object-sheet .hol-sheet-inner { padding: 18px; gap: 16px; overflow-y: auto; }
+.map-object-sheet .command-header { background: var(--hol-header); color: #fff; padding: 14px; border-radius: var(--hol-radius); }
+.heroes-of-lite.hol-sheet.map-object-sheet .command-header small { color: var(--hol-tan); }
+.map-object-sheet fieldset { display: grid; gap: 12px; margin: 0; padding: 16px; border: 1px solid var(--hol-border); border-radius: var(--hol-radius); }
+.map-object-sheet label { display: flex; flex-direction: column; gap: 5px; font-weight: 600; }
+.map-object-sheet :is(p, small) { margin: 0; line-height: 1.5; }
+.map-object-sheet small { color: var(--hol-ink-soft); }
+.map-object-sheet .hol-button { width: 100%; }
+
 /* Shops and blacksmith */
 .commerce-app .window-content { overflow: auto; }
 .commerce-body { padding: 18px; display: flex; flex-direction: column; gap: 14px; color: var(--hol-ink, #30251d); }

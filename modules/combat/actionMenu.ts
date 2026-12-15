@@ -11,7 +11,8 @@ import HolCombatForecast from './forecast.ts';
 import { tokenDistance } from './apply.ts';
 import { hasTransformationWeapon, useConsumable, validateTransform } from './actions.ts';
 import { promptStaffEffect } from './staff.ts';
-import { confirmTransform, requestActionSkill, requestConsumable, requestEquipment, requestWait, requestRescue, requestMovementSkill } from './authority.ts';
+import { confirmTransform, requestCombat, requestActionSkill, requestConsumable, requestEquipment, requestWait, requestRescue, requestMovementSkill } from './authority.ts';
+import { berserkTargets } from './berserk.ts';
 import { skillKey, supportedActionSkills } from './actionSkills.ts';
 import { phaseState } from './phaseState.ts';
 import { availableWholeAction } from './actionState.ts';
@@ -19,12 +20,21 @@ import { movementState } from './movement.ts';
 import { carriedUnit } from './rescueState.ts';
 import { rescueDropSpaces, rescueTurnKey, validateRescueAction } from './rescue.ts';
 import { guidanceAvailable, pendingMovement, TELEPORT_MOVEMENTS, teleportDestinations } from './skillMovement.ts';
+import { boardCombatContext } from './boardSkills.ts';
+import type { CombatContext } from '../../types/hol.ts';
 import { promptPostCombatMovement } from './movementPrompt.ts';
 import type { MovementSkillRequest } from './skillMovement.ts';
 import { requestStabilize } from '../optionalRules.ts';
 import { choosePerformStats } from '../perform.ts';
 import { buildForecast } from './engine.ts';
 import { availableCombatStrategies } from './strategies.ts';
+import { keyKind, promptObjectInteraction } from '../mapObjects/interactions.ts';
+import { openSteal, openTrade, openSell } from '../inventoryTransactions.ts';
+import { isUtilityItem, promptUtilityItem } from '../mapObjects/utilityItems.ts';
+import { promptBossAction, configureBoss, readBossState } from './bosses.ts';
+import { adjacentSiege, chooseSiege, placeSiege } from './siege.ts';
+import { promptUnitCheck } from '../checks.ts';
+import { isLivingProfile } from '../personalSkills.ts';
 
 interface MenuPosition {
   left: number;
@@ -74,6 +84,7 @@ export default class HolActionMenu extends foundry.applications.api.HandlebarsAp
     position: { width: 320, height: 'auto' },
     actions: {
       attack: HolActionMenu._onAttack,
+      interact: HolActionMenu._onInteract,
       useItem: HolActionMenu._onUseItem,
       actionSkill: HolActionMenu._onActionSkill,
       movementSkill: HolActionMenu._onMovementSkill,
@@ -87,7 +98,16 @@ export default class HolActionMenu extends foundry.applications.api.HandlebarsAp
       openSheet: HolActionMenu._onOpenSheet,
       folder: HolActionMenu._onFolder,
       terrain: HolActionMenu._onTerrain,
-      equip: HolActionMenu._onEquip
+      equip: HolActionMenu._onEquip,
+      trade: HolActionMenu._onExtraAction,
+      steal: HolActionMenu._onExtraAction,
+      sellGems: HolActionMenu._onExtraAction,
+      divide: HolActionMenu._onExtraAction,
+      repairBarriers: HolActionMenu._onExtraAction,
+      siege: HolActionMenu._onExtraAction,
+      placeSiege: HolActionMenu._onExtraAction,
+      checks: HolActionMenu._onExtraAction,
+      bossConfig: HolActionMenu._onExtraAction
     }
   };
 
@@ -221,10 +241,10 @@ export default class HolActionMenu extends foundry.applications.api.HandlebarsAp
     } catch (error) {
       actionReason = error instanceof Error ? error.message : 'Action availability could not be determined.';
     }
-    const canAct = !actionReason && profile.currentHP > 0;
+    const canAct = !actionReason && isLivingProfile(profile);
     let canWait = false;
     let waitReason = '';
-    if (configured && profile.currentHP > 0) {
+    if (configured && isLivingProfile(profile)) {
       try {
         availableWholeAction(this.token, true, true, true);
         canWait = true;
@@ -241,12 +261,13 @@ export default class HolActionMenu extends foundry.applications.api.HandlebarsAp
 
     const weapon = profile.equipped;
     const foe = target?.actor && buildUnitProfile(target.actor, { weaponTags });
-    const forecast = foe && buildForecast({ attacker: profile, defender: foe, distance: distance ?? 1 });
+    const board: CombatContext = target ? boardCombatContext(this.token.document, target.document) : {};
+    const forecast = foe && buildForecast({ attacker: profile, defender: foe, distance: distance ?? 1, context: board });
     const range = forecast?.attacker.range ?? weapon?.range;
     const inRange = !!range && distance !== null && distance >= range.min && distance <= range.max;
     const curved = foe && profile.derived.charge >= 2 && availableCombatStrategies(profile, foe).some(option => option.key === 'curved-shot')
       ? buildForecast({ attacker: profile, defender: foe, distance: distance ?? 1,
-        context: { attackerStrategies: ['curved-shot'],
+        context: { ...board, attackerStrategies: ['curved-shot'],
           strategyParameters: { curvedShot: { boost: Math.min(5, profile.derived.charge - 1), attacks: 1 } } } }) : null;
 
     const consumables = ((actor.system.inventory?.items ?? []) as string[])
@@ -275,13 +296,20 @@ export default class HolActionMenu extends foundry.applications.api.HandlebarsAp
       .filter((item): item is Item => !!item && item.type === 'skill')
       .map(item => ({ id: item.id, name: item.name, type: item.system?.type ?? '',
         action: actionSkills.find(skill => skill.id === item.id) ?? null,
+        unlock: item.system?.type === 'action' && skillKey(item) === 'steal',
         teleport: item.system?.type === 'passive' && skillKey(item) !== 'guidance'
           && TELEPORT_MOVEMENTS.some(key => key === skillKey(item)) ? skillKey(item) : null,
         postCombat: pending?.skills.find(key => key === skillKey(item)) ?? null }));
     if (guidanceAvailable(this.token.document)) skills.push({ id: 'guidance', name: 'Guidance', type: 'nearby ally',
-      action: null, teleport: 'guidance', postCombat: null });
+      action: null, unlock: false, teleport: 'guidance', postCombat: null });
 
     return {
+      isGM: game.user.isGM,
+      canSteal: profile.skills.has('steal'),
+      canDivide: profile.skills.has('divide') || profile.skills.has('gm.divide'),
+      pendingDivide: !!actor.flags?.[SYSTEM_ID]?.divisionPending && game.user.isGM,
+      canRepairBarriers: !!readBossState(actor)?.barriers,
+      hasSiege: adjacentSiege(this.token.document).some(tile => !tile.hidden || game.user.isGM),
       name: this.token.name,
       img: this.token.document?.texture?.src ?? actor.img,
       hp: profile.currentHP,
@@ -304,9 +332,13 @@ export default class HolActionMenu extends foundry.applications.api.HandlebarsAp
       folder: this._folder,
       configured,
       canAct,
+      canInteract: canAct && (profile.skills.has('steal') || consumables.some(item => {
+        const document = actor.items.get(item.id);
+        return document && keyKind(document) && !item.spent;
+      })),
       canWait,
       waitReason,
-      actionReason: actionReason || (profile.currentHP <= 0 ? 'A defeated unit cannot act.' : ''),
+      actionReason: actionReason || (!isLivingProfile(profile) ? 'A defeated unit cannot act.' : ''),
       phaseName: configured ? state.types[state.index] : null,
       weapons: ((actor.system.inventory?.weapons ?? []) as string[])
         .map(id => actor.items.get(id))
@@ -329,7 +361,9 @@ export default class HolActionMenu extends foundry.applications.api.HandlebarsAp
       transformReason,
       isStaffUser,
       canAttack: canAct && !!weapon && !!actor.items.get(weapon.id) && canEquipWeapon(actor, actor.items.get(weapon.id)!)
-        && !!target && !!(forecast?.attacker.canAct || curved?.attacker.canAct),
+        && (profile.status.indiscriminate ? berserkTargets(this.token, profile).length > 0
+          : !!target && !!(forecast?.attacker.canAct || curved?.attacker.canAct)),
+      berserk: profile.status.indiscriminate,
       carryingName: passenger?.name ?? null,
       canRescue: canAct && !rescueReason,
       rescueReason,
@@ -339,7 +373,9 @@ export default class HolActionMenu extends foundry.applications.api.HandlebarsAp
       takeReason,
       attackHint: !weapon ? 'No weapon equipped'
         : !actor.items.get(weapon.id) || !canEquipWeapon(actor, actor.items.get(weapon.id)!) ? 'Equip a proficient weapon'
+        : profile.status.indiscriminate ? 'Berserk: the GM chooses an in-range target, friend or foe'
         : !target ? 'Target an enemy to attack'
+        : board.attackerBoard?.magicSealed ? 'Magic Seal disables this weapon'
         : !inRange && curved?.attacker.canAct ? 'Curved Shot will be selected automatically to reach this target'
         : !inRange ? `Out of range (${distance} away, weapon reaches ${range!.min}-${range!.max})`
         : weapon.group === 'staff' && !profile.skills.has('wrathful-staff') ? 'Staves cannot initiate combat'
@@ -348,12 +384,37 @@ export default class HolActionMenu extends foundry.applications.api.HandlebarsAp
   }
 
   static async _onAttack(this: HolActionMenu): Promise<void> {
+    if (buildUnitProfile(this.token.actor!, { weaponTags }).status.indiscriminate) {
+      await requestCombat(this.token, this.target ?? this.token);
+      return;
+    }
     const target = this.target;
     if (!target) {
       ui.notifications?.warn('Target an enemy first (click the target icon on their token).');
       return;
     }
+
     await HolCombatForecast.open(this.token, target);
+  }
+
+  static async _onExtraAction(this: HolActionMenu, _event: Event, element: HTMLElement): Promise<void> {
+    const action = element.dataset['action'];
+    if (action === 'trade') await openTrade(this.token);
+    else if (action === 'steal') await openSteal(this.token);
+    else if (action === 'sellGems') await openSell(this.token.actor!);
+    else if (action === 'checks') await promptUnitCheck(this.token.actor!);
+    else if (action === 'bossConfig') await configureBoss(this.token.actor!);
+    else if (action === 'divide') await promptBossAction(this.token, 'divide');
+    else if (action === 'repairBarriers') await promptBossAction(this.token, 'repair');
+    else if (action === 'placeSiege') await placeSiege(this.token);
+    else if (action === 'siege') {
+      const berserk = buildUnitProfile(this.token.actor!, { weaponTags }).status.indiscriminate;
+      if (!this.target && !berserk) throw new Error('Target a unit or cracked wall first.');
+      const siegeId = await chooseSiege(this.token);
+      if (siegeId && berserk) await requestCombat(this.token, this.target ?? this.token, [], [], {}, { siegeId });
+      else if (siegeId) await HolCombatForecast.open(this.token, this.target, { siegeId });
+    } else throw new Error('Unknown unit action.');
+    this.refresh();
   }
 
   static async _onUseItem(this: HolActionMenu, event: Event, element: HTMLElement): Promise<void> {
@@ -362,6 +423,16 @@ export default class HolActionMenu extends foundry.applications.api.HandlebarsAp
       const item = this.token.actor?.items.get(itemId);
       if (!item || !(this.token.actor?.system.inventory?.items ?? []).includes(itemId)) {
         throw new Error('That item is no longer in the inventory.');
+      }
+      if (keyKind(item)) {
+        await promptObjectInteraction(this.token, itemId);
+        this.refresh();
+        return;
+      }
+      if (isUtilityItem(item)) {
+        await promptUtilityItem(this.token, itemId);
+        this.refresh();
+        return;
       }
       const confirmed = await foundry.applications.api.DialogV2.confirm({
         window: { title: 'Use Item' },
@@ -376,6 +447,36 @@ export default class HolActionMenu extends foundry.applications.api.HandlebarsAp
     } catch (error) {
       console.error('HoL | Could not use consumable:', error);
       ui.notifications?.error(error instanceof Error ? error.message : 'Could not use consumable. See the console.');
+    }
+  }
+
+  static async _onInteract(this: HolActionMenu, _event: Event, element: HTMLElement): Promise<void> {
+    try {
+      const actor = this.token.actor!;
+      let itemId = '';
+      if (element.dataset['method'] !== 'steal' && !buildUnitProfile(actor).skills.has('steal')) {
+        const keys = actor.items.filter(item => keyKind(item) && item.system.uses > 0
+          && actor.system.inventory?.items?.includes(item.id));
+        if (!keys.length) throw new Error('Equip Steal or carry a Door Key or Chest Key.');
+        const index = await foundry.applications.api.DialogV2.prompt({
+          window: { title: 'Choose Key' },
+          content: `<select name="key">${keys.map((item, index) => {
+            const label = document.createElement('span');
+            label.textContent = item.name;
+            return `<option value="${index}">${label.innerHTML}</option>`;
+          }).join('')}</select>`,
+          ok: { label: 'Choose', callback: (_event: Event, button: HTMLButtonElement) =>
+            Number((button.form?.elements.namedItem('key') as HTMLSelectElement).value) }
+        });
+        if (index == null) return;
+        if (typeof index !== 'number' || !Number.isInteger(index) || !keys[index]) throw new Error('Choose a valid key.');
+        itemId = keys[index]!.id;
+      }
+      await promptObjectInteraction(this.token, itemId);
+      this.refresh();
+    } catch (error) {
+      console.error('HoL | Could not open object:', error);
+      ui.notifications.error(error instanceof Error ? error.message : 'Could not open object.');
     }
   }
 

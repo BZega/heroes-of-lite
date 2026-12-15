@@ -2,7 +2,7 @@
  * Non-attack actions a unit can take on its phase (rules p.22-25).
  */
 
-import { buildUnitProfile, matchesTurnParity, SHIFTER_TRAITS } from '../rules.ts';
+import { buildUnitProfile, matchesTurnParity, SHIFTER_TRAITS, terrainEffectsFor } from '../rules.ts';
 import { weaponTags } from '../refineIndex.ts';
 import { canEquipWeapon } from '../skills.ts';
 import { clearStatusesOnKO, cureStatuses } from '../effects/statuses.ts';
@@ -10,6 +10,9 @@ import { applyTonic, tonicEffectData } from '../effects/buffs.ts';
 import { phaseRound, phaseState } from './phaseState.ts';
 import { availableWholeAction, halfActionsUsed } from './actionState.ts';
 import { assertRescueAvailable } from './rescueState.ts';
+import { keyKind } from '../mapObjects/interactions.ts';
+import { itemMagnitude, isLivingProfile } from '../personalSkills.ts';
+import { canRecoverHP, divisionHealingBlocked } from './bosses.ts';
 
 const announce = (token: Token, flavor: string): Promise<ChatMessage> => ChatMessage.create({
   speaker: ChatMessage.getSpeaker({ token: token.document }),
@@ -26,6 +29,10 @@ const cureAll = /removes all statuses/i;
 const curePoison = /removes poisoned/i;
 
 export async function resetMapCharge(combat: Combat): Promise<void> {
+  const scene = combat.scene ?? combat.combatants.find(entry => !!entry.token?.parent)?.token?.parent;
+  if (scene?.flags?.['heroes-of-lite']?.combatHistory != null) {
+    await scene.setFlag('heroes-of-lite', 'combatHistory', {});
+  }
   const seen = new Set<string>();
   for (const entry of combat.combatants) {
     const actor = entry.actor;
@@ -49,6 +56,10 @@ export function validateAutomatedConsumable(token: Token, itemId: string): void 
     throw new Error('Only self-use consumables are automated; resolve this item manually.');
   }
   const effect = typeof item.system.effect === 'string' ? item.system.effect : '';
+  if ((healingAmount.test(effect) || healingAll.test(effect)) && !canRecoverHP(actor)
+    && buildUnitProfile(actor, { weaponTags }).currentHP < buildUnitProfile(actor, { weaponTags }).totals.hp) {
+    throw new Error('This unit cannot recover HP while defeated or linked to an on-field Divide copy.');
+  }
   if (!healingAmount.exec(effect)?.[1] && !healingAll.test(effect)
     && !cureAll.test(effect) && !curePoison.test(effect) && !tonicEffectData(item)) {
     throw new Error('This consumable effect is not automated; resolve it manually.');
@@ -62,7 +73,9 @@ export function validateAutomatedConsumable(token: Token, itemId: string): void 
 export async function useConsumable(token: Token, itemId: string, targetToken?: Token | null): Promise<void> {
   const actor = token.actor;
   const item = actor?.items.get(itemId);
-  if (!item || item.type !== 'consumable') return;
+  if (!actor || !item || item.type !== 'consumable') throw new Error('Choose a carried consumable.');
+  if (keyKind(item)) throw new Error('Use Interact or the key\'s Use button to choose a locked door or chest.');
+  validateAutomatedConsumable(token, itemId);
 
   const details = item.system ?? {};
   const uses = Number(details.uses ?? 0);
@@ -76,6 +89,7 @@ export async function useConsumable(token: Token, itemId: string, targetToken?: 
   if (!targetActor) return;
 
   const profile = buildUnitProfile(targetActor, { weaponTags });
+  const multiplier = itemMagnitude(actor);
   const update: Record<string, unknown> = {};
   const effects: string[] = [];
 
@@ -85,7 +99,7 @@ export async function useConsumable(token: Token, itemId: string, targetToken?: 
     update['system.resources.hp.value'] = profile.totals.hp;
     effects.push('fully healed');
   } else if (healMatch?.[1]) {
-    const healed = Math.min(profile.totals.hp, profile.currentHP + Number(healMatch[1]));
+    const healed = Math.min(profile.totals.hp, profile.currentHP + Number(healMatch[1]) * multiplier);
     update['system.resources.hp.value'] = healed;
     effects.push(`restored ${healed - profile.currentHP} HP`);
   }
@@ -98,10 +112,10 @@ export async function useConsumable(token: Token, itemId: string, targetToken?: 
     effects.push(cured.length ? 'cured poison' : 'no poison to cure');
   }
 
-  const tonicApplied = await applyTonic(targetActor, item);
+  const tonicApplied = await applyTonic(targetActor, item, multiplier);
   if (tonicApplied) {
     const bonuses = Object.entries(details.temporaryStatBonuses ?? {}).filter(([, value]) => Number(value));
-    effects.push(bonuses.map(([key, value]) => `${key.toUpperCase()} +${value}`).join(', '));
+    effects.push(bonuses.map(([key, value]) => `${key.toUpperCase()} +${Number(value) * multiplier}`).join(', '));
   }
 
   if (Object.keys(update).length) await targetActor.update(update);
@@ -122,7 +136,7 @@ export function validateTransform(token: Token): void {
   const actor = token.actor;
   if (!actor) throw new Error('The acting token has no unit.');
   const profile = buildUnitProfile(actor, { weaponTags });
-  if (profile.currentHP <= 0) throw new Error('A defeated unit cannot act.');
+  if (!isLivingProfile(profile)) throw new Error('A defeated unit cannot act.');
   const combat = game.combat;
   const round = phaseRound(combat);
   const inCombat = !!combat && round > 0 && combat.combatants.some(combatant =>
@@ -180,7 +194,9 @@ export async function runPositivePhaseStart(actor: Actor, combat: Combat | null 
   const profile = buildUnitProfile(actor, { weaponTags });
   const notes: string[] = [];
   let currentHP = profile.currentHP;
-  if (profile.terrainHpStart > 0) {
+  const healingAllowed = canRecoverHP(actor, profile);
+  const terrain = terrainEffectsFor(profile.terrainKey, profile.skills, profile.ignoresTerrain);
+  if (healingAllowed && profile.terrainHpStart > 0) {
     const hp = Math.min(profile.totals.hp, profile.currentHP + profile.terrainHpStart);
     if (hp !== profile.currentHP) {
       await actor.update({ 'system.resources.hp.value': hp });
@@ -188,12 +204,12 @@ export async function runPositivePhaseStart(actor: Actor, combat: Combat | null 
       currentHP = hp;
     }
   }
-  if (profile.terrain.cureStatus) {
+  if (isLivingProfile(profile) && terrain.cureStatus) {
     const cured = await cureStatuses(actor);
     if (cured.length) notes.push(`${profile.terrain.label} cured ${cured.join(', ')}`);
   }
   const round = phaseRound(combat);
-  if (profile.currentHP > 0 && round > 0 && profile.equipped) {
+  if (healingAllowed && round > 0 && profile.equipped) {
     for (const tags of profile.equipped.tagGroups) {
       if (!tags.has('timing:turnStart') || !matchesTurnParity(tags, round)) continue;
       for (const tag of tags) {
@@ -257,7 +273,7 @@ export async function runNegativePhaseStart(actor: Actor, combat: Combat | null 
   if (hp !== profile.currentHP) update['system.resources.hp.value'] = hp;
   if (Object.keys(update).length) await actor.update(update);
 
-  if (hp <= 0) {
+  if (hp <= 0 && !isLivingProfile(buildUnitProfile(actor, { weaponTags }))) {
     const shed = await clearStatusesOnKO(actor);
     if (shed.length) notes.push(`knocked out, shedding ${shed.join(', ')}`);
     else if (profile.currentHP > 0) notes.push('knocked out');

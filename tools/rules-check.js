@@ -34,7 +34,7 @@ globalThis.foundry = {
   },
   utils: { deepClone: value => structuredClone(value) }
 };
-globalThis.game = { actors: new Map(), user: { isGM: true, targets: new Set() }, settings: { get: () => false } };
+globalThis.game = { actors: new Map(), scenes: new Map(), user: { isGM: true, targets: new Set() }, settings: { get: () => false } };
 globalThis.canvas = null;
 
 const { default: HolActorSheet } = await import('../modules/sheets/holActorSheet.ts');
@@ -83,6 +83,10 @@ const weapon = (id, might, weaponGroup = 'sword') => ({
   id, type: 'weapon', system: { might, weaponGroup }
 });
 
+async function setSceneFlag(scope, key, value) {
+  this.flags ??= {}; this.flags[scope] ??= {}; this.flags[scope][key] = structuredClone(value);
+}
+
 async function withTechniqueEncounter(run) {
   const previous = { game: globalThis.game, canvas: globalThis.canvas, hooks: globalThis.Hooks,
     chat: globalThis.ChatMessage, roll: globalThis.Roll, config: globalThis.CONFIG, ui: globalThis.ui,
@@ -111,7 +115,7 @@ async function withTechniqueEncounter(run) {
     return actor;
   };
   const hero = actor('hero', 8), foe = actor('foe', 3);
-  const scene = { id: 'techniques', grid: { size: 100 }, tokens: [] };
+  const scene = { id: 'techniques', grid: { size: 100 }, tiles: [], tokens: [], setFlag: setSceneFlag };
   const token = (actor, x) => ({ id: actor.id, name: actor.name, actor, scene,
     document: { id: actor.id, uuid: `Scene.techniques.Token.${actor.id}`, actor, parent: scene,
       x, y: 0, width: 1, height: 1, flags: {}, texture: {} } });
@@ -326,12 +330,14 @@ const tests = {
     Object.assign(synthetic, { id: 'hero', uuid: 'Scene.scene.Token.hero.Actor.hero', isOwner: true });
     const enemy = sheetFor({}).document;
     Object.assign(enemy, { id: 'enemy', uuid: 'Actor.enemy' });
+    const scene = { id: 'scene', grid: { size: 100, type: 1 }, tiles: [], regions: [], tokens: [] };
     const token = (id, tokenActor, actorId, x) => ({
       id, name: id, actor: tokenActor,
-      document: { actorId, x, y: 0, width: 1, height: 1, texture: {} }
+      document: { id, actorId, actor: tokenActor, parent: scene, x, y: 0, width: 1, height: 1, texture: {} }
     });
     const attacker = token('hero-token', synthetic, 'hero', 0);
     const defender = token('enemy-token', enemy, 'enemy', 100);
+    scene.tokens.push(attacker.document, defender.document);
     globalThis.canvas = { tokens: { controlled: [attacker] }, grid: { size: 100, distance: 1 } };
     game.user.targets = new Set([defender]);
     const errors = [];
@@ -348,9 +354,9 @@ const tests = {
     const sheet = sheetFor({});
     const actor = sheet.document;
     Object.assign(actor, { id: 'hero', uuid: 'Actor.hero', token: null, isOwner: true, getActiveTokens: () => [] });
-    const attacker = { id: 'a', actor, document: { actorId: 'hero' } };
-    const defender = { id: 'b', actor: {}, document: {} };
-    globalThis.canvas = { tokens: { controlled: [attacker] } };
+    const attacker = { id: 'a', actor, document: { actorId: 'hero', x: 0, y: 0, width: 1, height: 1 } };
+    const defender = { id: 'b', actor: sheetFor({}).document, document: { x: 100, y: 0, width: 1, height: 1 } };
+    globalThis.canvas = { tokens: { controlled: [attacker] }, grid: { size: 100, distance: 1 } };
     game.user.targets = new Set([defender]);
     const errors = [];
     globalThis.ui = { notifications: { warn: message => errors.push(message), error: message => errors.push(message) } };
@@ -383,9 +389,9 @@ const tests = {
         if ('system.charge' in data) actor.system.charge = data['system.charge'];
       };
     }
-    const scene = { id: 'scene', grid: { size: 100, distance: 1 } };
+    const scene = { id: 'scene', grid: { size: 100, distance: 1 }, tiles: [], setFlag: setSceneFlag };
     const makeToken = (id, actor, x) => ({
-      id, name: id, actor, scene, document: { x, y: 0, width: 1, height: 1, parent: scene, texture: {} }
+      id, name: id, actor, scene, document: { id, actor, x, y: 0, width: 1, height: 1, parent: scene, texture: {} }
     });
     const hero = makeToken('hero', attacker, 0);
     const enemy = makeToken('enemy', defender, 100);
@@ -491,9 +497,9 @@ const tests = {
         if ('system.charge' in data) actor.system.charge = data['system.charge'];
       };
     }
-    const scene = { id: 'strategy-scene', grid: { size: 100 } };
+    const scene = { id: 'strategy-scene', grid: { size: 100 }, tiles: [], setFlag: setSceneFlag };
     const token = (id, actor, x) => ({
-      id, name: id, actor, scene, document: { x, y: 0, width: 1, height: 1, parent: scene, texture: {} }
+      id, name: id, actor, scene, document: { id, actor, x, y: 0, width: 1, height: 1, parent: scene, texture: {} }
     });
     const hero = token('hero', attacker, 0);
     const foe = token('foe', defender, 100);
@@ -685,7 +691,8 @@ const tests = {
       system: { range: 'Self', uses: 6, effect: 'User regains 10HP', temporaryStatBonuses: {} },
       async update(data) { this.system.uses = data['system.uses']; }
     };
-    const actor = sheetFor({ resources: { hp: { value: 3 } } }, [herb]).document;
+    const actor = sheetFor({ resources: { hp: { value: 3 } },
+      inventory: { weapons: [], items: ['herb'], equipped: '' } }, [herb]).document;
     actor.update = async data => { actor.system.resources.hp.value = data['system.resources.hp.value']; };
     const messages = [];
     globalThis.ChatMessage = { create: async data => { messages.push(data); return {}; }, getSpeaker: () => ({}) };
@@ -732,7 +739,7 @@ const tests = {
     actor.createEmbeddedDocuments = async (_type, data) => {
       actor.effects.push(...data.map(effect => ({ id: 'tonic-effect', disabled: false, ...effect })));
     };
-    const scene = { id: 'map' };
+    const scene = { id: 'map', tiles: [] };
     const token = { id: 'hero', name: 'Hero', actor, document: { uuid: 'Scene.map.Token.hero', actor, parent: scene } };
     const entry = { id: 'c1', actor, token: token.document, flags: {},
       update: updateCombatantFlags,
@@ -1079,7 +1086,7 @@ const tests = {
         actor.effects = actor.effects.filter(effect => !ids.includes(effect.id));
       };
     }
-    const scene = { id: 'map', grid: { size: 100 } };
+    const scene = { id: 'map', grid: { size: 100 }, tiles: [] };
     const tokens = [hero, ally, enemy, distantEnemy].map((actor, index) => {
       const document = { uuid: `Scene.map.Token.${index}`, actor, parent: scene, x: index * 100,
         y: 0, width: 1, height: 1 };
@@ -1349,7 +1356,7 @@ const tests = {
         if (key.startsWith('system.') && !key.slice(7).includes('.')) shifter.system[key.slice(7)] = value;
       }
     };
-    const scene = { id: 'map' };
+    const scene = { id: 'map', tiles: [] };
     const token = { id: 'shifter', name: 'Shifter', actor: shifter,
       document: { uuid: 'Scene.map.Token.shifter', actor: shifter, parent: scene } };
     const entry = { id: 'c1', actor: shifter, token: token.document, flags: {},
@@ -1488,7 +1495,7 @@ const tests = {
       assert.equal(activeUnit(combat), null);
       phases.index = 0;
       phases.round = 3;
-      const scene = { id: 'map' };
+      const scene = { id: 'map', tiles: [] };
       tokens.forEach(token => { token.document.parent = scene; });
       globalThis.canvas = { scene, tokens: { placeables: tokens } };
       game.user = alice;
@@ -1697,7 +1704,7 @@ const tests = {
         actor.effects = actor.effects.filter(effect => !ids.includes(effect.id));
       };
     });
-    const scene = { id: 'phase-map', grid: { size: 100, distance: 5 } };
+    const scene = { id: 'phase-map', grid: { size: 100, distance: 5 }, tiles: [] };
     const positions = [100, 0, 400, 500, 800, 200];
     const entries = actors.map((actor, index) => ({
       id: `c${index}`, actor, token: { uuid: `Scene.phase-map.Token.${index}`, parent: scene,
@@ -1773,7 +1780,7 @@ const tests = {
       actor.createEmbeddedDocuments = async (_type, docs) => actor.effects.push(...docs.map((doc, i) => ({ ...doc, id: `effect${i}` })));
       actor.deleteEmbeddedDocuments = async (_type, ids) => { actor.effects = actor.effects.filter(effect => !ids.includes(effect.id)); };
     });
-    const scene = { id: 'map', grid: { size: 100 } };
+    const scene = { id: 'map', grid: { size: 100 }, tiles: [] };
     const tokens = actors.map((actor, index) => ({ id: `t${index}`, name: `Unit ${index}`, actor,
       document: { uuid: `Token.${index}`, parent: scene, x: index * 100, y: 0, width: 1, height: 1, disposition: index === 2 ? -1 : 1 } }));
     const entries = tokens.map((token, index) => ({ id: `c${index}`, actor: token.actor, token: token.document, flags: {},
@@ -2029,11 +2036,11 @@ const tests = {
     const actor = sheetFor({ weaponProficiency: 'shiftingStone', inventory: { weapons: ['w'], equipped: 'w' } }, [w]).document;
     const target = sheetFor({}).document;
     actor.testUserPermission = () => true;
-    const scene = { id: 'parity-scene', grid: { size: 100 } };
+    const scene = { id: 'parity-scene', grid: { size: 100 }, tiles: [], setFlag: setSceneFlag };
     const attackerToken = { id: 'a', name: 'Attacker', actor,
-      document: { uuid: 'Token.a', x: 0, y: 0, parent: scene } };
+      document: { id: 'a', actor, uuid: 'Token.a', width: 1, height: 1, x: 0, y: 0, parent: scene } };
     const defenderToken = { id: 'b', name: 'Defender', actor: target,
-      document: { uuid: 'Token.b', x: 100, y: 0, parent: scene } };
+      document: { id: 'b', actor: target, uuid: 'Token.b', width: 1, height: 1, x: 100, y: 0, parent: scene } };
     scene.tokens = [attackerToken.document, defenderToken.document];
     for (const unit of [actor, target]) {
       unit.update = async data => {
@@ -2675,7 +2682,7 @@ tests['Staff Techniques heal and cure other allied units, spend validated Charge
     });
     return actor;
   });
-  const scene = { id: 'staff-techniques', grid: { size: 100 }, tokens: [] };
+  const scene = { id: 'staff-techniques', grid: { size: 100 }, tiles: [], tokens: [] };
   const tokens = actors.map((actor, index) => ({ id: actor.id, name: actor.id, actor, document: {
     id: actor.id, name: actor.id, uuid: `Token.${actor.id}`, actor, parent: scene,
     x: index === 1 || index === 3 ? 100 : index * 1000, y: 0, width: 1, height: 1,
@@ -3322,7 +3329,7 @@ tests['Stabilization validates every whole-action helper, doubles staff contribu
     };
     const helperActor = sheetFor({ weaponProficiency: 'staff' }).document;
     Object.assign(helperActor, { uuid: 'Actor.helper', testUserPermission: () => true });
-    const scene = { id: 'stabilize', grid: { size: 100 }, tokens: [] };
+    const scene = { id: 'stabilize', grid: { size: 100 }, tiles: [], tokens: [] };
     const target = { actor, id: 'target', document: { id: 'target', uuid: 'Scene.stabilize.Token.target', actor, parent: scene, x: 100, y: 0, width: 1, height: 1, flags: {} } };
     const helper = { actor: helperActor, id: 'helper', document: { id: 'helper', uuid: 'Scene.stabilize.Token.helper', actor: helperActor, parent: scene, x: 0, y: 0, width: 1, height: 1, flags: {} } };
     scene.tokens.push(target.document, helper.document);
@@ -3953,6 +3960,82 @@ tests['Perform refreshes only eligible adjacent non-performers and its passives 
     assert.equal(f.foe.effects.length, 2);
     await clearPhaseSkillBuffs(f.foe, f.combat.id, 'phaseStart', 'Player');
     assert.equal(f.foe.effects.length, 0);
+  });
+};
+
+tests['Live forecasts and GM combat share positional bonuses, persist rematches only after combat, and reset history for the next map'] = async () => {
+  const { resolveAuthoritativeCombat } = await import('../modules/combat/authority.ts');
+  const { default: Forecast } = await import('../modules/combat/forecast.ts');
+  const { resetMapCharge } = await import('../modules/combat/actions.ts');
+  await withStrategyEncounter(async f => {
+    f.grant(f.hero, 'blood-tide');
+    const banner = { ...f.hero, id: 'banner', uuid: 'Actor.banner', system: structuredClone(f.hero.system) };
+    const source = { ...f.attacker.document, id: 'banner', uuid: 'Token.banner', actor: banner, x: 0, y: -100 };
+    f.attacker.scene.tokens.push(source);
+    f.combat.combatants.push({ id: 'c-banner', actor: banner, token: source });
+    f.phases.assignments['c-banner'] = 'Player';
+    f.combat.scene = f.attacker.scene;
+    f.hero.system.skills = [];
+    f.grant(f.hero, 'vengeful-cry'); f.grant(f.foe, 'vengeful-cry');
+    const app = new Forecast(f.attacker, f.defender);
+    const first = app.computeForecast().forecast;
+    assert.equal(first.attacker.mods.stats.atk, 3);
+    assert.equal(first.attacker.mods.hit, 1);
+    assert.equal(first.defender.mods.stats.atk, 0);
+    assert.equal(f.attacker.scene.flags?.['heroes-of-lite']?.combatHistory, undefined);
+    const hp = f.foe.system.resources.hp.value;
+    await resolveAuthoritativeCombat(f.attacker, f.defender, f.owner);
+    assert.equal(f.foe.system.resources.hp.value, hp - first.attacker.damage * first.attacker.attackCount);
+    assert.deepEqual(f.attacker.scene.flags['heroes-of-lite'].combatHistory, { hero: ['foe'], foe: ['hero'] });
+    const repeat = app.computeForecast().forecast;
+    assert.equal(repeat.attacker.mods.stats.atk, 5);
+    assert.equal(repeat.attacker.mods.hit, 3);
+    assert.equal(repeat.defender.mods.stats.atk, 2);
+    source.x = 1000;
+    assert.equal(app.computeForecast().forecast.attacker.mods.stats.atk, 2);
+    await resetMapCharge(f.combat);
+    assert.equal(app.computeForecast().forecast.attacker.mods.stats.atk, 0);
+    assert.equal(app.computeForecast().forecast.defender.mods.stats.atk, 0);
+  });
+};
+
+tests['The active GM enforces Magic Seal before spending combat resources even if a player submits an attack directly'] = async () => {
+  const { resolveAuthoritativeCombat } = await import('../modules/combat/authority.ts');
+  const { default: Forecast } = await import('../modules/combat/forecast.ts');
+  await withStrategyEncounter(async f => {
+    f.hero.items.get('w').system.weaponGroup = 'anima';
+    f.hero.system.weaponProficiency = 'anima';
+    f.grant(f.foe, 'gm.magic-seal');
+    const hp = [f.hero.system.resources.hp.value, f.foe.system.resources.hp.value];
+    const charge = f.hero.system.charge;
+    assert.equal(new Forecast(f.attacker, f.defender).computeForecast().forecast.attacker.canAct, false);
+    await assert.rejects(resolveAuthoritativeCombat(f.attacker, f.defender, f.owner), /Magic Seal/);
+    assert.deepEqual([f.hero.system.resources.hp.value, f.foe.system.resources.hp.value], hp);
+    assert.equal(f.hero.system.charge, charge);
+    assert.deepEqual(f.entries[0].flags, {});
+    assert.equal(f.attacker.scene.flags?.['heroes-of-lite']?.combatHistory, undefined);
+  });
+};
+
+tests['A moving aura provider invalidates a paused Reflex exchange before HP or reaction Charge is applied'] = async () => {
+  const { resolveAuthoritativeCombat } = await import('../modules/combat/authority.ts');
+  await withStrategyEncounter(async f => {
+    f.grant(f.hero, 'solidarity'); f.grant(f.foe, 'pavise');
+    const banner = { ...f.hero, id: 'banner', uuid: 'Actor.banner', system: structuredClone(f.hero.system) };
+    const source = { ...f.attacker.document, id: 'banner', uuid: 'Token.banner', actor: banner, x: 0, y: -100 };
+    f.attacker.scene.tokens.push(source);
+    f.combat.combatants.push({ id: 'c-banner', actor: banner, token: source });
+    f.phases.assignments['c-banner'] = 'Player';
+    const previous = foundry.utils.randomID;
+    foundry.utils.randomID = () => 'board-reflex';
+    foundry.applications.api.DialogV2.prompt = async () => { source.x = 1000; return 'pavise'; };
+    const hp = [f.hero.system.resources.hp.value, f.foe.system.resources.hp.value], charge = f.foe.system.charge;
+    try {
+      await assert.rejects(resolveAuthoritativeCombat(f.attacker, f.defender, f.owner), /participant changed/);
+      assert.deepEqual([f.hero.system.resources.hp.value, f.foe.system.resources.hp.value], hp);
+      assert.equal(f.foe.system.charge, charge);
+      assert.equal(f.attacker.scene.flags?.['heroes-of-lite']?.combatHistory, undefined);
+    } finally { foundry.utils.randomID = previous; }
   });
 };
 

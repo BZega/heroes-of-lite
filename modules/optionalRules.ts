@@ -3,7 +3,8 @@ import { escapeHTML } from './creation.ts';
 import { phaseRound, phaseState } from './combat/phaseState.ts';
 import { availableWholeAction } from './combat/actionState.ts';
 import { tokenDocumentDistance } from './combat/apply.ts';
-import { applyStatus, cureStatuses, activeStatusKeys } from './effects/statuses.ts';
+import { applyStatus, cureStatuses, activeStatusKeys, clearStatusesOnKO } from './effects/statuses.ts';
+import { deferredKOClock } from './personalSkills.ts';
 import { weaponProficiencies } from './skills.ts';
 import { withTurnLock } from './combat/turnLock.ts';
 import { alliedTypes } from './combat/skillLifecycle.ts';
@@ -56,6 +57,11 @@ export function knockoutState(actor: Actor): KnockoutState | null {
 /** Called before HP is changed, while Injured is still present. */
 export function knockoutUpdate(actor: Actor, hp: number): KnockoutState | null {
   if (!game.settings.get(SYSTEM_ID, 'classicMode') || actor.system.resources.hp.value <= 0 || hp > 0) return null;
+  return knockoutAtZero(actor);
+}
+
+export function knockoutAtZero(actor: Actor): KnockoutState | null {
+  if (!game.settings.get(SYSTEM_ID, 'classicMode')) return null;
   const combat = game.combat;
   const state = phaseState(combat);
   return {
@@ -64,6 +70,18 @@ export function knockoutUpdate(actor: Actor, hp: number): KnockoutState | null {
     removed: activeStatusKeys(actor).has('injured')
       ? game.settings.get(SYSTEM_ID, 'classicMapOnly') ? 'map' : 'permanent' : ''
   };
+}
+
+/** End For a Cause at the start of the unit's next configured turn. */
+export async function expireDeferredKO(actor: Actor, combat: Combat, phase: string, round: number): Promise<boolean> {
+  const clock = deferredKOClock(actor);
+  if (!clock || clock.encounterId !== combat.id || clock.phase !== phase || clock.round > round) return false;
+  const atZero = Number(actor.system.resources.hp.value) <= 0;
+  const knockout = atZero ? knockoutAtZero(actor) : null;
+  await actor.update({ [`flags.${SYSTEM_ID}.deferredKO`]: null,
+    ...(knockout ? { [`flags.${SYSTEM_ID}.knockout`]: knockout } : {}) });
+  if (atZero) await clearStatusesOnKO(actor);
+  return atZero;
 }
 
 async function reportRemoval(actor: Actor, state: KnockoutState, hidden = false): Promise<void> {

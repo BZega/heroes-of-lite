@@ -21,6 +21,9 @@ import { manageDivineDice } from '../optionalRules.ts';
 import { openStartingShop } from './startingShop.ts';
 import CommerceApp from './commerceApp.ts';
 import { pendingRefineRewards } from '../commerce.ts';
+import { promptNonCombatCheck, promptUnitCheck } from '../checks.ts';
+import { configureBoss } from '../combat/bosses.ts';
+import { openSell } from '../inventoryTransactions.ts';
 
 export default class HolActorSheet extends foundry.applications.api.HandlebarsApplicationMixin(foundry.applications.sheets.ActorSheetV2) {
     private _inventoryCleaned = false;
@@ -65,9 +68,39 @@ export default class HolActorSheet extends foundry.applications.api.HandlebarsAp
             shop: this._onShop,
             blacksmith: this._onBlacksmith,
             refineReward: this._onRefineReward,
-            divineDice: this._onDivineDice
+            divineDice: this._onDivineDice,
+            rollCheck: this._onRollCheck,
+            bossConfig: this._onBossConfig,
+            sellGems: this._onSellGems
         }
     };
+
+    static async _onRollCheck(this: HolActorSheet, _event: Event, element: HTMLElement): Promise<void> {
+        try {
+            const stat = element.dataset['stat'];
+            if (stat) await promptNonCombatCheck(this.document, stat);
+            else await promptUnitCheck(this.document);
+        } catch (error) {
+            console.error('HoL | Check failed:', error);
+            ui.notifications.error(error instanceof Error ? error.message : 'Check failed.');
+        }
+    }
+
+    static async _onBossConfig(this: HolActorSheet): Promise<void> {
+        try { await configureBoss(this.document); }
+        catch (error) {
+            console.error('HoL | Boss configuration failed:', error);
+            ui.notifications.error(error instanceof Error ? error.message : 'Boss configuration failed.');
+        }
+    }
+
+    static async _onSellGems(this: HolActorSheet): Promise<void> {
+        try { await openSell(this.document); }
+        catch (error) {
+            console.error('HoL | Gem redemption failed:', error);
+            ui.notifications.error(error instanceof Error ? error.message : 'Gem redemption failed.');
+        }
+    }
 
     static override PARTS = {
         form: {

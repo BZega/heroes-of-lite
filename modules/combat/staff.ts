@@ -14,8 +14,13 @@ import { isCarried } from './rescueState.ts';
 import { rescueCombatContext } from './rescue.ts';
 import { availableCombatTechniques, combatArtCost, combatArtsDisabled } from './techniques.ts';
 import { assertPerformConfigured } from '../perform.ts';
+import { adjacentPoints, landingError } from './placement.ts';
+import { applySkillMovement } from './skillMovement.ts';
+import { applyBoardBenefits, boardSkillBenefits } from './boardSkills.ts';
+import { canRecoverHP } from './bosses.ts';
+import { isLivingProfile } from '../personalSkills.ts';
 
-type StaffEffectKey = 'heal' | 'restore' | 'berserk' | 'broken' | 'shocked' | 'silenced' | 'cease-conflict';
+type StaffEffectKey = 'heal' | 'restore' | 'rescue' | 'warp' | 'berserk' | 'broken' | 'shocked' | 'silenced' | 'cease-conflict';
 type StaffTechnique = 'revitalize' | 'heavenly-light';
 type StaffStrategy = 'imbue' | 'multitask';
 interface StaffEffect {
@@ -41,6 +46,12 @@ export function staffEffects(weapon: Item): StaffEffect[] {
   if (refines.some(refine => refine.tags.has('statusCure:all'))) {
     effects.push({ key: 'restore', name: 'Restore', range: extended ? 7 : 1, hostile: false });
   }
+  if (refines.some(refine => refine.tags.has('effect:teleport') && refine.tags.has('requires:adjacentDestination'))) {
+    effects.push({ key: 'rescue', name: 'Rescue', range: 7, hostile: false });
+  }
+  if (refines.some(refine => refine.tags.has('effect:teleportAlly') && refine.tags.has('requires:adjacent'))) {
+    effects.push({ key: 'warp', name: 'Warp', range: 7, hostile: false });
+  }
   for (const effect of DEBILITATING) {
     if (refines.some(refine => refine.tags.has(effect.tag) && refine.tags.has('target:enemy'))) {
       effects.push({ key: effect.key, name: effect.name, range: extended ? 7 : 2, hostile: true });
@@ -58,6 +69,28 @@ interface StaffPlan {
   technique?: StaffTechnique;
   strategy?: StaffStrategy;
   cost: number;
+  destination?: Point;
+}
+
+export function staffDestinations(token: Token, target: Token, key: 'rescue' | 'warp'): Point[] {
+  const source = token.document, mover = target.document;
+  const scene = source.parent;
+  if (!scene || mover.parent?.id !== scene.id) throw new Error('Both units must be on the same scene.');
+  const size = scene.grid.size;
+  if (size <= 0 || scene.grid.type !== undefined && scene.grid.type !== 1) {
+    throw new Error('Staff teleportation requires a square-grid scene.');
+  }
+  const points: Point[] = key === 'rescue' ? adjacentPoints(source, mover) : [];
+  if (key === 'warp') {
+    for (let x = -7 - mover.width + 1; x < source.width + 7; x++) {
+      for (let y = -7 - mover.height + 1; y < source.height + 7; y++) {
+        const point = { x: source.x + x * size, y: source.y + y * size };
+        const distance = tokenDocumentDistance(source, { ...point, width: mover.width, height: mover.height, parent: scene });
+        if (distance >= 1 && distance <= 7) points.push(point);
+      }
+    }
+  }
+  return points.filter(point => (point.x !== mover.x || point.y !== mover.y) && !landingError(mover, point));
 }
 
 function alliedTo(source: TokenDocument, target: TokenDocument): boolean {
@@ -75,12 +108,14 @@ function healingTechniques(profile: UnitProfile, effect: string): { key: StaffTe
 
 function staffStrategies(profile: UnitProfile, effect: string): { key: StaffStrategy; name: string; cost: number }[] {
   if (combatArtsDisabled(profile)) return [];
-  const key = effect === 'heal' ? 'imbue' : effect === 'restore' ? 'multitask' : null;
+  const key = effect === 'heal' ? 'imbue' : ['restore', 'rescue', 'warp'].includes(effect) ? 'multitask' : null;
   return profile.skillList.flatMap(skill => skill.key === key && skill.type === 'strategy' && skill.tags.includes('combatArt')
     ? [{ key, name: skill.name, cost: combatArtCost(profile, 2) }] : []);
 }
 
-export function validateStaffEffect(token: Token, target: Token, key: string, requester: GameUser, technique?: string, strategy?: string): StaffPlan {
+export function validateStaffEffect(
+  token: Token, target: Token, key: string, requester: GameUser, technique?: string, strategy?: string, destination?: Point
+): StaffPlan {
   if (isCarried(token.document) || isCarried(target.document)) throw new Error('A carried unit is not on the battlefield.');
   const actor = token.actor;
   const targetActor = target.actor;
@@ -92,26 +127,25 @@ export function validateStaffEffect(token: Token, target: Token, key: string, re
   if (!requester.isGM && !Array.from(requester.targets).some(entry => entry.document.uuid === target.document.uuid)) {
     throw new Error('Target the unit before using a staff effect.');
   }
-  const profile = buildUnitProfile(actor, { weaponTags });
-  const targetProfile = buildUnitProfile(targetActor, { weaponTags });
+  const sourceBoard = boardSkillBenefits(token.document, undefined, false);
+  const profile = applyBoardBenefits(buildUnitProfile(actor, { weaponTags }), sourceBoard);
+  const targetProfile = applyBoardBenefits(buildUnitProfile(targetActor, { weaponTags }), boardSkillBenefits(target.document, undefined, false));
   const weapon = profile.equipped && actor.items.get(profile.equipped.id);
   if (!weapon || weapon.system.weaponGroup !== 'staff' || !canEquipWeapon(actor, weapon)) {
     throw new Error('Equip a proficient staff first.');
   }
   if (profile.status.blocksMagic) throw new Error('Silenced units cannot use Staff Effects.');
-  if (targetProfile.currentHP <= 0) throw new Error('The target is defeated.');
+  if (sourceBoard?.magicSealed) throw new Error('Magic Seal prevents this unit from using Staff Effects.');
+  if (!isLivingProfile(targetProfile)) throw new Error('The target is defeated.');
   const cease = availableCombatTechniques(profile, targetProfile).find(option => option.key === 'cease-conflict');
   const effect = key === 'cease-conflict' && cease
     ? { key: 'cease-conflict' as const, name: cease.name, range: profile.equipped!.range.max, hostile: true }
     : staffEffects(weapon).find(entry => entry.key === key);
   if (!effect) throw new Error('That staff effect is not available or is not automated.');
-  if (key !== 'cease-conflict' && weaponRefines(weapon).some(refine =>
-    refine.tags.has('damage:5') && (refine.tags.has('target:any') || refine.tags.has('target:self')))) {
-    throw new Error('Harmful and Sacrificial staff effects require manual resolution.');
-  }
   const distance = tokenDocumentDistance(token.document, target.document);
   const minRange = key === 'cease-conflict' ? profile.equipped!.range.min : 1;
-  if (distance < minRange || distance > effect.range) throw new Error(`${effect.name} requires range ${minRange}-${effect.range}.`);
+  const maxRange = key === 'warp' ? 1 : effect.range;
+  if (distance < minRange || distance > maxRange) throw new Error(`${effect.name} requires range ${minRange}-${maxRange}.`);
   const sourcePhase = unitPhase(game.combat, token.document);
   const targetPhase = unitPhase(game.combat, target.document);
   let allied: boolean;
@@ -125,13 +159,22 @@ export function validateStaffEffect(token: Token, target: Token, key: string, re
     allied = source === destination;
   }
   if (effect.hostile === allied) throw new Error(effect.hostile ? 'Target an enemy.' : 'Target an ally.');
+  if (key === 'rescue' || key === 'warp') {
+    if (!destination || !staffDestinations(token, target, key).some(point => point.x === destination.x && point.y === destination.y)) {
+      throw new Error('Choose a legal, unoccupied staff teleport destination within range.');
+    }
+  } else if (destination !== undefined) throw new Error('This staff effect does not use a destination.');
   const selected = healingTechniques(profile, key).find(option => option.key === technique);
   if (technique && !selected) throw new Error('That Technique is not learned or cannot be used with this staff effect.');
   const selectedStrategy = staffStrategies(profile, key).find(option => option.key === strategy);
   if (strategy && !selectedStrategy) throw new Error('That Strategy is not learned or cannot be used with this staff effect.');
+  if ((key === 'heal' || strategy === 'multitask') && !canRecoverHP(targetActor, targetProfile)) {
+    throw new Error('This unit cannot recover HP while defeated or linked to an on-field Divide copy.');
+  }
   const cost = (key === 'cease-conflict' ? cease!.cost : selected?.cost ?? 0) + (selectedStrategy?.cost ?? 0);
   if (cost > profile.derived.charge) throw new Error('Not enough Charge for the selected staff Combat Arts.');
-  return { token, target, profile, targetProfile, effect, technique: selected?.key, strategy: selectedStrategy?.key, cost };
+  return { token, target, profile, targetProfile, effect, technique: selected?.key, strategy: selectedStrategy?.key, cost,
+    destination: destination ? { x: destination.x, y: destination.y } : undefined };
 }
 
 function escapeText(value: string): string {
@@ -141,7 +184,7 @@ function escapeText(value: string): string {
 }
 
 export async function applyStaffEffect(plan: StaffPlan): Promise<void> {
-  const { token, target, profile, targetProfile, effect, technique, strategy, cost } = plan;
+  const { token, target, profile, targetProfile, effect, technique, strategy, cost, destination } = plan;
   const actor = token.actor!;
   const targetActor = target.actor!;
   let result: string;
@@ -156,7 +199,7 @@ export async function applyStaffEffect(plan: StaffPlan): Promise<void> {
     const hp = Math.min(targetProfile.totals.hp, targetProfile.currentHP + amount);
     const healed = hp - targetProfile.currentHP;
     await targetActor.update({ 'system.resources.hp.value': hp });
-    if (profile.skills.has('live-to-serve')) {
+    if (profile.skills.has('live-to-serve') && canRecoverHP(actor, profile)) {
       await actor.update({ 'system.resources.hp.value': Math.min(profile.totals.hp, profile.currentHP + healed) });
     }
     result = `restores ${healed} HP`;
@@ -169,21 +212,30 @@ export async function applyStaffEffect(plan: StaffPlan): Promise<void> {
     await targetActor.update({ 'system.inventory.equipped': '' });
     await syncRefineEffects(targetActor, null, []);
     result = 'unequips their weapon and immediately ends combat';
+  } else if (effect.key === 'rescue' || effect.key === 'warp') {
+    if (!destination) throw new Error('The staff teleport destination is missing.');
+    await applySkillMovement(token.document, {
+      placements: [{ token: target.document, path: [{ x: target.document.x, y: target.document.y }, destination] }],
+      transitThrough: [], teleport: true
+    });
+    result = `teleports to (${destination.x / token.document.parent!.grid.size}, ${destination.y / token.document.parent!.grid.size})`;
   } else {
     const rescue = rescueCombatContext(token.document, target.document);
     const mode = accuracyMode(profile.derived.hit, targetProfile.derived.avoid, {
       forceAdvantage: !!rescue.defenderRescuePenalty, forceDisadvantage: !!rescue.attackerRescuePenalty
     });
-    const pool = await rollDicePool(mode === 'normal' ? 1 : 2);
+    const monstrous = targetProfile.skills.has('monstrous');
+    const pool = await rollDicePool(mode === 'normal' && !monstrous ? 1 : 2);
     roll = pool.roll;
     let dice = [pool.next()];
-    if (mode !== 'normal') dice.push(pool.next());
+    if (mode !== 'normal' || monstrous) dice.push(pool.next());
     while (true) {
       const replacement = await reviewDivineDice(dice, dice.map((_, index) => `${token.name}: staff accuracy die ${index + 1}`), 'Staff', !!token.document.hidden || !!target.document.hidden);
       if (!replacement) break;
       dice = replacement;
     }
-    const value = mode === 'advantage' ? Math.max(...dice) : mode === 'disadvantage' ? Math.min(...dice) : dice[0]!;
+    const value = monstrous ? Math.min(...dice)
+      : mode === 'advantage' ? Math.max(...dice) : mode === 'disadvantage' ? Math.min(...dice) : dice[0]!;
     const hit = value + profile.derived.hit > targetProfile.derived.avoid;
     const applied = hit && await applyStatus(targetActor, effect.key, {
       source: actor, phaseOwner: unitPhase(game.combat, token.document) ?? token.document.disposition,
@@ -206,8 +258,9 @@ export async function applyStaffEffect(plan: StaffPlan): Promise<void> {
       if (!ally || ally.type !== 'unit' || seen.has(ally.uuid) || isCarried(other) || !alliedTo(token.document, other)) continue;
       seen.add(ally.uuid);
       const allyProfile = buildUnitProfile(ally, { weaponTags });
-      if (allyProfile.currentHP <= 0) continue;
+      if (!isLivingProfile(allyProfile)) continue;
       if (technique === 'heavenly-light') {
+        if (!canRecoverHP(ally, allyProfile)) continue;
         const hp = Math.min(allyProfile.totals.hp, allyProfile.currentHP + 10);
         const healed = hp - allyProfile.currentHP;
         if (!healed) continue;
@@ -221,6 +274,17 @@ export async function applyStaffEffect(plan: StaffPlan): Promise<void> {
           hiddenAffected ||= !!other.hidden;
         }
       }
+    }
+  }
+  if (effect.key !== 'cease-conflict') {
+    const refines = weaponRefines(actor.items.get(profile.equipped!.id));
+    for (const [recipient, tag, name] of [
+      [targetActor, 'target:any', 'Harmful'], [actor, 'target:self', 'Sacrificial']
+    ] as const) {
+      if (!refines.some(refine => refine.tags.has('damage:5') && refine.tags.has(tag))) continue;
+      const hp = Math.max(0, recipient.system.resources.hp.value - 5);
+      await recipient.update({ 'system.resources.hp.value': hp });
+      result += `; ${name}: ${recipient === actor ? 'user' : 'target'} loses 5 HP (${hp} HP remaining)`;
     }
   }
   await actor.update({ 'system.charge': profile.derived.charge - cost + 1 });
@@ -248,12 +312,12 @@ export async function promptStaffEffect(token: Token, target: Token, allowCombat
   const foe = target.actor && buildUnitProfile(target.actor, { weaponTags });
   const cease = foe && availableCombatTechniques(profile, foe).find(option => option.key === 'cease-conflict');
   const options = staffEffects(weapon).map(effect =>
-    `<option value="${effect.key}">${effect.name} (range 1-${effect.range})</option>`).join('');
+    `<option value="${effect.key}">${effect.name} (${effect.key === 'warp' ? 'adjacent ally; destination range 1-7' : `range 1-${effect.range}`})</option>`).join('');
   const disarm = cease ? `<option value="cease-conflict">Cease Conflict (${cease.cost} Charge)</option>` : '';
   const combat = allowCombat ? '<option value="combat">Initiate combat</option>' : '';
   const choice = await foundry.applications.api.DialogV2.prompt({
     window: { title: 'Staff Effects' },
-    content: `<p>Choose an effect for the targeted unit. Rescue and Warp require manual resolution.</p><select name="effect">${options}${disarm}${combat}</select>`,
+    content: `<p>Choose an effect for the targeted unit. Rescue and Warp let you select a destination without spending either unit's movement.</p><select name="effect">${options}${disarm}${combat}</select>`,
     ok: { label: 'Use', callback: (_event: Event, button: HTMLButtonElement) =>
       (button.form?.elements.namedItem('effect') as HTMLSelectElement).value }
   });
@@ -261,6 +325,26 @@ export async function promptStaffEffect(token: Token, target: Token, allowCombat
   if (choice === 'combat' && allowCombat) return true;
   if (typeof choice !== 'string' || !(choice === 'cease-conflict' && cease) && !staffEffects(weapon).some(effect => effect.key === choice)) {
     throw new Error('Select an available staff effect.');
+  }
+  let destination: Point | undefined;
+  if (choice === 'rescue' || choice === 'warp') {
+    const points = staffDestinations(token, target, choice);
+    if (!points.length) throw new Error('There are no legal staff teleport destinations.');
+    validateStaffEffect(token, target, choice, game.user, undefined, undefined, points[0]);
+    const selected = await foundry.applications.api.DialogV2.prompt({
+      window: { title: `${choice === 'warp' ? 'Warp' : 'Rescue'} Destination` },
+      content: `<p>Choose a destination for ${escapeText(target.name)}. No movement is spent.</p>
+        <select name="destination" aria-label="Staff teleport destination">${points.map((point, index) =>
+          `<option value="${index}">Column ${point.x / token.document.parent!.grid.size + 1}, Row ${point.y / token.document.parent!.grid.size + 1}</option>`
+        ).join('')}</select>`,
+      ok: { label: 'Choose destination', callback: (_event: Event, button: HTMLButtonElement) =>
+        (button.form!.elements.namedItem('destination') as HTMLSelectElement).value }
+    });
+    if (selected === null || selected === undefined) return false;
+    if (typeof selected !== 'string' || !/^\d+$/.test(selected) || !points[Number(selected)]) {
+      throw new Error('Choose a legal staff teleport destination.');
+    }
+    destination = points[Number(selected)];
   }
   let technique: string | undefined, strategy: string | undefined;
   const techniques = healingTechniques(profile, choice);
@@ -304,8 +388,8 @@ export async function promptStaffEffect(token: Token, target: Token, allowCombat
     technique = selection.technique || undefined;
     strategy = selection.strategy || undefined;
   }
-  validateStaffEffect(token, target, choice, game.user, technique, strategy);
+  validateStaffEffect(token, target, choice, game.user, technique, strategy, destination);
   const { requestStaffEffect } = await import('./authority.ts');
-  await requestStaffEffect(token, target, choice, technique, strategy);
+  await requestStaffEffect(token, target, choice, technique, strategy, destination);
   return false;
 }

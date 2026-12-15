@@ -1,0 +1,28 @@
+<div class="hol-sheet-inner">
+    <header class="command-header"><img src="{{img}}" alt=""><div><strong>{{name}}</strong><small>{{#if isWall}}Targetable destructible terrain{{else}}Targetable treasure chest{{/if}}</small></div></header>
+    <fieldset {{#unless isGM}}disabled{{/unless}}>
+        <label>Name <input type="text" name="name" value="{{name}}"></label>
+        <label>Type <select name="system.kind" {{#if onScene}}disabled{{/if}}>
+            <option value="wall" {{#if isWall}}selected{{/if}}>Cracked Wall</option>
+            <option value="chest" {{#if isChest}}selected{{/if}}>Treasure Chest</option>
+        </select></label>
+        {{#if isWall}}
+        <p>Impassable until destroyed. Combat uses 0 Speed, Defense, Resistance and Avoid; this object cannot counterattack.</p>
+        <label>Maximum HP (20-50) <input type="number" name="system.maxHP" min="20" max="50" value="{{system.maxHP}}"></label>
+        <label>Current HP <input type="number" name="system.resources.hp.value" min="0" max="50" value="{{system.resources.hp.value}}"></label>
+        <label>Linked native wall IDs <input type="text" name="system.wallIds" value="{{system.wallIds}}" placeholder="Comma-separated wall IDs"></label>
+        {{#if onScene}}<button type="button" class="hol-button" data-action="linkWalls"><i class="fas fa-link"></i> Link selected native walls</button>{{/if}}
+        <small>Optional: leave this sheet open, switch to the Walls layer, select native walls, then link them here. At 0 HP, their movement, vision, light and sound restrictions are removed. Repairing restores them. Each wall may link to only one object.</small>
+        {{else}}
+        <p>Drop a weapon or consumable here to assign the reward, or paste its UUID. Opening gives a separate copy to the opening unit.</p>
+        <label>Reward Item UUID <input type="text" name="system.lootUuid" value="{{system.lootUuid}}" placeholder="Drop an Item onto this sheet"></label>
+        <label>Chest state <select name="system.openState">
+            <option value="closed" {{#if isClosed}}selected{{/if}}>Closed</option>
+            <option value="opening" {{#if isOpening}}selected{{/if}}>Opening - GM review required</option>
+            <option value="open" {{#if isOpen}}selected{{/if}}>Opened</option>
+        </select></label>
+        <small>Only reset a chest after checking its awarded loot, key uses and spent action. Copied tokens retain their current state.</small>
+        {{/if}}
+        {{#if isGM}}<button type="submit" class="hol-button primary"><i class="fas fa-save"></i> Save Object</button>{{/if}}
+    </fieldset>
+</div>

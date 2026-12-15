@@ -6,6 +6,11 @@ import { SYSTEM_ID, chatTemplate } from '../constants.ts';
 import { STATUS_DEFS, applyStatus, clearStatusesOnKO } from '../effects/statuses.ts';
 import { unitPhase } from './phaseState.ts';
 import { syncRefineEffects } from '../effects/buffs.ts';
+import { syncObjectWalls } from '../mapObjects/objects.ts';
+import { readBossState } from './bosses.ts';
+import { isLivingActor } from '../personalSkills.ts';
+import { buildUnitProfile } from '../rules.ts';
+import { weaponTags } from '../refineIndex.ts';
 import type { CombatForecast, CombatResult, CombatSide, UnitProfile } from '../../types/hol.ts';
 
 /** Grid distance between two tokens, measured in tiles. */
@@ -76,14 +81,33 @@ export async function applyCombatResult(
     const actor = tokens[side].actor;
     if (!actor) continue;
 
+    if (actor.type === 'mapObject') {
+      await actor.update({ 'system.resources.hp.value': result.hp[side] });
+      await syncObjectWalls(tokens[side].document);
+      continue;
+    }
     const update: Record<string, unknown> = { 'system.resources.hp.value': result.hp[side] };
+    if (result.deferredKO?.[side]) update[`flags.${SYSTEM_ID}.deferredKO`] = result.deferredKO[side];
+    else if (result.forACauseReviewed?.includes(side)) update[`flags.${SYSTEM_ID}.deferredKO`] = null;
+    const spentMarkers = result.markersSpent?.[side] ?? 0;
+    if (spentMarkers) {
+      const state = readBossState(actor);
+      if (!state || state.markers < spentMarkers) throw new Error('Boss markers changed during combat; the GM must check the exchange.');
+      update[`flags.${SYSTEM_ID}.boss.markers`] = state.markers - spentMarkers;
+      const next = actor.clone({ flags: { [SYSTEM_ID]: { boss: { ...state, markers: state.markers - spentMarkers } } } });
+      result.hp[side] = buildUnitProfile(next, { weaponTags }).totals.hp;
+      update['system.resources.hp.value'] = result.hp[side];
+    }
     const charge = result.chargeGained[side];
     const spent = result.chargeSpent?.[side] ?? 0;
     if (charge || spent) update['system.charge'] = Number(actor.system.charge ?? 0) - spent + charge;
     if (result.unequipped === side) update['system.inventory.equipped'] = '';
 
-    await actor.update(update);
+    await actor.update(update, { holForACauseReviewed: result.forACauseReviewed?.includes(side) ?? false,
+      holMarkerReset: spentMarkers > 0 });
+    result.defeated[side] = !isLivingActor(actor);
     if (result.unequipped === side) await syncRefineEffects(actor, null, []);
+    if (result.hp[side] <= 0 || spentMarkers || result.forACauseReviewed?.includes(side)) await clearStatusesOnKO(actor);
 
     // Statuses land after the exchange (rules p.29) and are owned by whoever
     // inflicted them, so their phase is the one that counts them down.
@@ -99,7 +123,6 @@ export async function applyCombatResult(
     }
 
     // A unit at 0 HP sheds every status, Injured included (rules p.29).
-    if (result.hp[side] <= 0) await clearStatusesOnKO(actor);
   }
 
   await postCombatCard({ attackerToken, defenderToken, forecast, result, roll });
@@ -179,7 +202,8 @@ export function diceNeeded(forecast: CombatForecast): number {
   for (const entry of forecast.order) {
     if (entry.techniques?.some(option => option.key === 'cease-conflict')) break;
     const profile = entry.profile ?? forecast[entry.side];
-    if (!profile.automaticHit || !profile.automaticCrit) total += profile.mode === 'normal' ? 1 : 2;
+    if (profile.statusRollLower) total += 2;
+    else if (!profile.automaticHit || !profile.automaticCrit) total += profile.mode === 'normal' ? 1 : 2;
   }
   return total;
 }

@@ -10,6 +10,20 @@ export interface SeededItem {
   flags?: Record<string, unknown>;
 }
 
+/** Never prune a folder containing custom documents or child folders. */
+export async function removeEmptyFolders(pack: CompendiumCollection, names: ReadonlySet<string>): Promise<void> {
+  const documents = await pack.getDocuments();
+  const folders = Array.from(pack.folders);
+  for (const folder of folders) {
+    if (!names.has(folder.name) || documents.some(doc => doc.toObject().folder === folder.id)
+      || folders.some(child => child.toObject().folder === folder.id)) continue;
+    await folder.delete();
+    if (Array.from(pack.folders).some(entry => entry.id === folder.id)) {
+      throw new Error(`Could not remove empty folder ${folder.name} in ${pack.collection}.`);
+    }
+  }
+}
+
 /**
  * Move known seeded items between packs. Copy first, preserving their document
  * IDs where possible, so a failed move never deletes the only copy.

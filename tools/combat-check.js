@@ -94,6 +94,122 @@ async function reflexCombat(attacker, defender, { distance = 1, allies = [], cho
 }
 
 const tests = {
+  'Monstrous uses the first weapon accuracy die for damage and the lower die for status': () => {
+    const attacker = profile({ hit: 3, tags: ['status:poisoned', 'requires:hit', 'requires:initiator'] });
+    const defender = profile({ group: null, skills: ['monstrous'], avoid: 5, hp: 100 });
+    const forecast = buildForecast({ attacker, defender });
+    assert.equal(diceNeeded(forecast), 2);
+    const result = resolveCombat(forecast, { attacker: { hp: 30, maxHp: 30 }, defender: { hp: 100, maxHp: 100 } },
+      fixedRolls([10, 1]));
+    assert.equal(result.log[0].hit, true);
+    assert.equal(result.log[0].statusHit, false);
+    assert.equal(result.hp.defender, 89);
+    assert(!result.postCombat.some(entry => entry.type === 'status'));
+    const reversed = resolveCombat(forecast, { attacker: { hp: 30, maxHp: 30 }, defender: { hp: 100, maxHp: 100 } },
+      fixedRolls([1, 20]));
+    assert.equal(reversed.log[0].hit, false, 'a high second die never rescues weapon damage');
+    assert.equal(reversed.hp.defender, 100);
+  },
+  'Anathema scales final magical damage including criticals and Techniques': () => {
+    const foe = profile({ group: null, hp: 100, skills: ['anathema'] });
+    for (const [group, multiplier] of [['anima', 0.5], ['dark', 0.5], ['light', 2], ['sword', 1]]) {
+      const attacker = profile({ group, damageType: group === 'sword' ? 'physical' : 'magical' });
+      const forecast = buildForecast({ attacker, defender: foe });
+      for (const [roll, crit] of [[10, false], [20, true]]) {
+        const result = resolveCombat(forecast, { attacker: { hp: 30, maxHp: 30 }, defender: { hp: 100, maxHp: 100 } }, () => roll);
+        assert.equal(result.log[0].damage, Math.floor(11 * (crit ? 2 : 1) * multiplier), group);
+      }
+    }
+  },
+  'Hexed redirects a qualifying successful accuracy total and blocks foe status and drain': () => {
+    const attacker = profile({ hit: 1, tagGroups: [refineTags('hexed'), ['status:poisoned', 'requires:hit', 'lifesteal:50']] });
+    const defender = profile({ group: null, avoid: 0 });
+    const result = resolveCombat(buildForecast({ attacker, defender }),
+      { attacker: { hp: 30, maxHp: 30 }, defender: { hp: 30, maxHp: 30 } }, fixedRolls([2, 1]));
+    assert.equal(result.log[0].total, 3);
+    assert.equal(result.log[0].backfire, 11);
+    assert.equal(result.hp.attacker, 19);
+    assert.equal(result.hp.defender, 30);
+    assert(!result.postCombat.some(entry => entry.type === 'status'));
+    const miss = resolveCombat(buildForecast({ attacker, defender: profile({ group: null, avoid: 20 }) }),
+      { attacker: { hp: 30, maxHp: 30 }, defender: { hp: 30, maxHp: 30 } }, () => 2);
+    assert.equal(miss.log[0].hit, false);
+    assert.equal(miss.hp.attacker, 19, 'a qualifying missed attack still backfires');
+    assert.equal(miss.hp.defender, 30);
+  },
+  'For a Cause counters at genuine zero HP and must be reviewed again after healing and another lethal strike': () => {
+    const attacker = profile({ atk: 20, hp: 100, spd: 10 });
+    const defender = profile({ atk: 20, currentHP: 10, skills: ['for-a-cause'], tags: ['lifesteal:100'] });
+    const steps = combatSteps(buildForecast({ attacker, defender }),
+      { attacker: { hp: 100, maxHp: 100 }, defender: { hp: 10, maxHp: 30 } }, () => 10);
+    let step = steps.next(), reviews = 0;
+    while (!step.done) {
+      if (step.value.stage === 'knockout') {
+        assert.equal(step.value.target, 'defender');
+        assert.equal(step.value.hp.defender, 0);
+        reviews++;
+        step = steps.next(reviews === 1 ? { deferredKO: { encounterId: 'test', round: 2, phase: 'Player' } } : {});
+      } else step = steps.next();
+    }
+    assert.equal(reviews, 2);
+    assert.deepEqual(step.value.log.map(entry => entry.side), ['attacker', 'defender', 'attacker']);
+    assert.equal(step.value.defeated.defender, true);
+    assert.equal(step.value.deferredKO.defender, undefined);
+  },
+  'Reciprocal charges exactly five HP after initiating, never when defending': () => {
+    const reciprocal = profile({ group: 'curse', tagGroups: [refineTags('reciprocal')] });
+    const unarmed = profile({ group: null, hp: 100 });
+    const result = resolveCombat(buildForecast({ attacker: reciprocal, defender: unarmed }),
+      { attacker: { hp: 30, maxHp: 30 }, defender: { hp: 100, maxHp: 100 } }, () => 10);
+    assert.equal(result.hp.attacker, 25);
+    assert.equal(result.postCombat.filter(entry => entry.target === 'attacker' && entry.type === 'damage').length, 1);
+    const reverse = resolveCombat(buildForecast({ attacker: unarmed, defender: reciprocal }),
+      { attacker: { hp: 100, maxHp: 100 }, defender: { hp: 30, maxHp: 30 } }, () => 10);
+    assert(!reverse.postCombat.some(entry => entry.type === 'damage'));
+  },
+  'Siege uses only weapon power and never follows up': () => {
+    const attacker = profile({ group: 'siege', atk: 100, spd: 30, range: { min: 3, max: 10 } });
+    attacker.usingSiege = true;
+    const defender = profile({ group: null, hp: 100 });
+    const forecast = buildForecast({ attacker, defender, distance: 5 });
+    assert.equal(forecast.attacker.power, 6);
+    assert.equal(forecast.attacker.attackCount, 1);
+    assert.equal(forecast.attackerFollowUp, false);
+  },
+  'Barriers halve only attacks against an intact targeted square': () => {
+    const attacker = profile(), defender = profile({ group: null });
+    const state = { attacker: { hp: 30, maxHp: 30 }, defender: { hp: 30, maxHp: 30 } };
+    const intact = buildForecast({ attacker, defender, context: { defenderBarrier: true } });
+    const broken = buildForecast({ attacker, defender });
+    assert.equal(resolveCombat(intact, state, () => 10).log[0].damage, 5);
+    assert.equal(resolveCombat(broken, state, () => 10).log[0].damage, 11);
+    assert.equal(buildForecast({ attacker, defender, context: { attackerBlocked: true } }).attacker.canAct, false);
+  },
+  'Simultaneous lethal damage and reflection consume both bosses markers before ending combat': () => {
+    const attacker = profile({ currentHP: 5 }), defender = profile({ currentHP: 10 });
+    attacker.markers = defender.markers = 1;
+    const steps = combatSteps(buildForecast({ attacker, defender }),
+      { attacker: { hp: 5, maxHp: 30 }, defender: { hp: 10, maxHp: 30 } }, () => 10);
+    let step = steps.next();
+    while (!step.done) step = steps.next(step.value.stage === 'before' ? { reflect: true } : undefined);
+    assert.deepEqual(step.value.markersSpent, { attacker: 1, defender: 1 });
+    assert.deepEqual(step.value.hp, { attacker: 30, defender: 30 });
+    assert.deepEqual(step.value.defeated, { attacker: false, defender: false });
+    assert.equal(step.value.log.length, 1);
+  },
+  'An HP marker absorbs no overflow, clears pending statuses and immediately ends the exchange': () => {
+    const attacker = profile({ atk: 50, spd: 30, tags: ['status:poisoned', 'requires:hit'] });
+    const defender = profile({ hp: 10 });
+    defender.markers = 1;
+    const result = resolveCombat(buildForecast({ attacker, defender }),
+      { attacker: { hp: 30, maxHp: 30 }, defender: { hp: 10, maxHp: 10 } }, () => 10);
+    assert.equal(result.log.length, 1);
+    assert.equal(result.log[0].markerSpent, 'defender');
+    assert.equal(result.markersSpent.defender, 1);
+    assert.equal(result.hp.defender, 10);
+    assert.equal(result.defeated.defender, false);
+    assert(!result.postCombat.some(entry => entry.target === 'defender'));
+  },
   'Bane reserves 1+X for the whole combat, requires a dagger and never discounts its variable cost': () => {
     const attacker = withTechniques(profile({ group: 'dagger', spd: 10 }), ['bane', 'quickened-pulse'], 6);
     const defender = profile({ group: null, hp: 100 });

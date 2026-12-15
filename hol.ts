@@ -10,11 +10,15 @@ import HolSkillSheet from './modules/sheets/holSkillSheet.ts';
 import HolActorSheet from './modules/sheets/holActorSheet.ts';
 import { SYSTEM_ID } from './modules/constants.ts';
 import { buildRefineIndex } from './modules/refineIndex.ts';
-import { moveSeededItems, refreshSeededItems, withUnlockedPacks } from './modules/compendium.ts';
+import { moveSeededItems, refreshSeededItems, removeEmptyFolders, withUnlockedPacks } from './modules/compendium.ts';
 import UnitData from './modules/data/unitData.ts';
+import MapObjectData from './modules/data/mapObjectData.ts';
+import HolMapObjectSheet from './modules/sheets/holMapObjectSheet.ts';
+import { registerMapObjects } from './modules/mapObjects/register.ts';
 import { WeaponData, SkillData, RefineData, ConsumableData } from './modules/data/itemData.ts';
 import HeroesOfLiteActor from './modules/documents/holActor.ts';
 import HeroesOfLiteItem from './modules/documents/holItem.ts';
+import HeroesOfLiteToken, { registerKeenVision } from './modules/documents/holToken.ts';
 import { SCHEMA_VERSION, migrateIfNeeded } from './modules/migration.ts';
 import { statusEffectConfig } from './modules/effects/statuses.ts';
 import { registerTerrainAutomation } from './modules/automation/terrain.ts';
@@ -29,6 +33,9 @@ import { registerPostCombatMovementPrompts } from './modules/combat/movementProm
 import { registerReflexPrompts } from './modules/combat/reflexPrompt.ts';
 import { registerCommerce } from './modules/commerce.ts';
 import { registerRefineRewardPrompts } from './modules/sheets/commerceApp.ts';
+import { registerInventoryTransactions } from './modules/inventoryTransactions.ts';
+import { registerUtilityItems } from './modules/mapObjects/utilityItems.ts';
+import { registerBossActions } from './modules/combat/bosses.ts';
 import {
   registerApi,
   registerChatCommands,
@@ -53,7 +60,9 @@ Hooks.once('init', function () {
 
   CONFIG.Actor.documentClass = HeroesOfLiteActor;
   CONFIG.Item.documentClass = HeroesOfLiteItem;
-  CONFIG.Actor.dataModels = { unit: UnitData };
+  CONFIG.Token.documentClass = HeroesOfLiteToken;
+  registerKeenVision();
+  CONFIG.Actor.dataModels = { unit: UnitData, mapObject: MapObjectData };
   CONFIG.Item.dataModels = {
     weapon: WeaponData,
     skill: SkillData,
@@ -76,6 +85,9 @@ Hooks.once('init', function () {
     types: ['unit'],
     makeDefault: true,
     label: 'HoL Character Sheet'
+  });
+  Actors.registerSheet(SYSTEM_ID, HolMapObjectSheet, {
+    types: ['mapObject'], makeDefault: true, label: 'HoL Map Object'
   });
 
   const itemSheets = [
@@ -119,6 +131,7 @@ Hooks.once('init', function () {
   registerChatCommands();
   registerSceneControls();
   registerTerrainAutomation();
+  registerMapObjects();
   registerTurnAutomation();
   registerSupportAutomation();
   registerCombatAuthority();
@@ -126,6 +139,9 @@ Hooks.once('init', function () {
   registerReflexPrompts();
   registerCreationAuthority();
   registerCommerce();
+  registerInventoryTransactions();
+  registerUtilityItems();
+  registerBossActions();
   registerRefineRewardPrompts();
   registerPhaseTracker();
   registerMovementAutomation();
@@ -312,6 +328,7 @@ async function seedRefines(refines: Record<string, any>[]) {
     await moveSeededItems(playerPack, gmPack, new Set(gmData.map(refine => refine.id)));
     await refreshSeededItems(playerPack, playerData);
     await refreshSeededItems(gmPack, gmData);
+    await removeEmptyFolders(playerPack, new Set(['Gm Only', 'GM Only', 'GM-Only', 'gmOnly']));
     console.log(`HoL | Refreshed ${playerData.length} player and ${gmData.length} GM refines`);
   });
 }

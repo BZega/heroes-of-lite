@@ -10,6 +10,8 @@
 /*  Primitives                                   */
 /* -------------------------------------------- */
 
+import type { DeferredKOState } from '../modules/personalSkills.ts';
+
 export type StatKey = 'hp' | 'atk' | 'spd' | 'dex' | 'def' | 'res' | 'luck';
 export type ModifierKey = 'power' | 'tri' | 'hit' | 'avoid' | 'crit' | 'mov';
 export type MovementType = 'infantry' | 'cavalry' | 'flier' | 'armor';
@@ -169,6 +171,10 @@ export interface NonCombatStats {
 
 /** Everything the sheet and the combat engine need about a unit. */
 export interface UnitProfile {
+  usingSiege?: boolean;
+  deferredKO?: boolean;
+  markers?: number;
+  mapObject?: 'wall' | 'chest';
   level: number;
   movementType: MovementType;
   statuses: Set<StatusKey>;
@@ -242,6 +248,12 @@ export type AccuracyMode = 'normal' | 'advantage' | 'disadvantage';
 
 /** One combatant's figures for a single matchup. */
 export interface ForecastSide {
+  healingBlocked?: boolean;
+  forACause?: boolean;
+  statusRollLower?: boolean;
+  damageMultiplier?: number;
+  barrier?: boolean;
+  deferredKO?: boolean;
   armed: boolean;
   weaponName: string;
   weaponGroup: string;
@@ -295,6 +307,8 @@ export interface StrikeOrderEntry {
 }
 
 export interface CombatForecast {
+  markers?: Record<CombatSide, number>;
+  rebuildStrike?: (side: CombatSide, strike: number, hp: Record<CombatSide, number>) => ForecastSide;
   distance: number;
   turn: number;
   spdDiff: number;
@@ -308,7 +322,26 @@ export interface CombatForecast {
 }
 
 /** Extra matchup facts the board supplies but the pure engine cannot know. */
+export interface BoardSkillBenefits {
+  damageDealt?: number;
+  stats: Partial<StatBlock>;
+  hit: number;
+  avoid: number;
+  active: string[];
+  magicSealed: boolean;
+  rematch: boolean;
+  alliesWithin: (range: number) => number;
+}
+
 export interface CombatContext {
+  attackerHealingBlocked?: boolean;
+  defenderHealingBlocked?: boolean;
+  attackerBarrier?: boolean;
+  defenderBarrier?: boolean;
+  attackerBlocked?: boolean;
+  defenderBlocked?: boolean;
+  attackerBoard?: BoardSkillBenefits;
+  defenderBoard?: BoardSkillBenefits;
   rematch?: boolean;
   attackerTerrainActive?: boolean;
   defenderTerrainActive?: boolean;
@@ -333,6 +366,9 @@ export interface PostCombatEntry {
 }
 
 export interface CombatLogEntry {
+  statusHit?: boolean;
+  backfire?: number;
+  markerSpent?: CombatSide;
   automatic?: boolean;
   side: CombatSide;
   label: string;
@@ -353,6 +389,9 @@ export interface CombatLogEntry {
 }
 
 export interface CombatResult {
+  deferredKO?: Partial<Record<CombatSide, DeferredKOState>>;
+  forACauseReviewed?: CombatSide[];
+  markersSpent?: Partial<Record<CombatSide, number>>;
   hidden?: boolean;
   log: CombatLogEntry[];
   hp: Record<CombatSide, number>;

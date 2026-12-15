@@ -21,9 +21,10 @@ const COSTS: Record<ReflexKey, number> = {
 };
 
 function options(unit: ReflexUnit, keys: ReflexKey[], used: Set<string>): ReflexOption[] {
-  if (unit.hp <= 0 || combatArtsDisabled(unit.profile)) return [];
+  if (unit.hp <= 0 && !unit.profile.deferredKO || combatArtsDisabled(unit.profile)) return [];
   return unit.profile.skillList.flatMap(skill => {
     const key = keys.find(key => key === skill.key);
+    if (key === 'miracle' && unit.hp <= 0) return [];
     if (skill.type !== 'reflex' || !skill.tags.includes('combatArt') || !key
       || used.has(skill.key)) return [];
     const cost = combatArtCost(unit.profile, COSTS[key]);
@@ -35,10 +36,11 @@ function options(unit: ReflexUnit, keys: ReflexKey[], used: Set<string>): Reflex
 export async function reactToStrike(
   window: ReactionWindow, forecast: CombatForecast, units: ReflexUnit[], choose: ChooseReflex
 ): Promise<ReactionOutcome | undefined> {
-  if (window.stage === 'accuracy' || combatArtsDisabled(...units.filter(unit => unit.side).map(unit => unit.profile))) return;
+  if (window.stage !== 'before' && window.stage !== 'hit'
+    || combatArtsDisabled(...units.filter(unit => unit.side).map(unit => unit.profile))) return;
   for (const unit of units) if (unit.side) unit.hp = window.hp[unit.side];
   const target = units.find(unit => unit.side === window.target);
-  if (!target || target.hp <= 0) return;
+  if (!target || target.hp <= 0 && !target.profile.deferredKO) return;
   const notes: string[] = [];
   const outcome: ReactionOutcome = { notes, chargeSpent: 0 };
   const activate = async (unit: ReflexUnit, keys: ReflexKey[], reason: string, apply: (key: ReflexKey) => void): Promise<void> => {

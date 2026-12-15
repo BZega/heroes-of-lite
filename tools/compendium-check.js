@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { refreshSeededItems, withUnlockedPacks } from '../modules/compendium.ts';
+import { refreshSeededItems, removeEmptyFolders, withUnlockedPacks } from '../modules/compendium.ts';
 
 const system = 'heroes-of-lite';
 const pack = {
@@ -71,6 +71,32 @@ await assert.rejects(refreshSeededItems(pack, [seed]), /Duplicate seed ID/);
 assert.equal(calls.length, before);
 
 const lockCalls = [];
+const oldFolders = pack.folders;
+const oldDocuments = pack.documents;
+const deleted = [];
+pack.folders = [
+  { id: 'empty', name: 'GM Only', folder: null },
+  { id: 'custom', name: 'GM Only', folder: null },
+  { id: 'parent', name: 'GM Only', folder: null },
+  { id: 'child', name: 'Custom nested folder', folder: 'parent' },
+  { id: 'unrelated', name: 'Keep', folder: null }
+].map(source => ({
+  ...source, toObject() { return { ...source }; },
+  async delete() { deleted.push(this.id); pack.folders.splice(pack.folders.indexOf(this), 1); }
+}));
+pack.documents = [{ toObject: () => ({ folder: 'custom' }) }];
+await removeEmptyFolders(pack, new Set(['GM Only']));
+assert.deepEqual(deleted, ['empty']);
+assert.deepEqual(pack.folders.map(folder => folder.id), ['custom', 'parent', 'child', 'unrelated']);
+await removeEmptyFolders(pack, new Set(['GM Only']));
+assert.deepEqual(deleted, ['empty'], 'cleanup must be idempotent');
+const cancelled = pack.folders.find(folder => folder.id === 'unrelated');
+cancelled.name = 'GM Only';
+cancelled.delete = async () => {};
+await assert.rejects(removeEmptyFolders(pack, new Set(['GM Only'])), /Could not remove empty folder/);
+pack.folders = oldFolders;
+pack.documents = oldDocuments;
+
 const locked = name => ({
   locked: true,
   async configure({ locked: value }) { this.locked = value; lockCalls.push(`${name}:${value}`); }

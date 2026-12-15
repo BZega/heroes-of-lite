@@ -83,8 +83,10 @@ const tonicKey = (item: Item): string =>
  * A tonic grants its bonus until the end of the map, replacing the previous
  * stat-boosting consumable.
  */
-export function tonicEffectData(item: Item): BuffEffectData | null {
+export function tonicEffectData(item: Item, multiplier = 1): BuffEffectData | null {
   const changes = bonusChanges(item?.system?.temporaryStatBonuses, { statPath: 'system.temp' });
+  if (!Number.isInteger(multiplier) || multiplier < 1) throw new Error('Invalid item-effect multiplier.');
+  if (multiplier !== 1) for (const change of changes) change.value = String(Number(change.value) * multiplier);
   if (!changes.length) return null;
 
   return buffEffectData(
@@ -94,8 +96,8 @@ export function tonicEffectData(item: Item): BuffEffectData | null {
 }
 
 /** @returns Whether a new tonic effect was created. */
-export async function applyTonic(actor: Actor, item: Item): Promise<boolean> {
-  const data = tonicEffectData(item);
+export async function applyTonic(actor: Actor, item: Item, multiplier = 1): Promise<boolean> {
+  const data = tonicEffectData(item, multiplier);
   if (!data) return false;
 
   const previous = buffEffects(actor, BUFF_KINDS.tonic);

@@ -64,6 +64,14 @@ Handlebars.registerHelper('selectOptions', (choices, options) => {
 
 /** Every window the system can open, with the classes Foundry applies to each. */
 export const WINDOWS = [
+  ...['wall', 'chest'].map(kind => ({
+    slug: `map-object-${kind}`, title: kind === 'wall' ? 'Cracked Wall' : 'Treasure Chest',
+    template: 'map-object-sheet.html', classes: 'map-object-sheet', width: 540, height: 620,
+    context: { name: kind === 'wall' ? 'Cracked Wall' : 'Treasure Chest', img: actorContext.img,
+      isGM: true, isWall: kind === 'wall', isChest: kind === 'chest', isClosed: true, onScene: true,
+      system: { kind, maxHP: 30, resources: { hp: { value: 22 } }, wallIds: 'wall-1,wall-2',
+        lootUuid: 'Compendium.heroes-of-lite.hol-weapons.Item.iron-sword', openState: 'closed' } }
+  })),
   ...[
     { slug: 'shop', context: commerceContext },
     { slug: 'shop-stock', context: { ...commerceContext, title: 'Shop Stock (GM)', shop: false, stock: true, editing: true, chooseActor: false,

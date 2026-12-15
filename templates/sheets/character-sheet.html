@@ -27,6 +27,7 @@
     </header>
 
     <div class="sheet-workflow-bar">
+        <button type="button" data-action="rollCheck"><i class="fas fa-dice-d20"></i> Checks</button>
         {{#unless creationComplete}}<button type="button" data-action="createCharacter"><i class="fas fa-wand-magic-sparkles"></i> Character Creation</button>{{/unless}}
         <button type="button" data-action="learnSkills" {{#unless canLearnSkills}}disabled{{/unless}} title="Choose level, movement, size and proficiency first">Learn Skills</button>
         {{#if canPersonalSkill}}<button type="button" data-action="personalSkill">Personal Skill</button>{{/if}}
@@ -34,10 +35,12 @@
         {{#if canEditPortrait}}
         <button type="button" data-action="shop"><i class="fas fa-store"></i> Shop</button>
         <button type="button" data-action="blacksmith"><i class="fas fa-hammer"></i> Blacksmith</button>
+        <button type="button" data-action="sellGems">Redeem Gems</button>
         {{#if refineRewards}}<button type="button" data-action="refineReward"><i class="fas fa-gem"></i> Level-Up Refine ({{refineRewards}})</button>{{/if}}
         {{/if}}
         {{#if divineDiceEnabled}}<button type="button" data-action="divineDice">Party Divine Dice</button>{{/if}}
-        {{#if isGM}}<button type="button" data-action="optionalRules">Optional Rules (GM)</button>{{/if}}
+        {{#if isGM}}<button type="button" data-action="optionalRules">Optional Rules (GM)</button>
+        <button type="button" data-action="bossConfig">Barriers / HP Markers</button>{{/if}}
     </div>
     <section class="sheet-unit-actions" aria-label="Character actions">
         {{#if sheetActions}}{{{sheetActions}}}{{else}}<p class="hol-hint">Place this character on the scene and select exactly one of its tokens to use movement, combat, skills, staff effects, items, Rescue, Take, Drop, transformation and Wait here.</p>{{/if}}
@@ -271,7 +274,7 @@
                         {{#if overspentPoints}}<p class="hol-hint">Non-combat points overspent: {{overspentPoints}}.</p>{{/if}}
                         <div class="field-grid">
                             <div class="form-group">
-                                <label>Strength</label>
+                                <label>Strength <button type="button" data-action="rollCheck" data-stat="strength" title="Roll Strength"><i class="fas fa-dice-d20"></i></button></label>
                                 <div class="hol-stepper">
                                     <button type="button" class="hol-icon-button" data-action="adjustField" data-field="system.nonCombat.strength" data-delta="-1" data-min="0" data-max="3" title="Decrease">&minus;</button>
                                     <input type="number" name="system.nonCombat.strength" value="{{system.nonCombat.strength}}" min="0" max="3" />
@@ -279,7 +282,7 @@
                                 </div>
                             </div>
                             <div class="form-group">
-                                <label>Intellect</label>
+                                <label>Intellect <button type="button" data-action="rollCheck" data-stat="intellect" title="Roll Intellect"><i class="fas fa-dice-d20"></i></button></label>
                                 <div class="hol-stepper">
                                     <button type="button" class="hol-icon-button" data-action="adjustField" data-field="system.nonCombat.intellect" data-delta="-1" data-min="0" data-max="3" title="Decrease">&minus;</button>
                                     <input type="number" name="system.nonCombat.intellect" value="{{system.nonCombat.intellect}}" min="0" max="3" />
@@ -287,7 +290,7 @@
                                 </div>
                             </div>
                             <div class="form-group">
-                                <label>Perception</label>
+                                <label>Perception <button type="button" data-action="rollCheck" data-stat="perception" title="Roll Perception"><i class="fas fa-dice-d20"></i></button></label>
                                 <div class="hol-stepper">
                                     <button type="button" class="hol-icon-button" data-action="adjustField" data-field="system.nonCombat.perception" data-delta="-1" data-min="0" data-max="3" title="Decrease">&minus;</button>
                                     <input type="number" name="system.nonCombat.perception" value="{{system.nonCombat.perception}}" min="0" max="3" />
@@ -295,7 +298,7 @@
                                 </div>
                             </div>
                             <div class="form-group">
-                                <label>Charisma</label>
+                                <label>Charisma <button type="button" data-action="rollCheck" data-stat="charisma" title="Roll Charisma"><i class="fas fa-dice-d20"></i></button></label>
                                 <div class="hol-stepper">
                                     <button type="button" class="hol-icon-button" data-action="adjustField" data-field="system.nonCombat.charisma" data-delta="-1" data-min="0" data-max="3" title="Decrease">&minus;</button>
                                     <input type="number" name="system.nonCombat.charisma" value="{{system.nonCombat.charisma}}" min="0" max="3" />
@@ -303,15 +306,15 @@
                                 </div>
                             </div>
                             <div class="form-group">
-                                <label>Fate <span class="derived-tag" title="Derived: min(3, floor(Luck / 5))">auto</span></label>
+                                <label>Fate <button type="button" data-action="rollCheck" data-stat="fate" title="Roll Fate"><i class="fas fa-dice-d20"></i></button> <span class="derived-tag" title="Derived: min(3, floor(Luck / 5))">auto</span></label>
                                 <input type="number" value="{{nonCombat.fate}}" readonly disabled tabindex="-1" />
                             </div>
                             <div class="form-group">
-                                <label>Finesse <span class="derived-tag" title="Derived: min(3, floor(Dex / 5))">auto</span></label>
+                                <label>Finesse <button type="button" data-action="rollCheck" data-stat="finesse" title="Roll Finesse"><i class="fas fa-dice-d20"></i></button> <span class="derived-tag" title="Derived: min(3, floor(Dex / 5))">auto</span></label>
                                 <input type="number" value="{{nonCombat.finesse}}" readonly disabled tabindex="-1" />
                             </div>
                             <div class="form-group">
-                                <label>Acrobatics <span class="derived-tag" title="Derived: min(3, floor(Spd / 5))">auto</span></label>
+                                <label>Acrobatics <button type="button" data-action="rollCheck" data-stat="acrobatics" title="Roll Acrobatics"><i class="fas fa-dice-d20"></i></button> <span class="derived-tag" title="Derived: min(3, floor(Spd / 5))">auto</span></label>
                                 <input type="number" value="{{nonCombat.acrobatics}}" readonly disabled tabindex="-1" />
                             </div>
                         </div>
@@ -509,13 +512,13 @@
                 </div>
                 <div class="battle-noncombat-col">
                     <h4>Non-Combat</h4>
-                    <div class="battle-nc-row"><label>Str</label><span>{{nonCombat.strength}}</span></div>
-                    <div class="battle-nc-row"><label>Int</label><span>{{nonCombat.intellect}}</span></div>
-                    <div class="battle-nc-row"><label>Perc</label><span>{{nonCombat.perception}}</span></div>
-                    <div class="battle-nc-row"><label>Cha</label><span>{{nonCombat.charisma}}</span></div>
-                    <div class="battle-nc-row"><label>Acro</label><span>{{nonCombat.acrobatics}}</span></div>
-                    <div class="battle-nc-row"><label>Fin</label><span>{{nonCombat.finesse}}</span></div>
-                    <div class="battle-nc-row"><label>Fate</label><span>{{nonCombat.fate}}</span></div>
+                    <div class="battle-nc-row"><button type="button" data-action="rollCheck" data-stat="strength">Str</button><span>{{nonCombat.strength}}</span></div>
+                    <div class="battle-nc-row"><button type="button" data-action="rollCheck" data-stat="intellect">Int</button><span>{{nonCombat.intellect}}</span></div>
+                    <div class="battle-nc-row"><button type="button" data-action="rollCheck" data-stat="perception">Perc</button><span>{{nonCombat.perception}}</span></div>
+                    <div class="battle-nc-row"><button type="button" data-action="rollCheck" data-stat="charisma">Cha</button><span>{{nonCombat.charisma}}</span></div>
+                    <div class="battle-nc-row"><button type="button" data-action="rollCheck" data-stat="acrobatics">Acro</button><span>{{nonCombat.acrobatics}}</span></div>
+                    <div class="battle-nc-row"><button type="button" data-action="rollCheck" data-stat="finesse">Fin</button><span>{{nonCombat.finesse}}</span></div>
+                    <div class="battle-nc-row"><button type="button" data-action="rollCheck" data-stat="fate">Fate</button><span>{{nonCombat.fate}}</span></div>
                     <div class="battle-nc-row battle-gold"><label>Gold</label><span>{{system.money}} G</span></div>
                 </div>
             </div>

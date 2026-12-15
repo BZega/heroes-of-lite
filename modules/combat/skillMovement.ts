@@ -11,8 +11,9 @@ import { movementState } from './movement.ts';
 import { withTurnLock } from './turnLock.ts';
 import { adjacentPoints, landingError, PlacementError, validatePlacements } from './placement.ts';
 import type { SkillPlacement } from './placement.ts';
+import { isLivingProfile } from '../personalSkills.ts';
 
-export const ACTION_MOVEMENTS = ['shove', 'smite', 'reposition', 'draw-back', 'pivot'] as const;
+export const ACTION_MOVEMENTS = ['shove', 'smite', 'reposition', 'draw-back', 'pivot', 'swap'] as const;
 export const POST_MOVEMENTS = ['hit-and-run', 'lunge', 'knock-back', 'drag-back'] as const;
 export const TELEPORT_MOVEMENTS = ['escape-route', 'wings-of-mercy', 'guidance'] as const;
 export type PostMovement = typeof POST_MOVEMENTS[number];
@@ -107,6 +108,10 @@ export function planActionMovement(source: TokenDocument, target: TokenDocument,
   let placements: SkillPlacement[];
   if (key === 'shove' || key === 'smite') placements = [placement(target, x, y, key === 'smite' ? 2 : 1)];
   else if (key === 'draw-back') placements = [placement(source, -x, -y), placement(target, -x, -y)];
+  else if (key === 'swap') placements = [
+    { token: source, path: [{ x: source.x, y: source.y }, { x: target.x, y: target.y }] },
+    { token: target, path: [{ x: target.x, y: target.y }, { x: source.x, y: source.y }] }
+  ];
   else {
     const mover = key === 'pivot' ? source : target;
     const anchor = key === 'pivot' ? target : source;
@@ -131,7 +136,7 @@ export function teleportDestinations(source: TokenDocument, target: TokenDocumen
   if (!movementAllies(source, target)) throw new Error('Target an allied unit.');
   const profile = buildUnitProfile(source.actor!, { weaponTags });
   const ally = buildUnitProfile(target.actor!, { weaponTags, rescuing: !!rescueState(target).carrying });
-  if (profile.currentHP <= 0 || ally.currentHP <= 0) throw new Error('Both units must be alive.');
+  if (!isLivingProfile(profile) || !isLivingProfile(ally)) throw new Error('Both units must be alive.');
   const sourceObject = canvas?.tokens?.placeables.find(token => token.document.uuid === source.uuid);
   if (!sourceObject) throw new Error('View the moving unit on the active scene.');
   const movement = movementState(sourceObject);
@@ -153,7 +158,7 @@ export function guidanceAvailable(source: TokenDocument): boolean {
   const profile = buildUnitProfile(source.actor!, { weaponTags });
   return ['infantry', 'armor'].includes(profile.movementType) && Array.from(source.parent?.tokens ?? []).some(target =>
     target.id !== source.id && target.actor?.type === 'unit' && !isCarried(target) && passive(target, 'guidance')
-    && buildUnitProfile(target.actor!, { weaponTags }).currentHP > 0 && movementAllies(source, target)
+    && isLivingProfile(buildUnitProfile(target.actor!, { weaponTags })) && movementAllies(source, target)
     && tokenDocumentDistance(source, target) <= buildUnitProfile(target.actor!, { weaponTags, rescuing: !!rescueState(target).carrying }).derived.move);
 }
 
@@ -181,7 +186,7 @@ export function pendingMovement(source: TokenDocument): PendingMovement | null {
 export async function offerPostCombatMovement(source: TokenDocument, foe: TokenDocument, choices: string[], userId = game.user.id): Promise<void> {
   const skills = choices.filter(isPostMovement);
   if (!skills.length && source.flags?.[SYSTEM_ID]?.postCombatMovement == null) return;
-  const alive = buildUnitProfile(source.actor!, { weaponTags }).currentHP > 0;
+  const alive = isLivingProfile(buildUnitProfile(source.actor!, { weaponTags }));
   await source.setFlag(SYSTEM_ID, 'postCombatMovement', skills.length && alive
     ? { id: crypto.randomUUID(), turnKey: rescueTurnKey(source), foeId: foe.id, skills, userId } : null);
 }

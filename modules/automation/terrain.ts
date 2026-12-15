@@ -1,9 +1,12 @@
 import { SYSTEM_ID } from '../constants.ts';
-import { TERRAIN, terrainChoices, buildUnitProfile, movementReport } from '../rules.ts';
+import { TERRAIN, terrainChoices, buildUnitProfile, movementReport, terrainEffectsFor } from '../rules.ts';
 import { weaponTags } from '../refineIndex.ts';
 import { applyStatus } from '../effects/statuses.ts';
 import { unitPhase } from '../combat/phaseState.ts';
-import { isCarried } from '../combat/rescueState.ts';
+import { isCarried, rescueState } from '../combat/rescueState.ts';
+import { readMapObject } from '../mapObjects/state.ts';
+import { isLivingProfile } from '../personalSkills.ts';
+import type { UnitProfile } from '../../types/hol.ts';
 
 const FLAG = 'terrain';
 
@@ -49,9 +52,8 @@ function tileContains(tile: TileDocument, point: Point): boolean {
 }
 
 /** Tile terrain overrides Regions; the highest sorted matching tile wins. */
-export function terrainAtPosition(scene: Scene | null, position: Point, token: TokenDocument): string {
+function terrainAtPoint(scene: Scene | null, point: Point, token: TokenDocument): string {
   const size = scene?.grid.size ?? canvas?.grid?.size ?? 100;
-  const point = { x: position.x + token.width * size / 2, y: position.y + token.height * size / 2 };
   let terrain = 'plain';
   for (const region of Array.from(scene?.regions ?? []).sort((a, b) => (a.sort ?? 0) - (b.sort ?? 0))) {
     const key = taggedTerrain(region);
@@ -63,7 +65,35 @@ export function terrainAtPosition(scene: Scene | null, position: Point, token: T
     const key = taggedTerrain(tile);
     if (key && !tile.hidden && tileContains(tile, point)) terrain = key;
   }
+  let objectTerrain: string | undefined;
+  for (const object of scene?.tokens ?? []) {
+    if (object.actor?.type !== 'mapObject' || point.x < object.x || point.y < object.y
+      || point.x >= object.x + object.width * size || point.y >= object.y + object.height * size) continue;
+    const data = readMapObject(object.actor);
+    if (data.kind === 'wall' && data.resources.hp.value > 0) return 'wall';
+    objectTerrain = 'plain';
+  }
+  if (objectTerrain) terrain = objectTerrain;
   return terrain;
+}
+
+/** Terrain under the centre of a token at the supplied top-left position. */
+export function terrainAtPosition(scene: Scene | null, position: Point, token: TokenDocument): string {
+  const size = scene?.grid.size ?? canvas?.grid?.size ?? 100;
+  return terrainAtPoint(scene, { x: position.x + token.width * size / 2,
+    y: position.y + token.height * size / 2 }, token);
+}
+
+/** Terrain in one grid cell; `cell` is the cell's top-left world coordinate. */
+export function terrainAtCell(scene: Scene | null, cell: Point, token: TokenDocument): string {
+  const size = scene?.grid.size ?? canvas?.grid?.size ?? 100;
+  return terrainAtPoint(scene, { x: cell.x + size / 2, y: cell.y + size / 2 }, token);
+}
+
+/** Build combat stats for the exact occupied cell being targeted, replacing—not layering over—the actor's current terrain. */
+export function profileAtTargetCell(actor: Actor, token: TokenDocument, position: Point): UnitProfile {
+  const terrainKey = terrainAtCell(token.parent, position, token);
+  return buildUnitProfile(actor, { weaponTags, terrainKey, rescuing: !!rescueState(token).carrying });
 }
 
 export function terrainForToken(token: TokenDocument): string {
@@ -75,13 +105,13 @@ export async function syncTokenTerrain(token: TokenDocument): Promise<void> {
   if (actor?.type !== 'unit' || isCarried(token)) return;
   const key = terrainForToken(token);
   if (actor.system.terrain !== key) await actor.update({ 'system.terrain': key });
-  const terrain = TERRAIN[key]!;
   const profile = buildUnitProfile(actor, { weaponTags });
-  if (terrain.inflicts && profile.currentHP > 0) {
-    const applied = await applyStatus(actor, terrain.inflicts, {
+  const effects = terrainEffectsFor(key, profile.skills, profile.ignoresTerrain);
+  if (effects.inflicts && isLivingProfile(profile)) {
+    const applied = await applyStatus(actor, effects.inflicts, {
       phaseOwner: unitPhase(game.combat, token) ?? token.disposition ?? null, profile
     });
-    if (applied) ui.notifications?.info(`${token.name} is ${terrain.inflicts} from the ${terrain.label}.`);
+    if (applied) ui.notifications?.info(`${token.name} is ${effects.inflicts} from the ${TERRAIN[key]!.label}.`);
   }
 }
 

@@ -2501,5 +2501,214 @@
       "aura:radius:10",
       "disable:weaponGroup:anima|light|dark|staff"
     ]
+  },
+  {
+    "id": "skill.figurehead",
+    "name": "Figurehead",
+    "type": "passive",
+    "typeGroup": "personal",
+    "prereq": [
+      "gmApproval:personal"
+    ],
+    "effect": "Background: nobility or leadership. When adjacent to at least two allies, increase Might by Charisma.",
+    "tags": []
+  },
+  {
+    "id": "skill.for-a-cause",
+    "name": "For a Cause",
+    "type": "passive",
+    "typeGroup": "personal",
+    "prereq": [
+      "gmApproval:personal"
+    ],
+    "effect": "Background: nobility or leadership. At 0 HP, a Charisma check of 18 or higher delays KO until the beginning of the next turn if still at 0 HP.",
+    "tags": []
+  },
+  {
+    "id": "skill.chivalry",
+    "name": "Chivalry",
+    "type": "passive",
+    "typeGroup": "personal",
+    "prereq": [
+      "gmApproval:personal"
+    ],
+    "effect": "Background: knighthood. Against foes at full HP, deal 2 more damage and take 2 less damage.",
+    "tags": []
+  },
+  {
+    "id": "skill.shining-armor",
+    "name": "Shining Armor",
+    "type": "passive",
+    "typeGroup": "personal",
+    "prereq": [
+      "gmApproval:personal"
+    ],
+    "effect": "Background: knighthood. Take no rescue penalties while rescuing an ally at one quarter HP or less.",
+    "tags": []
+  },
+  {
+    "id": "skill.perfect-pitch",
+    "name": "Perfect Pitch",
+    "type": "passive",
+    "typeGroup": "personal",
+    "prereq": [
+      "gmApproval:personal"
+    ],
+    "effect": "Background: performance arts. After using Rally or Perform, allies within 2 tiles restore 5 HP.",
+    "tags": []
+  },
+  {
+    "id": "skill.fancy-footwork",
+    "name": "Fancy Footwork",
+    "type": "passive",
+    "typeGroup": "personal",
+    "prereq": [
+      "gmApproval:personal"
+    ],
+    "effect": "Background: performance arts. After using Rally or Perform, adjacent allies gain Attack and Speed +2 for 1 turn.",
+    "tags": []
+  },
+  {
+    "id": "skill.forager",
+    "name": "Forager",
+    "type": "passive",
+    "typeGroup": "personal",
+    "prereq": [
+      "gmApproval:personal"
+    ],
+    "effect": "Background: farm life. Regain 2 HP at the beginning of each turn while in Forest terrain.",
+    "tags": []
+  },
+  {
+    "id": "skill.animal-friend",
+    "name": "Animal Friend",
+    "type": "passive",
+    "typeGroup": "personal",
+    "prereq": [
+      "gmApproval:personal"
+    ],
+    "effect": "Background: farm life. Regain 2 HP at the beginning of each turn adjacent to a Furred ally.",
+    "tags": []
+  },
+  {
+    "id": "skill.hunters-grasp",
+    "name": "Hunter?s Grasp",
+    "type": "passive",
+    "typeGroup": "personal",
+    "prereq": [
+      "gmApproval:personal"
+    ],
+    "effect": "Background: hunting. After combat the foe cannot use Canter and suffers Move -2 through the end of their next turn.",
+    "tags": []
+  },
+  {
+    "id": "skill.hunters-boon",
+    "name": "Hunter?s Boon",
+    "type": "passive",
+    "typeGroup": "personal",
+    "prereq": [
+      "gmApproval:personal"
+    ],
+    "effect": "Background: hunting. Gain Hit +1 against opponents below half HP.",
+    "tags": []
+  },
+  {
+    "id": "skill.opportunist",
+    "name": "Opportunist",
+    "type": "passive",
+    "typeGroup": "personal",
+    "prereq": [
+      "gmApproval:personal"
+    ],
+    "effect": "Background: combat. Gain Attack +4 when the foe cannot counterattack.",
+    "tags": []
+  },
+  {
+    "id": "skill.in-extremis",
+    "name": "In Extremis",
+    "type": "passive",
+    "typeGroup": "personal",
+    "prereq": [
+      "gmApproval:personal"
+    ],
+    "effect": "Background: combat. Gain Hit +2 at one quarter HP or less.",
+    "tags": []
+  },
+  {
+    "id": "skill.barter",
+    "name": "Barter",
+    "type": "passive",
+    "typeGroup": "personal",
+    "prereq": [
+      "gmApproval:personal"
+    ],
+    "effect": "Background: merchant work. Purchase an item for half cost in exchange for an item in inventory.",
+    "tags": []
+  },
+  {
+    "id": "skill.resourceful",
+    "name": "Resourceful",
+    "type": "passive",
+    "typeGroup": "personal",
+    "prereq": [
+      "gmApproval:personal"
+    ],
+    "effect": "Background: merchant work. Double the effects of items used by the user.",
+    "tags": []
+  },
+  {
+    "id": "skill.tactically-minded",
+    "name": "Tactically-Minded",
+    "type": "passive",
+    "typeGroup": "personal",
+    "prereq": [
+      "gmApproval:personal"
+    ],
+    "effect": "Background: research or academics. At half HP or less, Defense and Resistance +2 and Attack -2.",
+    "tags": []
+  },
+  {
+    "id": "skill.peacebringer",
+    "name": "Peacebringer",
+    "type": "passive",
+    "typeGroup": "personal",
+    "prereq": [
+      "gmApproval:personal"
+    ],
+    "effect": "Background: religion. All allies and enemies within 2 spaces deal 2 less damage.",
+    "tags": []
+  },
+  {
+    "id": "skill.heritor-of-feathers",
+    "name": "Heritor of Feathers",
+    "type": "passive",
+    "typeGroup": "personal",
+    "prereq": [
+      "gmApproval:personal"
+    ],
+    "effect": "Background: flying creatures or shifters. Have weapon triangle disadvantage against Wingclipping weapons; access Flier skills requiring level 10 or less except Canter.",
+    "tags": []
+  },
+  {
+    "id": "skill.heritor-of-furs",
+    "name": "Heritor of Furs",
+    "type": "passive",
+    "typeGroup": "personal",
+    "prereq": [
+      "gmApproval:personal"
+    ],
+    "effect": "Background: furred creatures or shifters. Have weapon triangle disadvantage against Furflaying weapons; access Cavalry skills requiring level 10 or less except Canter.",
+    "tags": []
+  },
+  {
+    "id": "skill.heritor-of-scales",
+    "name": "Heritor of Scales",
+    "type": "passive",
+    "typeGroup": "personal",
+    "prereq": [
+      "gmApproval:personal"
+    ],
+    "effect": "Background: scaled creatures or shifters. Have weapon triangle disadvantage against Scalerending weapons; access Armor skills requiring level 10 or less.",
+    "tags": []
   }
 ]

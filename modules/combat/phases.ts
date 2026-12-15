@@ -7,7 +7,9 @@ import { withTurnLock } from './turnLock.ts';
 import { onPhaseEnd, onPhaseStart } from './skillLifecycle.ts';
 import type { PhaseState } from './phaseState.ts';
 import { isCarried } from './rescueState.ts';
-import { expireKnockouts } from '../optionalRules.ts';
+import { expireDeferredKO, expireKnockouts } from '../optionalRules.ts';
+import { expireBossStagger } from './bosses.ts';
+import { advanceUtilityPhase } from '../mapObjects/utilityItems.ts';
 
 function requireGM(combat: Combat | null): asserts combat is Combat {
   if (!game.users.activeGM?.isSelf) throw new Error('Only the active GM can manage phases.');
@@ -124,7 +126,11 @@ async function advanceUnitPhaseLocked(combat: Combat): Promise<void> {
   await combat.setFlag(SYSTEM_ID, 'phases', { ...next, blocked: true });
   if (state.index < 0) await resetMapCharge(combat);
   await expireKnockouts(combat, type, round);
-  if (state.index >= 0) await onPhaseEnd(combat, actors.values(), state.types[state.index]!);
+  for (const actor of actors.values()) await expireDeferredKO(actor, combat, type, round);
+  if (state.index >= 0) {
+    await onPhaseEnd(combat, actors.values(), state.types[state.index]!, state.round);
+    await expireBossStagger(combat, actors.values(), state.types[state.index]!, state.round);
+  }
   for (const actor of actors.values()) await clearPhaseSkillBuffs(actor, combat.id, 'phaseStart', type);
   for (const actor of members) record(actor, await runPositivePhaseStart(actor, combat));
   const skillNotes = await onPhaseStart(combat, state.assignments, type);
@@ -134,6 +140,7 @@ async function advanceUnitPhaseLocked(combat: Combat): Promise<void> {
     if (expired.length) record(actor, [`recovered from ${expired.join(', ')}`]);
   }
   for (const actor of members) record(actor, await runNegativePhaseStart(actor, combat));
+  await advanceUtilityPhase(combat, type);
   for (const [id, note] of notes) {
     const actor = actors.get(id)!;
     await ChatMessage.create({

@@ -8,7 +8,7 @@
  */
 
 import type { CombatSide, SkillModifiers, StatKey, UnitProfile } from '../../types/hol.ts';
-import { matchesTurnParity } from '../rules.ts';
+import { isProfileGrant, matchesTurnParity, profileIncludesPassiveGrants } from '../rules.ts';
 
 export type { SkillModifiers };
 
@@ -204,6 +204,11 @@ export function evaluateSkills(profile: UnitProfile, ctx: SkillContext): SkillMo
     for (const grant of inlineGrants) apply(grant);
 
     for (const tag of tags) {
+      if (profileIncludesPassiveGrants(profile) && isProfileGrant(skill, tag)) continue;
+      if (skill.key === 'blessed-strike' && tag === 'damage:useLower:def|res'
+        && ctx.self.equipped?.group !== 'shiftingStone') continue;
+      if (skill.key === 'distant-shot' && tag.startsWith('grant:maxRange:')
+        && ctx.self.equipped?.group !== 'shiftingStone') continue;
       const grant = parseGrant(tag);
       if (grant) { apply(grant); continue; }
 

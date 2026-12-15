@@ -14,6 +14,8 @@ import { combatArtCost } from './techniques.ts';
 import { refreshableUnit, refreshUnit } from './actionState.ts';
 import { applyPerformance } from './performance.ts';
 import { readPerformStats } from '../perform.ts';
+import { applyFancyFootwork, isLivingProfile } from '../personalSkills.ts';
+import { canRecoverHP } from './bosses.ts';
 
 const RALLIES: Record<string, BonusMap> = {
   'rally-offenses': { atk: 3, hit: 1 },
@@ -99,7 +101,7 @@ export function validateActionSkills(token: Token, target: Token | null, ids: st
       throw new Error('The target must be an allied encounter unit.');
     }
     if (tokenDistance(token, target) !== 1) throw new Error('The ally must be adjacent.');
-    if (buildUnitProfile(target.actor, { weaponTags }).currentHP <= 0) throw new Error('The ally is defeated.');
+    if (!isLivingProfile(buildUnitProfile(target.actor, { weaponTags }))) throw new Error('The ally is defeated.');
     targetActor = target.actor;
     if (key === 'perform') {
       readPerformStats(actor.flags?.[SYSTEM_ID]?.performStats);
@@ -128,7 +130,7 @@ export function validateActionSkills(token: Token, target: Token | null, ids: st
       if (key !== 'gm.upheaval' && tokenDocumentDistance(token.document, document) > 2) continue;
       if (seen.has(document.actor.uuid)) throw new Error('Multiple linked tokens make area damage ambiguous.');
       seen.add(document.actor.uuid);
-      if (buildUnitProfile(document.actor, { weaponTags }).currentHP > 0) damageTargets.push(document.actor);
+      if (isLivingProfile(buildUnitProfile(document.actor, { weaponTags }))) damageTargets.push(document.actor);
     }
   }
 
@@ -168,6 +170,27 @@ export async function applyActionSkills(plan: ActionSkillPlan): Promise<void> {
       await applyPhaseSkillBuff(target, actor, skill, bonuses, encounterId, phaseOwner);
     }
     if (charge) await actor.update({ 'system.charge': Number(actor.system.charge) - charge });
+  }
+  if (key === 'perform' || Object.hasOwn(RALLIES, key)) {
+    const profile = buildUnitProfile(actor, { weaponTags });
+    const pitch = profile.skills.has('perfect-pitch');
+    const fancy = profile.skills.has('fancy-footwork')
+      ? actor.items.find(item => item.type === 'skill' && skillKey(item) === 'fancy-footwork') : undefined;
+    const seen = new Set([actor.uuid]);
+    for (const token of sourceToken.parent?.tokens ?? []) {
+      const ally = token.actor;
+      if (!ally || ally.type !== 'unit' || seen.has(ally.uuid) || isCarried(token)) continue;
+      const phase = unitPhase(game.combat, token);
+      if (!phase || !alliedTypes(phaseOwner, phase.slice(6))) continue;
+      const distance = tokenDocumentDistance(sourceToken, token);
+      const allyProfile = buildUnitProfile(ally, { weaponTags });
+      if (distance > 2 || !isLivingProfile(allyProfile)) continue;
+      seen.add(ally.uuid);
+      if (pitch && canRecoverHP(ally, allyProfile)) {
+        await ally.update({ 'system.resources.hp.value': Math.min(allyProfile.totals.hp, allyProfile.currentHP + 5) });
+      }
+      if (fancy && distance === 1) await applyFancyFootwork(actor, ally, fancy, game.combat!, phaseOwner);
+    }
   }
   const escape = (text: string): string => text.replace(/&/g, '&amp;').replace(/</g, '&lt;')
     .replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');

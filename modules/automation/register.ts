@@ -16,6 +16,8 @@ import { isCarried } from '../combat/rescueState.ts';
 import { divineRoll, manageDivineDice } from '../optionalRules.ts';
 import { withTurnLock } from '../combat/turnLock.ts';
 import CommerceApp from '../sheets/commerceApp.ts';
+import { createMapObject, promptMapObject } from '../mapObjects/objects.ts';
+import { promptObjectInteraction } from '../mapObjects/interactions.ts';
 import {
   advanceUnitPhase, assignUnitType, configureUnitTypes, promptAssignUnitType,
   promptUnitTypes, resumeUnitPhases
@@ -85,6 +87,9 @@ export function registerApi(): void {
     tagRegionTerrain: promptRegionTerrain,
     createTerrainTile,
     openTerrainPalette: promptTerrainTile,
+    createMapObject,
+    openMapObjectPalette: promptMapObject,
+    interact: promptObjectInteraction,
     syncTerrain: syncSceneTerrain,
     movementReport: reportMovement,
     runPhaseStart,
@@ -204,6 +209,12 @@ export function registerSceneControls() {
       else tokens.tools[name] = tool;
     }
     if (!game.user.isGM) return;
+    if (tokens) {
+      const tool = { name: 'holMapObjects', title: 'Create Map Object', icon: 'fas fa-dungeon', button: true,
+        onChange: () => { void promptMapObject().catch(reportPhaseError); } };
+      if (Array.isArray(tokens.tools)) tokens.tools.push(tool);
+      else tokens.tools[tool.name] = tool;
+    }
     for (const layer of ['regions', 'tiles'] as const) {
       const control = Array.isArray(controls) ? controls.find(control => control.name === layer) : controls[layer];
       if (!control) continue;

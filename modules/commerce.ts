@@ -4,6 +4,7 @@ import { commerceItem, refineWeapon, resolveRefine, type CommerceItem } from './
 import { buffFlags, refineEffectData } from './effects/buffs.ts';
 import { withTurnLock } from './combat/turnLock.ts';
 import { SHOP_EXAMPLES } from './shopExamples.ts';
+import { hasPersonal } from './personalSkills.ts';
 import type { RefineRecord } from '../types/hol.ts';
 
 export interface ShopOffer { id: string; item: CommerceItem; price: number | null; enabled: boolean; definitions?: CommerceItem[] }
@@ -20,10 +21,20 @@ export interface CommerceRequest {
   refines?: string[];
   milestone?: number;
   baseId?: string;
+  barterSacrificeId?: string;
+  personalFlagRevision?: string;
   price: number;
 }
 interface CommerceResult { id: string; ok: boolean; error?: string }
+export interface CommerceTransactionRequest {
+  id: string;
+  actorUuid: string;
+  kind: string;
+  [key: string]: unknown;
+}
+type CommerceTransactionHandler = (request: CommerceTransactionRequest, requester: GameUser) => Promise<void>;
 const pending = new Map<string, { resolve(): void; reject(error: Error): void }>();
+let transactionHandler: CommerceTransactionHandler | undefined;
 
 export const commerceSettings = (): CommerceSettings => game.settings.get(SYSTEM_ID, 'commerce') as CommerceSettings;
 export const weaponState = (weapon: Item): string => JSON.stringify(weapon.toObject());
@@ -127,6 +138,10 @@ export function forgeQuote(weapon: Item | CommerceItem, ids: string[], settings:
   return { ...plan, price: Math.max(0, cost) };
 }
 
+export function hasAssignedBarter(actor: Actor): boolean {
+  return hasPersonal(actor, 'barter');
+}
+
 export function rewardQuote(
   actor: Actor, weapon: Item | CommerceItem, ids: string[], milestone: number, catalog: CommerceItem[], newWeapon = false
 ) {
@@ -156,10 +171,24 @@ function assertPrice(price: unknown): asserts price is number {
   if (!Number.isSafeInteger(price) || Number(price) < 0) throw new Error('The GM must set a valid nonnegative Gold price.');
 }
 
+/** Shared active-GM authority and serialization for all inventory and commerce writes. */
+export function resolveCommerceTransaction<T>(operation: () => Promise<T>): Promise<T> {
+  return withTurnLock(async () => {
+    if (!game.user.isGM || !game.users.activeGM?.isSelf) {
+      throw new Error('Only the active GM may process commerce transactions.');
+    }
+    return operation();
+  });
+}
+
+export function barterPrice(price: number): number {
+  if (!Number.isSafeInteger(price) || price < 0) throw new Error('The shop must set a valid nonnegative Gold price.');
+  return Math.floor(price / 2);
+}
+
 /** Gold, inventory, effects and the receipt are persisted in the same Actor update. */
 export async function resolveCommerce(request: CommerceRequest, requester: GameUser): Promise<void> {
-  await withTurnLock(async () => {
-    if (!game.users.activeGM?.isSelf || !game.user.isGM) throw new Error('Only the active GM may process purchases.');
+  await resolveCommerceTransaction(async () => {
     if (!request || !['buy', 'forge', 'reward'].includes(request.kind)
       || typeof request.id !== 'string' || !request.id || request.id.length > 64
       || typeof request.actorUuid !== 'string') throw new Error('Invalid shop request.');
@@ -180,9 +209,27 @@ export async function resolveCommerce(request: CommerceRequest, requester: GameU
       if (!offer || !['weapon', 'consumable'].includes(offer.item.type)) throw new Error('This item is not for sale.');
       assertPrice(offer.price);
       data = foundry.utils.deepClone(offer.item);
-      price = offer.price;
+      price = request.barterSacrificeId ? barterPrice(offer.price) : offer.price;
+      if (request.barterSacrificeId) {
+        if (request.personalFlagRevision !== JSON.stringify(actor.flags?.[SYSTEM_ID] ?? {})) {
+          throw new Error('Character skill status changed. Refresh and review the Barter offer.');
+        }
+        const barter = hasAssignedBarter(actor);
+        const sacrifice = actor.items.get(request.barterSacrificeId);
+        const category = sacrifice?.type === 'weapon' ? 'weapons' : sacrifice?.type === 'consumable' ? 'items' : null;
+        if (!barter) throw new Error('Barter must be assigned to buy at half price.');
+        if (!sacrifice || !category || !actor.system.inventory[category]?.includes(sacrifice.id)) {
+          throw new Error('Choose an item currently carried in this character’s inventory for Barter.');
+        }
+        if (actor.system.inventory.equipped === sacrifice.id) {
+          throw new Error('Unequip the Barter item before offering it.');
+        }
+        data.flags = foundry.utils.deepClone(data.flags);
+        updates.items = actor.items.filter(item => item.id !== sacrifice.id).map(item => item.toObject());
+        updates[`system.inventory.${category}`] = actor.system.inventory[category].filter((id: string) => id !== sacrifice.id);
+      }
       if (data.type === 'weapon') {
-        data.system.costG = price;
+        data.system.costG = offer.price;
         (data.flags[SYSTEM_ID] ??= {}).refineDefinitions = offer.definitions ?? [];
       }
     } else {
@@ -228,12 +275,16 @@ export async function resolveCommerce(request: CommerceRequest, requester: GameU
     if (!Number.isSafeInteger(actor.system.money) || actor.system.money < price) throw new Error(`Not enough Gold: this costs ${price}g.`);
     const id = owned?.id ?? foundry.utils.randomID();
     const source = { _id: id, name: data.name, type: data.type, img: data.img, system: data.system, flags: data.flags };
-    const items = actor.items.map(item => item.id === owned?.id ? { ...item.toObject(), ...source } : item.toObject());
+    const items = (updates.items as Record<string, unknown>[] | undefined)
+      ?? actor.items.map(item => item.id === owned?.id ? { ...item.toObject(), ...source } : item.toObject());
     if (!owned) items.push(source);
     const slot = data.type === 'weapon' ? 'weapons' : 'items';
     await actor.update({
       ...updates, items, 'system.money': actor.system.money - price,
-      [`system.inventory.${slot}`]: [...new Set([...(actor.system.inventory[slot] ?? []), id])],
+      [`system.inventory.${slot}`]: [...new Set([
+        ...(actor.system.inventory[slot] ?? []).filter((itemId: string) =>
+          !request.barterSacrificeId || itemId !== request.barterSacrificeId), id
+      ])],
       [`flags.${SYSTEM_ID}.commerceReceipts`]: [...receipts.slice(-99), request.id]
     });
     if (!(actor.flags?.[SYSTEM_ID]?.commerceReceipts as string[] | undefined)?.includes(request.id)) {
@@ -243,19 +294,44 @@ export async function resolveCommerce(request: CommerceRequest, requester: GameU
 }
 
 export async function requestCommerce(actor: Actor, input: Omit<CommerceRequest, 'id' | 'actorUuid'>): Promise<void> {
+  return requestGMTransaction(actor, 'commerceRequest', {
+    ...input,
+    ...(input.kind === 'buy' && input.barterSacrificeId
+      ? { personalFlagRevision: JSON.stringify(actor.flags?.[SYSTEM_ID] ?? {}) } : {})
+  }, resolveCommerce);
+}
+
+/** Reuse the commerce broker so inventory operations share its authenticated GM and turn-lock path. */
+export function registerCommerceTransactionHandler(handler: CommerceTransactionHandler): void {
+  transactionHandler = handler;
+}
+
+export async function requestCommerceTransaction(
+  actor: Actor, input: Omit<CommerceTransactionRequest, 'id' | 'actorUuid'>
+): Promise<void> {
+  if (!transactionHandler) throw new Error('Inventory transactions are not registered.');
+  return requestGMTransaction(actor, 'inventoryTransactionRequest', input, (request, requester) =>
+    transactionHandler!(request as CommerceTransactionRequest, requester));
+}
+
+async function requestGMTransaction<T extends { id: string; actorUuid: string }>(
+  actor: Actor, flag: 'commerceRequest' | 'inventoryTransactionRequest',
+  input: Omit<T, 'id' | 'actorUuid'>,
+  resolve: (request: T, requester: GameUser) => Promise<void>
+): Promise<void> {
   if (!actor.isOwner) throw new Error('You do not control this character.');
   const gm = game.users.activeGM;
-  if (!gm) throw new Error('An active GM is required to buy or refine equipment.');
-  const request = { ...input, actorUuid: actor.uuid, id: foundry.utils.randomID() };
-  if (gm.isSelf && game.user.isGM) return resolveCommerce(request, game.user);
+  if (!gm) throw new Error('An active GM is required to process this transaction.');
+  const request = { ...input, actorUuid: actor.uuid, id: foundry.utils.randomID() } as T;
+  if (gm.isSelf && game.user.isGM) return resolve(request, game.user);
   let timer: ReturnType<typeof setTimeout>;
   const answer = new Promise<void>((resolve, reject) => {
     pending.set(request.id, { resolve, reject });
-    timer = setTimeout(() => reject(new Error('The GM did not confirm the purchase. Check your Gold and inventory before retrying.')), 60_000);
+    timer = setTimeout(() => reject(new Error('The GM did not confirm the transaction. Check the character and inventory before retrying.')), 60_000);
   });
   try {
-    await ChatMessage.create({ content: '<p>Shop request awaiting the GM.</p>',
-      whisper: [gm.id, game.user.id], flags: { [SYSTEM_ID]: { commerceRequest: request } } });
+    await ChatMessage.create({ content: '<p>Commerce transaction awaiting the GM.</p>',
+      whisper: [gm.id, game.user.id], flags: { [SYSTEM_ID]: { [flag]: request } } });
     await answer;
   } finally { clearTimeout(timer!); pending.delete(request.id); }
 }
@@ -276,21 +352,25 @@ export function registerCommerce(): void {
   });
   Hooks.on('createChatMessage', (message: ChatMessage, _options: unknown, userId: string) => {
     const request = message.flags?.[SYSTEM_ID]?.commerceRequest as CommerceRequest | undefined;
-    if (!request || !game.users.activeGM?.isSelf) return;
+    const inventoryRequest = message.flags?.[SYSTEM_ID]?.inventoryTransactionRequest as CommerceTransactionRequest | undefined;
+    if ((!request && !inventoryRequest) || !game.users.activeGM?.isSelf) return;
     return (async () => {
-      const result: CommerceResult = { id: request.id, ok: false };
+      const current = request ?? inventoryRequest!;
+      const result: CommerceResult = { id: current.id, ok: false };
       try {
         const requester = game.users.get(userId);
         if (!requester) throw new Error('The requesting player no longer exists.');
-        await resolveCommerce(request, requester);
+        if (request) await resolveCommerce(request, requester);
+        else if (transactionHandler) await transactionHandler(inventoryRequest!, requester);
+        else throw new Error('Inventory transactions are not registered on the active GM.');
         result.ok = true;
       } catch (error) {
-        console.error('HoL | Shop request failed:', error);
-        result.error = error instanceof Error ? error.message : 'Unexpected shop error. See the GM console.';
+        console.error('HoL | Commerce transaction failed:', error);
+        result.error = error instanceof Error ? error.message : 'Unexpected transaction error. See the GM console.';
         ui.notifications.error(result.error);
       }
       await message.update({
-        content: `<p>${result.ok ? 'Purchase completed.' : `Purchase failed: ${escapeHTML(result.error)}`}</p>`,
+        content: `<p>${result.ok ? 'Transaction completed.' : `Transaction failed: ${escapeHTML(result.error)}`}</p>`,
         [`flags.${SYSTEM_ID}.commerceResult`]: result
       });
     })().catch(error => {

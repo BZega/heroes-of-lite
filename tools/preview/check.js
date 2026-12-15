@@ -208,7 +208,7 @@ async function run() {
       consoleErrors.forEach(error => failures.push(`${win.slug}: console error - ${error}`));
 
       if (win.slug === 'actor-normal' || win.slug === 'actor-battle') {
-        for (const action of ['rescue', 'take', 'stabilize', 'wait', 'terrain']) {
+        for (const action of ['rescue', 'take', 'stabilize', 'wait', 'terrain', 'trade', 'checks']) {
           if (!(await page.locator(`.sheet-unit-actions [data-action="${action}"]`).isVisible())) {
             failures.push(`${win.slug}: shared ${action} action is missing or hidden`);
           }
@@ -415,7 +415,7 @@ async function run() {
             <li class="combatant" data-combatant-id="c0"><span>Hero</span><span class="token-initiative">Roll</span></li>
           </ol></div><footer>Native turns</footer></section>`;
         const scene = { id: 'map' };
-        const actor = { type: 'unit', isOwner: true };
+        const actor = { type: 'unit', isOwner: true, system: { resources: { hp: { value: 30 } } }, flags: {} };
         const tokens = ['c0', 'c1', 'c2'].map(id => ({
           id, actor, document: { uuid: `Token.${id}`, parent: scene }
         }));
