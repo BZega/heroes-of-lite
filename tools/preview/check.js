@@ -96,6 +96,21 @@ async function run() {
       await page.goto(`http://127.0.0.1:${port}/tools/preview/out/${win.slug}.html`);
       await page.waitForSelector('html[data-ready="true"]');
 
+      if (win.classes.includes('commerce-app')) {
+        if (!(await page.locator('.commerce-header h2').isVisible())) failures.push(`${win.slug}: missing service title`);
+        if (win.context.showTabs && await page.locator('.commerce-tabs button').count() < 15) {
+          failures.push(`${win.slug}: missing weapon/item categories`);
+        }
+        if (win.context.forge) {
+          if (await page.locator('[data-refine-slot]').count() !== 2) failures.push(`${win.slug}: requires two refine slots`);
+          const footer = page.locator('.commerce-footer');
+          await footer.scrollIntoViewIfNeeded();
+          const total = await footer.innerText();
+          if (!total.includes(`${win.context.price}g`)) failures.push(`${win.slug}: missing exact purchase total`);
+          if (!(await footer.locator('[data-action="forge"]').isEnabled())) failures.push(`${win.slug}: purchase confirmation unavailable`);
+        }
+      }
+
       // Battle mode hides the tab bar entirely, so only walk tabs that are on screen.
       const allTabs = await page.locator('.sheet-tabs .item').all();
       const tabs = [];

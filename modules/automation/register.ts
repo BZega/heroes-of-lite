@@ -15,6 +15,7 @@ import { phaseState } from '../combat/phaseState.ts';
 import { isCarried } from '../combat/rescueState.ts';
 import { divineRoll, manageDivineDice } from '../optionalRules.ts';
 import { withTurnLock } from '../combat/turnLock.ts';
+import CommerceApp from '../sheets/commerceApp.ts';
 import {
   advanceUnitPhase, assignUnitType, configureUnitTypes, promptAssignUnitType,
   promptUnitTypes, resumeUnitPhases
@@ -188,6 +189,20 @@ export function registerChatCommands() {
 /** GM tools for creating terrain Tiles and tagging Tiles or Regions. */
 export function registerSceneControls() {
   Hooks.on('getSceneControlButtons', controls => {
+    const tokens = Array.isArray(controls) ? controls.find(control => control.name === 'tokens') : controls.tokens;
+    if (tokens) for (const [name, title, icon, service] of [
+      ['holShop', 'Shop', 'fas fa-store', 'shop'],
+      ['holBlacksmith', 'Blacksmith', 'fas fa-hammer', 'blacksmith']
+    ] as const) {
+      const tool = { name, title, icon, button: true, onChange: () => {
+        void CommerceApp.open(service).catch(error => {
+          console.error('HoL | Could not open shop:', error);
+          ui.notifications.error(error instanceof Error ? error.message : 'Could not open shop.');
+        });
+      } };
+      if (Array.isArray(tokens.tools)) tokens.tools.push(tool);
+      else tokens.tools[name] = tool;
+    }
     if (!game.user.isGM) return;
     for (const layer of ['regions', 'tiles'] as const) {
       const control = Array.isArray(controls) ? controls.find(control => control.name === layer) : controls[layer];

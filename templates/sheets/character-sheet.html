@@ -31,6 +31,11 @@
         <button type="button" data-action="learnSkills" {{#unless canLearnSkills}}disabled{{/unless}} title="Choose level, movement, size and proficiency first">Learn Skills</button>
         {{#if canPersonalSkill}}<button type="button" data-action="personalSkill">Personal Skill</button>{{/if}}
         {{#if canStartingShop}}<button type="button" data-action="startingShop">Starting Purchases</button>{{/if}}
+        {{#if canEditPortrait}}
+        <button type="button" data-action="shop"><i class="fas fa-store"></i> Shop</button>
+        <button type="button" data-action="blacksmith"><i class="fas fa-hammer"></i> Blacksmith</button>
+        {{#if refineRewards}}<button type="button" data-action="refineReward"><i class="fas fa-gem"></i> Level-Up Refine ({{refineRewards}})</button>{{/if}}
+        {{/if}}
         {{#if divineDiceEnabled}}<button type="button" data-action="divineDice">Party Divine Dice</button>{{/if}}
         {{#if isGM}}<button type="button" data-action="optionalRules">Optional Rules (GM)</button>{{/if}}
     </div>

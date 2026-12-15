@@ -1,10 +1,11 @@
 import HolItemSheetBase from './holItemSheetBase.ts';
 import { sheetTemplate } from '../constants.ts';
-import { findRefineById, getDragEventData, toNumber } from '../helpers.ts';
+import { findRefineById, getDragEventData } from '../helpers.ts';
 import { getRefine, weaponRefines, weaponTags } from '../refineIndex.ts';
 import { syncRefineEffects } from '../effects/buffs.ts';
 import type { RefineSlot } from '../../types/hol.ts';
 import { SYSTEM_ID } from '../constants.ts';
+import { commerceItem, refineWeapon } from '../refinement.ts';
 
 const WEAPON_TYPE_NAMES: Record<string, string> = {
   sword: 'Sword',
@@ -183,23 +184,16 @@ export default class HolWeaponSheet extends HolItemSheetBase {
     const refines = foundry.utils.deepClone(currentRefines);
     refines[slotIndex] = { id: droppedItem.id, name: droppedItem.name };
 
-    const bonuses = droppedItem.system?.statBonuses ?? {};
-    const fixedRange = weaponTags(this.document).has('range:fixed:1')
-      || droppedItem.system?.tags?.includes('range:fixed:1');
-    const range = fixedRange ? { min: 1, max: 1 } : weaponGroup === 'staff'
-      ? await this._calculateStaffRange(refines)
-      : {
-        min: toNumber(details.range?.min) + toNumber(bonuses.minRange),
-        max: toNumber(details.range?.max) + toNumber(bonuses.maxRange)
-      };
+    const plan = await this._planRefines(refines, droppedItem);
+    if (!plan) return;
 
     await this.document.update({
       name: this._generateWeaponName(refines),
-      'system.refines': refines,
-      'system.might': toNumber(details.might) + toNumber(bonuses.might),
-      'system.range': range,
-      'system.costG': details.costG == null || droppedItem.system?.costG == null
-        ? null : toNumber(details.costG) + toNumber(droppedItem.system.costG)
+      'system.refines': plan.refines,
+      'system.might': plan.system.might,
+      'system.range': plan.system.range,
+      'system.costG': plan.system.costG,
+      [`flags.${SYSTEM_ID}.refineDefinitions`]: plan.definitions
     });
 
     await this._refreshWielderBonuses();
@@ -235,26 +229,19 @@ export default class HolWeaponSheet extends HolItemSheetBase {
       ui.notifications.warn('This refine cannot be removed or changed.');
       return;
     }
-    const bonuses = refineItem.system?.statBonuses ?? {};
-
     const refines = foundry.utils.deepClone(details.refines ?? [{}, {}]);
     refines[slotIndex] = { id: '', name: '' };
 
-    const range = weaponTags(this.document).has('range:fixed:1') ? { min: 1, max: 1 }
-      : this.document.system.weaponGroup === 'staff'
-      ? await this._calculateStaffRange(refines)
-      : {
-        min: toNumber(details.range?.min) - toNumber(bonuses.minRange),
-        max: toNumber(details.range?.max) - toNumber(bonuses.maxRange)
-      };
+    const plan = await this._planRefines(refines);
+    if (!plan) return;
 
     await this.document.update({
       name: this._generateWeaponName(refines),
-      'system.refines': refines,
-      'system.might': toNumber(details.might) - toNumber(bonuses.might),
-      'system.range': range,
-      'system.costG': details.costG == null || refineItem?.system?.costG == null
-        ? null : toNumber(details.costG) - toNumber(refineItem.system.costG)
+      'system.refines': plan.refines,
+      'system.might': plan.system.might,
+      'system.range': plan.system.range,
+      'system.costG': plan.system.costG,
+      [`flags.${SYSTEM_ID}.refineDefinitions`]: plan.definitions
     });
 
     await this._refreshWielderBonuses();
@@ -278,17 +265,24 @@ export default class HolWeaponSheet extends HolItemSheetBase {
     return refineItem?.system?.category === 'advanced';
   }
 
-  /** Staves take the single longest range among their refines rather than summing them. */
-  async _calculateStaffRange(refines: RefineSlot[]): Promise<{ min: number; max: number }> {
-    let best = { min: 1, max: 1 };
-    for (const refine of refines) {
-      if (!refine?.id) continue;
-      const refineItem = await findRefineById(refine.id);
-      if (!refineItem) continue;
-      const max = toNumber(refineItem.system?.statBonuses?.maxRange);
-      if (max > best.max) best = { min: toNumber(refineItem.system?.statBonuses?.minRange), max };
+  async _planRefines(refines: RefineSlot[], dropped?: Item) {
+    try {
+      const ids = [...new Set<string>([
+        ...(this.document.system.innateAttributes ?? []),
+        ...(this.document.system.refines ?? []).map((slot: RefineSlot) => slot.id),
+        ...refines.map(slot => slot.id)
+      ].filter(Boolean))];
+      const catalog = await Promise.all(ids.map(async id => {
+        const item = dropped?.id === id ? dropped : await findRefineById(id);
+        if (!item) throw new Error('An existing Attribute could not be resolved. Ask the GM to repair this weapon.');
+        return commerceItem(item);
+      }));
+      return { ...refineWeapon(this.document, refines.map(slot => slot.id ?? ''), catalog), definitions: catalog };
+    } catch (error) {
+      console.error('HoL | Could not refine weapon:', error);
+      ui.notifications.warn(error instanceof Error ? error.message : 'Could not refine weapon.');
+      return null;
     }
-    return best;
   }
 
   /**

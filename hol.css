@@ -3129,3 +3129,30 @@
 .skill-choice { display: flex; align-items: flex-start; gap: 12px; padding: 12px; margin-bottom: 8px; }
 .skill-choice > div { flex: 1; min-width: 0; }
 .skill-choice button { width: auto; flex: 0 0 auto; }
+/* Shops and blacksmith */
+.commerce-app .window-content { overflow: auto; }
+.commerce-body { padding: 18px; display: flex; flex-direction: column; gap: 14px; color: var(--hol-ink, #30251d); }
+.commerce-header, .commerce-item-heading, .commerce-footer, .commerce-preview { display: flex; align-items: center; gap: 14px; justify-content: space-between; }
+.commerce-header h2, .commerce-row h3 { margin: 0; border: 0; }
+.commerce-gold { font-size: 24px; font-weight: 700; white-space: nowrap; }
+.commerce-gold span { font-size: 12px; text-transform: uppercase; }
+.commerce-field { display: grid; grid-template-columns: minmax(100px, 1fr) minmax(0, 3fr); align-items: center; gap: 12px; }
+.commerce-tabs { display: flex; flex-wrap: wrap; gap: 5px; }
+.commerce-tabs button { flex: 0 1 auto; width: auto; padding: 5px 12px; }
+.commerce-tabs button.active { background: #75451c; color: #fff5d8; border-color: #75451c; }
+.commerce-guidance, .commerce-slot { background: #f7e8c5; border: 1px solid #b68b53; border-radius: 8px; padding: 12px; }
+.commerce-guidance p, .commerce-row p, .commerce-slot p { margin: 6px 0; }
+.commerce-list { display: grid; gap: 10px; }
+.commerce-row { padding: 14px; border: 1px solid #c9ab7a; border-radius: 9px; background: #fff4d9; min-width: 0; }
+.commerce-row label { display: inline-flex; gap: 8px; align-items: center; }
+.commerce-item-heading h3 { flex: 1; }
+.commerce-row input[type="number"] { width: 100px; }
+.commerce-row button { width: auto; margin-top: 5px; padding: 5px 14px; }
+.commerce-slots { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+.commerce-slot label { display: flex; flex-direction: column; gap: 8px; font-weight: 600; }
+.commerce-slot select { width: 100%; }
+.commerce-slot small { opacity: .8; }
+.commerce-footer { flex-wrap: wrap; border-top: 1px solid #b68b53; padding-top: 14px; }
+.commerce-footer p { flex: 1 1 100%; margin: 0; color: #973b22; }
+.commerce-footer button { flex: 1; min-width: 200px; }
+.commerce-empty { text-align: center; padding: 30px 12px; opacity: .8; }

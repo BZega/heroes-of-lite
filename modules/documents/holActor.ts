@@ -52,6 +52,13 @@ export default class HeroesOfLiteActor extends Actor {
         : path.split('.').reduce<unknown>((object, key) =>
           object && typeof object === 'object' ? (object as Record<string, unknown>)[key] : undefined, changes);
       const permissions = read(`flags.${SYSTEM_ID}.creationPermissions`);
+      if (!user.isGM && (read('flags') === null || read(`flags.${SYSTEM_ID}`) === null
+        || read(`flags.-=${SYSTEM_ID}`) !== undefined || ['refineRewards', 'commerceReceipts'].some(key =>
+          read(`flags.${SYSTEM_ID}.${key}`) !== undefined || read(`flags.${SYSTEM_ID}.-=${key}`) !== undefined
+          || Object.keys(changes).some(path => path.startsWith(`flags.${SYSTEM_ID}.${key}.`))))) {
+        ui.notifications.error('Only the GM may record or reset shop and level-up refinement receipts.');
+        return false;
+      }
       const slots = read('system.skills') ?? (read(`flags.${SYSTEM_ID}.performStats`) !== undefined ? this.system.skills : undefined);
       if (Array.isArray(slots)) {
         const embedded = Array.isArray(changes.items) ? changes.items : [];

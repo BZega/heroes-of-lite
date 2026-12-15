@@ -19,6 +19,8 @@ import { creationPermissions, escapeHTML, openCreation } from '../creation.ts';
 import SkillPicker from './skillPicker.ts';
 import { manageDivineDice } from '../optionalRules.ts';
 import { openStartingShop } from './startingShop.ts';
+import CommerceApp from './commerceApp.ts';
+import { pendingRefineRewards } from '../commerce.ts';
 
 export default class HolActorSheet extends foundry.applications.api.HandlebarsApplicationMixin(foundry.applications.sheets.ActorSheetV2) {
     private _inventoryCleaned = false;
@@ -60,6 +62,9 @@ export default class HolActorSheet extends foundry.applications.api.HandlebarsAp
             optionalRules: this._onOptionalRules,
             personalSkill: this._onPersonalSkill,
             startingShop: this._onStartingShop,
+            shop: this._onShop,
+            blacksmith: this._onBlacksmith,
+            refineReward: this._onRefineReward,
             divineDice: this._onDivineDice
         }
     };
@@ -77,6 +82,7 @@ export default class HolActorSheet extends foundry.applications.api.HandlebarsAp
         context['name'] = actor.name;
         context['img'] = actor.img;
         context['canEditPortrait'] = actor.isOwner;
+        context['refineRewards'] = pendingRefineRewards(actor).length;
         context['type'] = actor.type;
         context['isGM'] = game.user.isGM;
         context['creationComplete'] = !!actor.flags?.[SYSTEM_ID]?.['creationComplete'];
@@ -429,7 +435,10 @@ export default class HolActorSheet extends foundry.applications.api.HandlebarsAp
                 event.preventDefault();
                 event.stopPropagation();
                 zone.classList.remove('drag-over');
-                void this._onDrop(event as DragEvent);
+                void this._onDrop(event as DragEvent).catch(error => {
+                    console.error('HoL | Inventory drop failed:', error);
+                    ui.notifications.error(error instanceof Error ? error.message : 'Could not add this item.');
+                });
             });
         });
     }
@@ -468,12 +477,8 @@ export default class HolActorSheet extends foundry.applications.api.HandlebarsAp
         const currentWeapons = Array.from(inv.weapons || []) as string[];
 
         // If an embedded copy already exists, just make sure it's tracked once.
-        const sourceUuid    = item.uuid || '';
-        const existingItem  = actor.items.find(i =>
-            i.type === 'weapon' &&
-            (i.name === item.name || i._stats?.compendiumSource === sourceUuid)
-        );
-        if (existingItem) {
+        const existingItem = actor.items.get(item.id);
+        if (existingItem === item) {
             if (!currentWeapons.includes(existingItem.id)) {
                 const next = Array.from(new Set([...currentWeapons, existingItem.id]));
                 await actor.update({ 'system.inventory.weapons': next });
@@ -481,8 +486,10 @@ export default class HolActorSheet extends foundry.applications.api.HandlebarsAp
             return;
         }
 
-        const [created] = await actor.createEmbeddedDocuments('Item', [item.toObject()]);
-        if (!created) return;
+        const data = item.toObject();
+        delete data._id;
+        const [created] = await actor.createEmbeddedDocuments('Item', [data]);
+        if (!created) throw new Error('The weapon could not be added to the inventory.');
 
         // Re-read inventory in case anything raced; dedupe by id.
         const after = Array.from(new Set([
@@ -497,12 +504,8 @@ export default class HolActorSheet extends foundry.applications.api.HandlebarsAp
         const inv   = actor.system.inventory || { weapons: [], items: [], equipped: '' };
         const currentItems = Array.from(inv.items || []) as string[];
 
-        const sourceUuid   = item.uuid || '';
-        const existingItem = actor.items.find(i =>
-            (i.type === 'consumable' || i.type === 'item') &&
-            (i.name === item.name || i._stats?.compendiumSource === sourceUuid)
-        );
-        if (existingItem) {
+        const existingItem = actor.items.get(item.id);
+        if (existingItem === item) {
             if (!currentItems.includes(existingItem.id)) {
                 const next = Array.from(new Set([...currentItems, existingItem.id]));
                 await actor.update({ 'system.inventory.items': next });
@@ -510,8 +513,10 @@ export default class HolActorSheet extends foundry.applications.api.HandlebarsAp
             return;
         }
 
-        const [created] = await actor.createEmbeddedDocuments('Item', [item.toObject()]);
-        if (!created) return;
+        const data = item.toObject();
+        delete data._id;
+        const [created] = await actor.createEmbeddedDocuments('Item', [data]);
+        if (!created) throw new Error('The item could not be added to the inventory.');
 
         const after = Array.from(new Set([
             ...Array.from(actor.system.inventory?.items || []) as string[],
@@ -604,6 +609,31 @@ export default class HolActorSheet extends foundry.applications.api.HandlebarsAp
         catch (error) {
             console.error('HoL | Character creation failed:', error);
             ui.notifications.error(error instanceof Error ? error.message : 'Character creation failed.');
+        }
+
+    }
+
+    static async _onShop(this: HolActorSheet): Promise<void> {
+        try { await CommerceApp.open('shop', this.document as Actor); }
+        catch (error) {
+            console.error('HoL | Could not open shop:', error);
+            ui.notifications.error(error instanceof Error ? error.message : 'Could not open shop.');
+        }
+    }
+
+    static async _onBlacksmith(this: HolActorSheet): Promise<void> {
+        try { await CommerceApp.open('blacksmith', this.document as Actor); }
+        catch (error) {
+            console.error('HoL | Could not open blacksmith:', error);
+            ui.notifications.error(error instanceof Error ? error.message : 'Could not open blacksmith.');
+        }
+    }
+
+    static async _onRefineReward(this: HolActorSheet): Promise<void> {
+        try { await CommerceApp.open('reward', this.document as Actor); }
+        catch (error) {
+            console.error('HoL | Could not claim refinement:', error);
+            ui.notifications.error(error instanceof Error ? error.message : 'Could not claim refinement.');
         }
     }
 

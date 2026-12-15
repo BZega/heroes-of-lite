@@ -27,6 +27,8 @@ import { registerOptionalAutomation, registerOptionalSettings } from './modules/
 import { registerCreationAuthority } from './modules/creation.ts';
 import { registerPostCombatMovementPrompts } from './modules/combat/movementPrompt.ts';
 import { registerReflexPrompts } from './modules/combat/reflexPrompt.ts';
+import { registerCommerce } from './modules/commerce.ts';
+import { registerRefineRewardPrompts } from './modules/sheets/commerceApp.ts';
 import {
   registerApi,
   registerChatCommands,
@@ -123,6 +125,8 @@ Hooks.once('init', function () {
   registerPostCombatMovementPrompts();
   registerReflexPrompts();
   registerCreationAuthority();
+  registerCommerce();
+  registerRefineRewardPrompts();
   registerPhaseTracker();
   registerMovementAutomation();
   registerRescueAutomation();

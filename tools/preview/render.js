@@ -12,6 +12,7 @@ import Handlebars from 'handlebars';
 
 import { actorContext, weaponContext, refineContext, consumableContext, skillContext, forecastContext, actionMenuContext } from './fixtures.js';
 import { itemPresentation } from '../../modules/sheets/itemPresentation.ts';
+import { WEAPON_GROUP_LABELS } from '../../modules/constants.ts';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(here, '..', '..');
@@ -24,6 +25,34 @@ Handlebars.registerHelper('join', (array, separator) => (Array.isArray(array) ? 
 Handlebars.registerHelper('eq', (a, b) => a === b);
 Handlebars.registerHelper('add', (a, b) => Number(a ?? 0) + Number(b ?? 0));
 
+const commerceContext = {
+  title: 'Shop', shop: true, chooseActor: true, gold: 1500, showTabs: true,
+  actors: [{ id: 'hero', name: 'Seris Aldwin', selected: true }],
+  tabs: [...Object.entries(WEAPON_GROUP_LABELS), ['items', 'Items']].map(([id, name]) => ({ id, name, selected: id === 'sword' })),
+  offers: [
+    { id: 'iron', item: { name: 'Iron Sword', type: 'weapon' }, enabled: true, price: 500, validPrice: true, canBuy: true,
+      facts: '6 Might | Range 1-1 | No added Attributes' },
+    { id: 'wind', item: { name: 'Wind Edge', type: 'weapon' }, enabled: true, price: 1300, validPrice: true, canBuy: true,
+      facts: '4 Might | Range 1-2 | Cheap, Long' },
+    { id: 'custom', item: { name: 'Custom Knight Commander Blade', type: 'weapon' }, enabled: true, price: 1500, validPrice: true, canBuy: true,
+      facts: '10 Might | Range 1-1 | Enchanted [Spd], Silver' }
+  ]
+};
+const forgeContext = {
+  ...commerceContext, title: 'Blacksmith', shop: false, forge: true, showTabs: false, price: 1200, canForge: true,
+  weapons: [{ id: 'sword', name: 'Iron Sword', selected: true }, { id: 'bow', name: 'Iron Bow' }],
+  forgeInstructions: '200g service fee per purchase + the costs of new/replaced Attributes. No refund for removed Attributes. Innate Attributes use no slots. Permanent Attributes cannot be replaced.',
+  slots: [
+    { index: 0, label: 'Slot 1 - Basic', options: [
+      { id: '', name: 'Empty' }, { id: 'spd', name: 'Enchanted [Spd] (basic)', selected: true, description: 'The user gains +2 Speed.' },
+      { id: 'steel', name: 'Steel (basic)', description: "Adds +3 to the Weapon's Might." }] },
+    { index: 1, label: 'Slot 2 - Basic / Advanced', options: [
+      { id: '', name: 'Empty' }, { id: 'silver', name: 'Silver (advanced)', selected: true, description: "Adds +4 to the Weapon's Might." },
+      { id: 'brave', name: 'Brave (advanced)', description: 'Two consecutive strikes per attack when initiating.' }] }
+  ],
+  preview: { might: 10, range: { min: 1, max: 1 } }
+};
+
 // Stand-in for Foundry's built-in helper, used by the generated terrain dropdowns.
 Handlebars.registerHelper('selectOptions', (choices, options) => {
   const selected = String(options?.hash?.selected ?? '');
@@ -35,6 +64,25 @@ Handlebars.registerHelper('selectOptions', (choices, options) => {
 
 /** Every window the system can open, with the classes Foundry applies to each. */
 export const WINDOWS = [
+  ...[
+    { slug: 'shop', context: commerceContext },
+    { slug: 'shop-stock', context: { ...commerceContext, title: 'Shop Stock (GM)', shop: false, stock: true, editing: true, chooseActor: false,
+      offers: commerceContext.offers.map((offer, index) => ({ ...offer, enabled: index < 2 })) } },
+    { slug: 'blacksmith', context: forgeContext },
+    { slug: 'blacksmith-stock', context: { ...commerceContext, title: 'Blacksmith Stock (GM)', shop: false, forgeStock: true,
+      editing: true, chooseActor: false, refines: [
+        { id: 'steel', name: 'Steel', system: { category: 'basic' }, price: 200, enabled: true, description: "Adds +3 to the Weapon's Might." },
+        { id: 'silver', name: 'Silver', system: { category: 'advanced' }, price: 600, enabled: true, description: "Adds +4 to the Weapon's Might." },
+        { id: 'cheap', name: 'Cheap', system: { category: 'gmOnly' }, price: -200, enabled: false, description: 'Subtracts 2 Might. Cannot be removed or changed.' }
+      ] } },
+    { slug: 'weapon-designer', context: { ...forgeContext, title: 'Design Shop Weapon', customize: true,
+      customName: 'Custom Knight Commander Blade', customPrice: 1500, price: 1500, chooseActor: false } },
+    { slug: 'refine-reward', context: { ...forgeContext, title: 'Level-Up Refinement', reward: true, chooseActor: false,
+      price: 0, preview: { might: 6, range: { min: 1, max: 1 } }, milestones: [{ level: 7, selected: true }, { level: 17 }], slots: [forgeContext.slots[0], {
+        index: 1, label: 'Slot 2 - Basic / Advanced', options: [{ id: '', name: 'Empty', selected: true }]
+      }], forgeInstructions: 'Level 7: one free Basic Attribute. Each reward adds one Attribute to an empty slot.' } }
+  ].map(window => ({ ...window, title: window.context.title, template: 'commerce.html', dir: 'apps',
+    classes: 'commerce-app', width: 820, height: 720 })),
   {
     slug: 'actor-normal',
     title: 'HoL Character Sheet',

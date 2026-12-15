@@ -1,0 +1,369 @@
+import { SYSTEM_ID, WEAPON_GROUP_LABELS, appTemplate } from '../constants.ts';
+import { STARTING_WEAPONS } from '../creation.ts';
+import { getDragEventData } from '../helpers.ts';
+import { commerceItem, refineWeapon, resolveRefine, type CommerceItem } from '../refinement.ts';
+import {
+  commerceCatalog, commerceSettings, defaultShopOffers, forgeQuote, pendingRefineRewards,
+  playerCommerceCatalog, refineDefinitions, requestCommerce, rewardQuote, saveCommerce, weaponState,
+  type CommerceRequest, type CommerceSettings, type ShopOffer
+} from '../commerce.ts';
+
+type Mode = 'shop' | 'stock' | 'forge' | 'forge-stock' | 'customize' | 'reward';
+const rewardWindows = new Map<string, CommerceApp>();
+const errorText = (error: unknown): string => error instanceof Error ? error.message : 'Unexpected shop error. See the console.';
+function report(error: unknown): void {
+  console.error('HoL | Shop operation failed:', error);
+  ui.notifications.error(errorText(error));
+}
+
+export default class CommerceApp extends foundry.applications.api.HandlebarsApplicationMixin(foundry.applications.api.ApplicationV2) {
+  mode: Mode;
+  actor?: Actor;
+  catalog: CommerceItem[];
+  tab = 'sword';
+  weaponId = '';
+  draft = ['', ''];
+  milestone = 7;
+  customBase?: CommerceItem;
+  customName = '';
+  customPrice?: number;
+  private busy = false;
+  private hooks: { name: string; id: number }[] = [];
+  private parentApp?: CommerceApp;
+  private displayedSettings?: CommerceSettings;
+  private displayedWeaponState?: string;
+
+  static override DEFAULT_OPTIONS = {
+    classes: ['heroes-of-lite', 'hol-sheet', 'commerce-app'],
+    window: { title: 'Shops and Services', icon: 'fas fa-store', resizable: true },
+    position: { width: 820, height: 720 },
+    actions: { tab: this._onTab, buy: this._onBuy, edit: this._onEdit, forge: this._onForge,
+      visit: this._onVisit, cancel: this._onCancel }
+  };
+  static override PARTS = { body: { template: appTemplate('commerce.html') } };
+
+  constructor(mode: Mode, catalog: CommerceItem[], actor?: Actor) {
+    super();
+    this.mode = mode; this.catalog = catalog; this.actor = actor;
+    if (actor) {
+      this.milestone = pendingRefineRewards(actor)[0] ?? 7;
+      this.selectWeapon((actor.system.inventory.weapons ?? [])[0] ?? '');
+    }
+  }
+
+  static async open(service: 'shop' | 'blacksmith' | 'reward', actor?: Actor, visit = false): Promise<CommerceApp> {
+    const manager = game.user.isGM && service !== 'reward' && !visit;
+    actor ??= canvas?.tokens?.controlled?.length === 1 ? canvas.tokens.controlled[0]?.actor ?? undefined : game.user.character ?? undefined;
+    if (!manager && actor && (!actor.isOwner || actor.type !== 'unit')) throw new Error('Choose a character you own.');
+    if (!manager && !actor) {
+      actor = game.actors.find(actor => actor.type === 'unit' && actor.isOwner);
+      if (!actor) throw new Error('Select an owned character or assign your player character first.');
+    }
+    if (service === 'reward' && actor) {
+      const existing = rewardWindows.get(actor.uuid);
+      if (existing) return existing.render({ force: true });
+      if (!pendingRefineRewards(actor).length) throw new Error('This character has no unclaimed level-up refinements.');
+    }
+    const catalog = manager ? await commerceCatalog() : await playerCommerceCatalog(actor);
+    if (manager && service === 'shop') {
+      const defaults = defaultShopOffers(catalog);
+      if (defaults.some(offer => !commerceSettings().offers.some(old => old.id === offer.id))) {
+        await saveCommerce(settings => {
+          for (const offer of defaults) if (!settings.offers.some(old => old.id === offer.id)) settings.offers.push(offer);
+        });
+      }
+    }
+    const mode: Mode = service === 'reward' ? 'reward' : service === 'shop' ? manager ? 'stock' : 'shop' : manager ? 'forge-stock' : 'forge';
+    const app = new this(mode, catalog, actor);
+    if (mode === 'reward' && actor) rewardWindows.set(actor.uuid, app);
+    try { return await app.render({ force: true }); }
+    catch (error) { if (mode === 'reward' && actor) rewardWindows.delete(actor.uuid); throw error; }
+  }
+
+  selectWeapon(id: string): void {
+    this.weaponId = id;
+    const weapon = this.currentWeapon();
+    this.draft = [0, 1].map(index => {
+      const slot = weapon?.system.refines?.[index]?.id;
+      return slot ? resolveRefine(slot, this.catalog).id : '';
+    });
+  }
+
+  currentWeapon(): Item | CommerceItem | undefined {
+    if (this.mode === 'customize') return this.customBase;
+    return this.actor?.items.get(this.weaponId) ?? this.catalog.find(item => item.id === this.weaponId && item.type === 'weapon');
+  }
+
+  quote(settings = commerceSettings()) {
+    const weapon = this.currentWeapon();
+    if (!weapon) throw new Error('Choose a weapon first.');
+    if (this.mode === 'customize') {
+      const plan = refineWeapon(weapon, this.draft, this.catalog, { preservePermanent: false });
+      return { ...plan, price: this.customPrice ?? plan.system.costG };
+    }
+    if (this.mode === 'reward') {
+      return rewardQuote(this.actor!, weapon, this.draft, this.milestone, this.catalog, !this.actor!.items.get(this.weaponId));
+    }
+    return forgeQuote(weapon, this.draft, settings, this.catalog);
+  }
+
+  override async _prepareContext(): Promise<Record<string, unknown>> {
+    const settings = commerceSettings();
+    this.displayedSettings = foundry.utils.deepClone(settings);
+    const stock = this.mode === 'stock', forgeStock = this.mode === 'forge-stock';
+    const editing = stock || forgeStock;
+    const forge = ['forge', 'customize', 'reward'].includes(this.mode);
+    const actors = game.actors.filter(actor => actor.type === 'unit' && actor.isOwner);
+    if (this.actor && !actors.some(actor => actor.uuid === this.actor!.uuid)) actors.push(this.actor);
+    let price: number | null = null, reason = '', preview: Item['system'] | undefined;
+    if (forge) {
+      try { const quote = this.quote(settings); price = quote.price; preview = quote.system; }
+      catch (error) { reason = errorText(error); }
+      if (!reason && (!Number.isSafeInteger(price) || Number(price) < 0)) reason = 'Set a valid price before saving this listing.';
+      if (!reason && this.mode !== 'customize' && this.actor!.system.money < Number(price)) reason = 'Not enough Gold.';
+    }
+    const available = forgeStock ? this.catalog.filter(item => item.type === 'refine') : [];
+    const refines = available.filter(item => !item.system.appliesToWeaponGroups?.length || item.system.appliesToWeaponGroups.includes(this.tab))
+      .map(item => {
+        const offer = settings.refines.find(offer => offer.item.id === item.id);
+        return { ...item, price: offer?.price ?? item.system.costG, enabled: !!offer,
+          description: String(item.system.description ?? '').replace(/<[^>]*>/g, '') };
+      });
+    const offers = settings.offers.filter(offer => (stock || offer.enabled) &&
+      (this.tab === 'items' ? offer.item.type === 'consumable' : offer.item.system.weaponGroup === this.tab))
+      .map(offer => ({ ...offer, validPrice: Number.isSafeInteger(offer.price) && Number(offer.price) >= 0,
+        facts: this.facts(offer.item), canBuy: !this.busy }));
+    const weapon = this.currentWeapon();
+    const ownedWeapon = this.actor?.items.get(this.weaponId);
+    this.displayedWeaponState = ownedWeapon ? weaponState(ownedWeapon) : undefined;
+    const candidates = this.mode === 'customize' ? this.catalog.filter(item => item.type === 'refine')
+      : this.mode === 'reward' ? this.catalog.filter(item => item.type === 'refine' && ['basic', 'advanced'].includes(item.system.category))
+      : settings.refines.map(offer => this.catalog.find(item => item.id === offer.item.id) ?? offer.item);
+    const original = [0, 1].map(index => {
+      const id = weapon?.system.refines?.[index]?.id;
+      return id ? resolveRefine(id, this.catalog) : null;
+    });
+    for (const item of original) if (item && !candidates.some(candidate => candidate.id === item.id)) candidates.push(item);
+    const slots = forge ? [0, 1].map(index => ({
+      index, label: index === 0 ? 'Slot 1 - Basic' : 'Slot 2 - Basic / Advanced',
+      locked: this.mode !== 'customize' && !!original[index]
+        && (this.mode === 'reward' || original[index]?.system.tags?.includes('refine:permanent')),
+      options: [{ id: '', name: 'Empty', selected: !this.draft[index], description: '' },
+        ...candidates.filter(item => item.id !== this.draft[1 - index] && (!item.system.appliesToWeaponGroups?.length
+          || item.system.appliesToWeaponGroups.includes(weapon?.system.weaponGroup))).filter(item => {
+          if (item.id === this.draft[index] || item.id === original[index]?.id) return true;
+          const previous = this.draft;
+          this.draft = [...previous]; this.draft[index] = item.id;
+          try { this.quote(settings); return true; } catch { return false; }
+          finally { this.draft = previous; }
+        }).map(item => ({ id: item.id, name: `${item.name} (${item.system.category})`, selected: item.id === this.draft[index],
+          description: String(item.system.description ?? '').replace(/<[^>]*>/g, '') })),
+        ...(this.draft[index] && !candidates.some(item => item.id === this.draft[index])
+          ? [{ id: this.draft[index], name: resolveRefine(this.draft[index]!, this.catalog).name, selected: true, description: '' }] : [])]
+    })) : [];
+    const weapons = this.actor ? (this.actor.system.inventory.weapons ?? []).flatMap((id: string) => {
+      const item = this.actor!.items.get(id);
+      return item?.type === 'weapon' ? [{ id, name: item.name, selected: id === this.weaponId }] : [];
+    }) : [];
+    if (this.mode === 'reward' && this.milestone === 27 && this.actor!.items.filter(item => item.type === 'weapon').length < 2) {
+      for (const id of Object.values(STARTING_WEAPONS)) {
+        const item = this.catalog.find(item => item.id === id);
+        if (item) weapons.push({ id, name: `New ${item.name} + Basic Attribute (500g)`, selected: id === this.weaponId });
+      }
+    }
+    return {
+      title: { shop: 'Shop', stock: 'Shop Stock (GM)', forge: 'Blacksmith', 'forge-stock': 'Blacksmith Stock (GM)',
+        customize: 'Design Shop Weapon', reward: 'Level-Up Refinement' }[this.mode],
+      stock, forgeStock, editing, forge, customize: this.mode === 'customize', reward: this.mode === 'reward',
+      shop: this.mode === 'shop', actors: actors.map(actor => ({ id: actor.uuid, name: actor.name, selected: actor.uuid === this.actor?.uuid })),
+      chooseActor: !editing && this.mode !== 'customize' && this.mode !== 'reward',
+      gold: this.actor?.system.money ?? 0, tabs: [...Object.entries(WEAPON_GROUP_LABELS), ...(!forgeStock ? [['items', 'Items']] : [])]
+        .map(([id, name]) => ({ id, name, selected: this.tab === id })),
+      showTabs: !forge, offers, refines, slots, weapons, price, reason, preview,
+      canForge: !reason && !this.busy, busy: this.busy,
+      customName: this.customName || weapon?.name || '', customPrice: price,
+      milestones: this.actor ? pendingRefineRewards(this.actor).map(level => ({ level, selected: level === this.milestone })) : [],
+      forgeInstructions: this.mode === 'reward'
+        ? '7: Basic. 17: Basic, or any Attribute on a weapon already carrying Basic. 27: any Attribute. Each reward adds one Attribute to an empty slot. The 500g new-weapon option is only at 27 without a second weapon.'
+        : this.mode === 'customize'
+          ? 'Create a new weapon listing with up to two compatible Attributes, including GM-only options. Innate Attributes use no slots. Review the sale price before saving; no Gold is charged here.'
+          : '200g service fee per purchase + the costs of new/replaced Attributes. No refund for removed Attributes. Innate Attributes use no slots. Permanent Attributes cannot be replaced.'
+    };
+  }
+
+  private facts(item: CommerceItem): string {
+    return item.type === 'weapon'
+      ? `${item.system.might} Might | Range ${item.system.range.min}-${item.system.range.max} | ${
+        (item.system.refines ?? []).map((slot: { name: string }) => slot.name).filter(Boolean).join(', ') || 'No added Attributes'}`
+      : `${item.system.uses} uses | ${String(item.system.effect ?? '').replace(/<[^>]*>/g, '')}`;
+  }
+
+  private async run(action: () => Promise<void>): Promise<void> {
+    if (this.busy) return;
+    this.busy = true;
+    try { await action(); }
+    catch (error) { report(error); }
+    finally { this.busy = false; if (this.element?.isConnected) await this.render().catch(report); }
+  }
+
+  override _onRender(context: Record<string, unknown>, options: Record<string, unknown>): void {
+    super._onRender(context, options);
+    const bind = (selector: string, handler: (input: HTMLInputElement | HTMLSelectElement) => Promise<void>) =>
+      this.element.querySelectorAll<HTMLInputElement | HTMLSelectElement>(selector).forEach(input =>
+        input.addEventListener('change', () => { void this.run(() => handler(input)); }));
+    bind('[data-shop-enabled], [data-shop-price]', async input => {
+      const row = input.closest<HTMLElement>('[data-offer]')!;
+      const priceInput = row.querySelector<HTMLInputElement>('[data-shop-price]')!;
+      const price = priceInput.value === '' ? null : Number(priceInput.value);
+      const enabled = row.querySelector<HTMLInputElement>('[data-shop-enabled]')!.checked;
+      if (enabled && (!Number.isSafeInteger(price) || Number(price) < 0)) throw new Error('Set a valid Gold price before offering this item.');
+      await saveCommerce(settings => {
+        const offer = settings.offers.find(offer => offer.id === row.dataset.offer);
+        if (!offer) throw new Error('This listing no longer exists.');
+        offer.price = price; offer.enabled = enabled;
+      });
+    });
+    bind('[data-forge-enabled], [data-forge-price]', async input => {
+      const row = input.closest<HTMLElement>('[data-refine-offer]')!;
+      const enabled = row.querySelector<HTMLInputElement>('[data-forge-enabled]')!.checked;
+      const raw = row.querySelector<HTMLInputElement>('[data-forge-price]')!.value;
+      const item = this.catalog.find(item => item.id === row.dataset.refineOffer)!;
+      if (enabled && (raw === '' || !Number.isSafeInteger(Number(raw)))) throw new Error('Set an Attribute price before enabling it.');
+      await saveCommerce(settings => {
+        settings.refines = settings.refines.filter(offer => offer.item.id !== item.id);
+        if (enabled) settings.refines.push({ item, price: Number(raw) });
+      });
+    });
+    bind('[data-customer]', async input => {
+      const actor = await fromUuid(input.value);
+      if (!(actor instanceof Actor) || !actor.isOwner) throw new Error('Choose an owned character.');
+      this.actor = actor; this.catalog = await playerCommerceCatalog(actor);
+      this.selectWeapon((actor.system.inventory.weapons ?? [])[0] ?? '');
+    });
+    bind('[data-weapon]', async input => { this.selectWeapon(input.value); });
+    bind('[data-milestone]', async input => {
+      this.milestone = Number(input.value); this.selectWeapon((this.actor!.system.inventory.weapons ?? [])[0] ?? '');
+    });
+    bind('[data-refine-slot]', async input => {
+      const previous = this.draft;
+      this.draft = [...previous]; this.draft[Number(input.dataset.refineSlot)] = input.value;
+      try { this.quote(); } catch (error) {
+        if (this.mode === 'customize' || input.value) { this.draft = previous; throw error; }
+      }
+    });
+    bind('[data-custom-name]', async input => { this.customName = input.value.trim(); });
+    bind('[data-custom-price]', async input => {
+      if (input.value !== '' && (!Number.isSafeInteger(Number(input.value)) || Number(input.value) < 0)) throw new Error('Enter a nonnegative Gold price.');
+      this.customPrice = input.value === '' ? undefined : Number(input.value);
+    });
+    this.element.querySelectorAll<HTMLElement>('[data-drop-slot]').forEach(slot => {
+      slot.addEventListener('dragover', event => event.preventDefault());
+      slot.addEventListener('drop', event => {
+        event.preventDefault();
+        const data = getDragEventData(event);
+        const index = Number(slot.dataset.dropSlot);
+        void this.run(async () => {
+          if (data.type !== 'Item') throw new Error('Drop a Refine item here.');
+          const item = await Item.implementation.fromDropData(data);
+          if (!item || item.type !== 'refine') throw new Error('Only Refine items can be dropped here.');
+          const previous = this.draft;
+          this.draft = [...previous]; this.draft[index] = commerceItem(item).id;
+          try { this.quote(); } catch (error) { this.draft = previous; throw error; }
+        });
+      });
+    });
+    if (!this.hooks.length) for (const name of ['updateActor', 'updateSetting']) {
+      this.hooks.push({ name, id: Hooks.on(name, (document: Actor | { key?: string }) => {
+        if (this.busy) return;
+        if (name === 'updateSetting' && 'key' in document && document.key === `${SYSTEM_ID}.commerce`) {
+          void (async () => {
+            if (!['stock', 'forge-stock', 'customize'].includes(this.mode)) this.catalog = await playerCommerceCatalog(this.actor);
+            await this.render();
+          })().catch(report);
+        } else if (name === 'updateActor' && document === this.actor) void this.render().catch(report);
+      }) });
+    }
+  }
+
+  override _onClose(options: Record<string, unknown>): void {
+    for (const hook of this.hooks) Hooks.off(hook.name, hook.id);
+    this.hooks = [];
+    if (this.mode === 'reward' && this.actor) rewardWindows.delete(this.actor.uuid);
+    super._onClose(options);
+  }
+
+  static _onTab(this: CommerceApp, _event: Event, element: HTMLElement): void {
+    this.tab = element.dataset.tab!; void this.render().catch(report);
+  }
+  static async _onCancel(this: CommerceApp): Promise<void> { await this.close(); }
+  static async _onVisit(this: CommerceApp): Promise<void> {
+    try { await CommerceApp.open(this.mode === 'stock' ? 'shop' : 'blacksmith', this.actor, true); } catch (error) { report(error); }
+  }
+  static async _onEdit(this: CommerceApp, _event: Event, element: HTMLElement): Promise<void> {
+    await this.run(async () => {
+      const offer = commerceSettings().offers.find(offer => offer.id === element.dataset.offer);
+      if (!offer || offer.item.type !== 'weapon') throw new Error('Choose a weapon listing.');
+      const app = new CommerceApp('customize', this.catalog);
+      app.customBase = foundry.utils.deepClone(offer.item); app.parentApp = this;
+      app.draft = [0, 1].map(index => offer.item.system.refines?.[index]?.id ?? '');
+      await app.render({ force: true });
+    });
+  }
+  static async _onBuy(this: CommerceApp, _event: Event, element: HTMLElement): Promise<void> {
+    await this.run(async () => {
+      const settings = this.displayedSettings ?? commerceSettings();
+      const offer = settings.offers.find(offer => offer.id === element.dataset.offer);
+      if (!offer || !this.actor) throw new Error('Choose an item and character.');
+      await requestCommerce(this.actor, { kind: 'buy', revision: settings.revision, offerId: offer.id, price: Number(offer.price) });
+      ui.notifications.info(`Purchased ${offer.item.name}.`);
+    });
+  }
+  static async _onForge(this: CommerceApp): Promise<void> {
+    await this.run(async () => {
+      const settings = this.displayedSettings ?? commerceSettings();
+      const quote = this.quote(settings);
+      if (!Number.isSafeInteger(quote.price) || quote.price < 0) throw new Error('Set a valid price.');
+      if (this.mode === 'customize') {
+        const item = { ...foundry.utils.deepClone(this.customBase!), name: this.customName || this.customBase!.name,
+          system: { ...quote.system, costG: quote.price } };
+        const offer: ShopOffer = { id: foundry.utils.randomID(), item, price: quote.price, enabled: false,
+          definitions: refineDefinitions(item, this.catalog) };
+        await saveCommerce(settings => { settings.offers.push(offer); });
+        await this.parentApp?.render();
+        await this.close();
+        return;
+      }
+      const owned = this.actor!.items.get(this.weaponId);
+      const request: Omit<CommerceRequest, 'id' | 'actorUuid'> = {
+        kind: this.mode === 'reward' ? 'reward' : 'forge', revision: settings.revision,
+        refines: [...this.draft], price: quote.price, milestone: this.milestone,
+        ...(owned ? { weaponId: owned.id, weaponState: this.displayedWeaponState ?? weaponState(owned) } : { baseId: this.weaponId })
+      };
+      await requestCommerce(this.actor!, request);
+      ui.notifications.info(this.mode === 'reward' ? 'Level-up refinement claimed.' : 'Weapon refined.');
+      this.catalog = await playerCommerceCatalog(this.actor);
+      this.selectWeapon(owned?.id ?? this.actor!.system.inventory.weapons.at(-1));
+      if (this.mode === 'reward') {
+        const remaining = pendingRefineRewards(this.actor!);
+        if (!remaining.length) { await this.close(); return; }
+        this.milestone = remaining[0]!;
+      }
+      const again = await foundry.applications.api.DialogV2.confirm({
+        window: { title: this.mode === 'reward' ? 'Another Level-Up Refine?' : 'Blacksmith' },
+        content: '<p>Do you need to refine another weapon?</p>', yes: { label: 'Yes' }, no: { label: 'No' }
+      });
+      if (!again) await this.close();
+    });
+  }
+}
+
+export function registerRefineRewardPrompts(): void {
+  Hooks.on('updateActor', (actor: Actor, changes: Record<string, unknown>) => {
+    const level = changes['system.level'] ?? (changes.system as Record<string, unknown> | undefined)?.level;
+    if (level === undefined || actor.type !== 'unit' || !pendingRefineRewards(actor).length) return;
+    const owners = (game.users.contents ?? []).filter(user => user.active && !user.isGM && actor.testUserPermission(user, 'OWNER'))
+      .sort((a, b) => a.id.localeCompare(b.id));
+    const user = owners.find(user => user.character?.uuid === actor.uuid) ?? owners[0] ?? game.users.activeGM;
+    if (user?.id === game.user.id) void CommerceApp.open('reward', actor).catch(report);
+  });
+}

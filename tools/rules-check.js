@@ -150,7 +150,8 @@ async function withSeedRefines(run) {
   const previous = { items: game.items, packs: game.packs };
   const seeds = JSON.parse(await readFile(new URL('../data/seed/refines.json', import.meta.url), 'utf8'));
   const items = seeds.map(seed => ({ id: seed.id, name: seed.name, type: 'refine', system: seed,
-    flags: { 'heroes-of-lite': { sourceId: seed.id } } }));
+    flags: { 'heroes-of-lite': { sourceId: seed.id } },
+    toObject() { return structuredClone({ system: this.system, flags: this.flags }); } }));
   items.get = id => items.find(item => item.id === id);
   game.items = items;
   game.packs = [];
@@ -1884,6 +1885,7 @@ const tests = {
     foundry.applications.ux.TextEditor.implementation.getDragEventData = () => ({ type: 'Item' });
     globalThis.Item = { implementation: { fromDropData: async () => ({
       id: 'heavy', name: 'Heavy', type: 'refine',
+      toObject() { return { system: structuredClone(this.system) }; },
       system: { appliesToWeaponGroups: ['siege'], category: 'gmOnly', costG: null, statBonuses: { might: 3 } }
     }) } };
     const target = { dataset: { slot: '0' }, classList: { remove() {} } };
@@ -1897,6 +1899,7 @@ const tests = {
     const close = { id: 'close', type: 'refine', name: 'Close', system: seeds.find(r => r.id === 'refine.close') };
     const reach = { id: 'reach', type: 'refine', name: 'Reach',
       system: { category: 'basic', appliesToWeaponGroups: ['dagger'], costG: 100, statBonuses: { maxRange: 1 }, tags: [] } };
+    for (const item of [close, reach]) item.toObject = function() { return { system: structuredClone(this.system) }; };
     game.items = [close, reach];
     game.items.get = id => game.items.find(item => item.id === id);
     game.packs = [];
@@ -2105,7 +2108,7 @@ const tests = {
         await sheet._onDropRefine(event);
         assert.match(warnings.pop(), /Remove the existing refine/);
         assert.equal(updates.length, 1);
-        assert.equal(system.refines[0].id, `legacy.${id}`);
+        assert.equal(system.refines[0].id, `refine.${id}`);
       }
     } finally {
       globalThis.Item = previous.item;
@@ -3245,7 +3248,10 @@ tests['Players cannot change optional permissions, reset grant receipts or direc
     for (const changes of [
       { 'flags.heroes-of-lite.creationPermissions.personal': true },
       { flags: { 'heroes-of-lite': { creationPermissions: { personal: true } } } },
-      { 'flags.heroes-of-lite.knockout': null }
+      { 'flags.heroes-of-lite.knockout': null },
+      { 'flags.heroes-of-lite.refineRewards': [] },
+      { 'flags.-=heroes-of-lite': null },
+      { flags: { 'heroes-of-lite': { commerceReceipts: [] } } }
     ]) assert.equal(await UnitActor.prototype._preUpdate.call(actor, changes, {}, game.user), false);
     actor.flags = { 'heroes-of-lite': { creationComplete: true } };
     assert.equal(await UnitActor.prototype._preUpdate.call(actor, { 'flags.heroes-of-lite.creationComplete': false }, {}, game.user), false);
@@ -3363,6 +3369,368 @@ tests['GM-authorized starting purchases charge Gold atomically and reject disall
       await assert.rejects(() => buyStartingItem(actor, herb), /Not enough Gold/);
       assert.equal(actor.items.size, 1);
     } finally { foundry.utils.randomID = previousRandom; }
+  });
+};
+
+async function withCommerceFixture(run) {
+  await withCreationFixture(async f => {
+    const previous = { randomID: foundry.utils.randomID, canvas: globalThis.canvas };
+    const seeds = JSON.parse(await readFile(new URL('../data/seed/refines.json', import.meta.url), 'utf8'));
+    for (const seed of seeds) f.catalog.push({ id: seed.id, type: 'refine', name: seed.name,
+      flags: { 'heroes-of-lite': { sourceId: seed.id } }, system: structuredClone(seed) });
+    for (const item of f.catalog) {
+      item.img = 'icons/svg/item-bag.svg';
+      item.uuid = `Compendium.rules.Item.${item.id}`;
+      if (item.type === 'weapon') item.system.refines = [{ id: '', name: '' }, { id: '', name: '' }];
+      item.toObject = function() {
+        return structuredClone({ name: this.name, type: this.type, img: this.img, system: this.system, flags: this.flags });
+      };
+    }
+    game.packs.set('heroes-of-lite.hol-player-refines', {
+      getDocuments: async () => f.catalog.filter(item => item.type === 'refine' && item.system.category !== 'gmOnly')
+    });
+    game.packs.set('heroes-of-lite.hol-gm-refines', {
+      getDocuments: async () => f.catalog.filter(item => item.type === 'refine' && item.system.category === 'gmOnly')
+    });
+    game.items = [];
+    game.actors = [f.actor];
+    f.actor.items.filter = fn => f.items.filter(fn);
+    game.users.contents = [f.player, f.secondPlayer, f.gm];
+    f.player.active = true; f.secondPlayer.active = false;
+    let serial = 0;
+    foundry.utils.randomID = () => `commerce${String(++serial).padStart(8, '0')}`;
+    globalThis.canvas = null;
+    f.settings.set('commerce', { revision: 'stock-1', offers: [], refines: [] });
+    game.settings.register = (_scope, key, options) => {
+      if (!f.settings.has(key)) f.settings.set(key, structuredClone(options.default));
+    };
+    const update = f.actor.update;
+    f.actor.update = async changes => {
+      const { effects, ...rest } = changes;
+      await update(rest);
+      for (const data of effects ?? []) {
+        const existing = f.actor.effects.find(effect => effect.id === data._id);
+        if (existing) Object.assign(existing, structuredClone(data));
+        else f.actor.effects.push({ ...structuredClone(data), id: data._id,
+          toObject() { const { toObject, ...data } = this; return structuredClone(data); } });
+      }
+      return f.actor;
+    };
+    f.actor.createEmbeddedDocuments = async (_type, data) => {
+      const ids = data.map(() => foundry.utils.randomID());
+      await f.actor.update({ items: data.map((item, index) => ({ ...item, _id: ids[index] })) });
+      return ids.map(id => f.actor.items.get(id));
+    };
+    Hooks.off = () => {};
+    const { commerceItem } = await import('../modules/refinement.ts');
+    const { defaultShopOffers } = await import('../modules/commerce.ts');
+    const catalog = f.catalog.map(commerceItem);
+    f.settings.get('commerce').offers = defaultShopOffers(catalog);
+    const addWeapon = async (source = 'weapon.sword.iron') => {
+      const id = foundry.utils.randomID();
+      const item = f.catalog.find(item => item.id === source);
+      await f.actor.update({ items: [{ ...item.toObject(), _id: id }],
+        'system.inventory.weapons': [...f.actor.system.inventory.weapons, id] });
+      return f.actor.items.get(id);
+    };
+    try { await run({ ...f, definitions: catalog, addWeapon }); }
+    finally { foundry.utils.randomID = previous.randomID; globalThis.canvas = previous.canvas; }
+  });
+}
+
+tests['Identical inventory drops create separate copies while re-dropping the same owned document never clones it'] = async () => {
+  await withCommerceFixture(async f => {
+    const sheet = Object.create(HolActorSheet.prototype);
+    Object.defineProperty(sheet, 'document', { value: f.actor });
+    const sword = f.catalog.find(item => item.id === 'weapon.sword.iron');
+    const herb = f.catalog.find(item => item.id === 'consumable.herb');
+    await sheet._addWeaponToInventory(sword, 0);
+    await sheet._addWeaponToInventory(sword, 1);
+    await sheet._addItemToInventory(herb, 0);
+    await sheet._addItemToInventory(herb, 1);
+    assert.equal(f.actor.system.inventory.weapons.length, 2);
+    assert.equal(f.actor.system.inventory.items.length, 2);
+    assert.equal(new Set([...f.actor.system.inventory.weapons, ...f.actor.system.inventory.items]).size, 4);
+    await sheet._addWeaponToInventory(f.actor.items.get(f.actor.system.inventory.weapons[0]), 0);
+    await sheet._addItemToInventory(f.actor.items.get(f.actor.system.inventory.items[0]), 0);
+    assert.equal(f.items.length, 4);
+    assert.equal(sword.toObject().system.costG, 500);
+  });
+};
+
+tests['Shop purchases enforce current stock, price and ownership, support duplicates, and serialize Gold across clients'] = async () => {
+  const { resolveCommerce } = await import('../modules/commerce.ts');
+  await withCommerceFixture(async f => {
+    game.user = f.gm;
+    const stock = f.settings.get('commerce');
+    const offer = stock.offers.find(offer => offer.id === 'weapon.sword.iron');
+    const request = id => ({ id, kind: 'buy', actorUuid: f.actor.uuid, revision: stock.revision, offerId: offer.id, price: 500 });
+    f.actor.system.money = 1000;
+    await assert.rejects(resolveCommerce(request('closed'), f.player), /not for sale/);
+    offer.enabled = true;
+    await assert.rejects(resolveCommerce({ ...request('stale'), revision: 'old' }, f.player), /shop changed/);
+    await assert.rejects(resolveCommerce({ ...request('forged'), price: 0 }, f.player), /price changed/);
+    await assert.rejects(resolveCommerce(request('owner'), { id: 'stranger' }), /control/);
+    await resolveCommerce(request('first'), f.player);
+    await resolveCommerce(request('second'), f.secondPlayer);
+    assert.equal(f.actor.system.money, 0);
+    assert.equal(f.actor.system.inventory.weapons.length, 2);
+    await resolveCommerce(request('first'), f.player);
+    assert.equal(f.actor.system.inventory.weapons.length, 2, 'replayed receipt cannot duplicate delivery');
+    f.actor.system.money = 500;
+    const results = await Promise.allSettled([
+      resolveCommerce(request('race1'), f.player), resolveCommerce(request('race2'), f.secondPlayer)
+    ]);
+    assert.equal(results.filter(result => result.status === 'fulfilled').length, 1);
+    assert.match(results.find(result => result.status === 'rejected').reason.message, /Not enough Gold/);
+    assert.equal(f.actor.system.money, 0);
+    assert.equal(f.actor.system.inventory.weapons.length, 3);
+  });
+};
+
+tests['Blacksmith replacements price only new Attributes plus one fee, refresh equipped effects, and reject stale weapons'] = async () => {
+  const { resolveCommerce, weaponState } = await import('../modules/commerce.ts');
+  await withCommerceFixture(async f => {
+    game.user = f.gm;
+    const stock = f.settings.get('commerce');
+    for (const id of ['refine.enchantedspd', 'refine.enchantedluck', 'refine.silver', 'refine.steel']) {
+      const item = f.definitions.find(item => item.id === id);
+      stock.refines.push({ item, price: item.system.costG });
+    }
+    const sword = await f.addWeapon();
+    f.actor.system.inventory.equipped = sword.id;
+    f.actor.effects.push({ id: 'existing-status', _id: 'existing-status', disabled: false, changes: [],
+      flags: { 'heroes-of-lite': { status: { key: 'injured' } } },
+      toObject() { const { toObject, ...data } = this; return structuredClone(data); } });
+    f.actor.system.money = 3000;
+    const request = (id, refines, price) => ({ id, kind: 'forge', actorUuid: f.actor.uuid, revision: stock.revision,
+      weaponId: sword.id, weaponState: weaponState(sword), refines, price });
+    await resolveCommerce(request('forge1', ['refine.enchantedspd', 'refine.silver'], 1200), f.player);
+    assert.equal(f.actor.system.money, 1800);
+    assert.equal(sword.system.might, 10);
+    assert.equal(sword.system.costG, 1500);
+    assert.deepEqual(f.actor.effects.find(effect => effect.flags?.['heroes-of-lite']?.buff && !effect.disabled).changes,
+      [{ key: 'system.bonuses.spd', mode: 2, value: 2 }]);
+    const stale = request('stale', ['refine.enchantedluck', 'refine.silver'], 600);
+    sword.name = 'Renamed';
+    await assert.rejects(resolveCommerce(stale, f.player), /weapon changed/);
+    await resolveCommerce(request('forge2', ['refine.enchantedluck', 'refine.silver'], 600), f.player);
+    assert.equal(f.actor.system.money, 1200, 'replacement does not refund the old 400g Attribute');
+    assert.equal(sword.system.might, 10, 'unchanged Silver is not added twice');
+    assert.deepEqual(f.actor.effects.find(effect => effect.flags?.['heroes-of-lite']?.buff && !effect.disabled).changes,
+      [{ key: 'system.bonuses.luck', mode: 2, value: 2 }]);
+    assert.equal(f.actor.effects.find(effect => effect.id === 'existing-status').disabled, false);
+    stock.refines = stock.refines.filter(offer => offer.item.id !== 'refine.steel');
+    await assert.rejects(resolveCommerce(request('unlisted', ['refine.steel', 'refine.silver'], 400), f.player), /not offered/);
+    f.actor.system.money = 0;
+    await assert.rejects(resolveCommerce(request('poor', ['refine.enchantedspd', 'refine.silver'], 600), f.player), /Not enough Gold/);
+  });
+};
+
+tests['Refinement enforces compatible slots, innate uniqueness, permanent Attributes and independent staff ranges'] = async () => {
+  const { refineWeapon } = await import('../modules/refinement.ts');
+  await withCommerceFixture(async f => {
+    const base = id => f.definitions.find(item => item.id === id);
+    const sword = base('weapon.sword.iron');
+    assert.throws(() => refineWeapon(sword, ['refine.silver', 'refine.brave'], f.definitions), /one Advanced/);
+    assert.throws(() => refineWeapon(sword, ['refine.brave', ''], f.definitions), /Slot 2/);
+    assert.throws(() => refineWeapon(sword, ['refine.steel', 'refine.steel'], f.definitions), /twice/);
+    assert.throws(() => refineWeapon(sword, ['refine.mend', ''], f.definitions), /weapon type/);
+    assert.throws(() => refineWeapon(base('weapon.bow.iron'), ['refine.wingclipping', ''], f.definitions), /twice/);
+    const close = refineWeapon(base('weapon.dagger.iron'), ['refine.close', 'refine.long'], f.definitions);
+    assert.deepEqual(close.system.range, { min: 1, max: 1 });
+    assert.throws(() => refineWeapon({ ...sword, system: close.system }, ['', 'refine.long'], f.definitions), /Permanent/);
+    const redesigned = refineWeapon({ ...base('weapon.dagger.iron'), system: close.system },
+      ['', 'refine.long'], f.definitions, { preservePermanent: false });
+    assert.deepEqual(redesigned.system.range, { min: 1, max: 3 }, 'a new GM-designed variant recovers its base range');
+    const staff = refineWeapon(base('weapon.staff.heal'), ['refine.rescue', 'refine.physic'], f.definitions);
+    assert.deepEqual(staff.system.range, { min: 1, max: 7 }, 'staff ranges take the maximum, not the sum');
+    assert.equal(staff.system.might, 5);
+  });
+};
+
+tests['Commerce requests await authenticated GM completion and report rejected purchases without spending Gold'] = async () => {
+  const { requestCommerce, registerCommerce } = await import('../modules/commerce.ts');
+  await withCommerceFixture(async f => {
+    registerCommerce();
+    const stock = f.settings.get('commerce');
+    const offer = stock.offers.find(offer => offer.id === 'weapon.sword.iron');
+    offer.enabled = true; f.actor.system.money = 500;
+    const input = { kind: 'buy', revision: stock.revision, offerId: offer.id, price: 500 };
+    const sending = requestCommerce(f.actor, input);
+    const message = f.messages[0];
+    let completed = false;
+    sending.then(() => { completed = true; });
+    const handlers = new Map();
+    // Keep the registered hooks while capturing the actual Foundry update shape.
+    const on = Hooks.on;
+    Hooks.on = (name, handler) => { handlers.set(name, handler); on(name, handler); };
+    registerCommerce();
+    message.flags['heroes-of-lite'].commerceResult = {
+      id: message.flags['heroes-of-lite'].commerceRequest.id, ok: true
+    };
+    handlers.get('updateChatMessage')(message, {}, {}, f.secondPlayer.id);
+    await Promise.resolve();
+    assert.equal(completed, false, 'a player cannot spoof successful GM completion');
+    delete message.flags['heroes-of-lite'].commerceResult;
+    const acknowledge = msg => {
+      msg.update = async changes => {
+        msg.content = changes.content;
+        msg.flags['heroes-of-lite'].commerceResult = changes['flags.heroes-of-lite.commerceResult'];
+        handlers.get('updateChatMessage')(msg, changes, {}, f.gm.id);
+      };
+    };
+    acknowledge(message);
+    assert.equal(f.actor.system.money, 500);
+    await f.dispatch(message);
+    await sending;
+    assert.equal(f.actor.system.money, 0);
+    assert.equal(f.actor.system.inventory.weapons.length, 1);
+    game.user = f.player;
+    const denied = requestCommerce(f.actor, input);
+    const rejected = assert.rejects(denied, /Not enough Gold/);
+    const second = f.messages.at(-1);
+    acknowledge(second);
+    await f.dispatch(second);
+    await rejected;
+    assert.equal(f.actor.system.inventory.weapons.length, 1);
+    game.users.activeGM = null;
+    await assert.rejects(requestCommerce(f.actor, input), /active GM/);
+  });
+};
+
+tests['Player catalogs never enumerate GM packs and reward prompts target one active owner at earned levels'] = async () => {
+  const { playerCommerceCatalog } = await import('../modules/commerce.ts');
+  const { default: CommerceApp, registerRefineRewardPrompts } = await import('../modules/sheets/commerceApp.ts');
+  const { registerSceneControls } = await import('../modules/automation/register.ts');
+  await withCommerceFixture(async f => {
+    game.packs.get('heroes-of-lite.hol-gm-refines').getDocuments = async () => { throw new Error('GM pack was enumerated'); };
+    const catalog = await playerCommerceCatalog(f.actor);
+    assert(!catalog.some(item => item.system.category === 'gmOnly'));
+    const handlers = new Map(), calls = [];
+    Hooks.on = (name, handler) => { handlers.set(name, handler); return handlers.size; };
+    const open = CommerceApp.open;
+    CommerceApp.open = async (...args) => { calls.push(args); };
+    try {
+      registerSceneControls();
+      const controls = { tokens: { tools: {} } };
+      handlers.get('getSceneControlButtons')(controls);
+      assert.equal(controls.tokens.tools.holShop.icon, 'fas fa-store');
+      assert.equal(controls.tokens.tools.holBlacksmith.icon, 'fas fa-hammer');
+      controls.tokens.tools.holShop.onChange();
+      assert.equal(calls.pop()[0], 'shop');
+      registerRefineRewardPrompts();
+      f.actor.system.level = 6;
+      handlers.get('updateActor')(f.actor, { 'system.level': 6 });
+      assert.equal(calls.length, 0);
+      f.actor.system.level = 7;
+      handlers.get('updateActor')(f.actor, { system: { level: 7 } });
+      assert.equal(calls.length, 1);
+      assert.equal(calls[0][0], 'reward');
+      assert.equal(calls[0][1], f.actor);
+      f.actor.flags['heroes-of-lite'] = { refineRewards: [7] };
+      handlers.get('updateActor')(f.actor, { 'system.level': 7 });
+      assert.equal(calls.length, 1, 'a claimed reward must not pop up again');
+    } finally { CommerceApp.open = open; }
+  });
+};
+
+tests['Level-up refinements enforce 7/17/27 awards and the limited 500g new-weapon option, without replaying rewards'] = async () => {
+  const { resolveCommerce, weaponState, pendingRefineRewards } = await import('../modules/commerce.ts');
+  await withCommerceFixture(async f => {
+    game.user = f.gm;
+    const sword = await f.addWeapon();
+    f.actor.system.level = 7; f.actor.system.money = 500;
+    const request = (id, milestone, refines, extra = {}) => ({ id, kind: 'reward', actorUuid: f.actor.uuid, revision: '',
+      weaponId: sword.id, weaponState: weaponState(sword), refines, milestone, price: 0, ...extra });
+    await assert.rejects(resolveCommerce(request('early', 17, ['refine.steel', '']), f.player), /unavailable/);
+    await assert.rejects(resolveCommerce(request('advanced7', 7, ['', 'refine.brave']), f.player), /Basic/);
+    await resolveCommerce(request('reward7', 7, ['refine.steel', '']), f.player);
+    assert.equal(f.actor.system.money, 500);
+    assert.equal(sword.system.might, 9);
+    assert.deepEqual(f.actor.flags['heroes-of-lite'].refineRewards, [7]);
+    await assert.rejects(resolveCommerce(request('reclaim7', 7, ['refine.steel', 'refine.silver']), f.player), /already claimed/);
+    f.actor.system.level = 17;
+    await resolveCommerce(request('reward17', 17, ['refine.steel', 'refine.brave']), f.player);
+    assert.equal(f.actor.system.money, 500);
+    assert.deepEqual(pendingRefineRewards(f.actor), []);
+    f.actor.system.level = 27;
+    const buyNew = { ...request('reward27', 27, ['refine.furflaying', '']), weaponId: undefined, weaponState: undefined,
+      baseId: 'weapon.bow.iron', price: 500 };
+    await resolveCommerce(buyNew, f.player);
+    assert.equal(f.actor.system.inventory.weapons.length, 2);
+    assert.equal(f.actor.system.money, 0);
+    const bow = f.actor.items.get(f.actor.system.inventory.weapons[1]);
+    assert.deepEqual(bow.system.innateAttributes, ['refine.wingclipping']);
+    assert.equal(bow.system.refines[0].name, 'Furflaying');
+    await assert.rejects(resolveCommerce({ ...buyNew, id: 'again' }, f.player), /already claimed/);
+    f.actor.flags['heroes-of-lite'].refineRewards = [];
+    await assert.rejects(resolveCommerce({ ...buyNew, id: 'two-weapons' }, f.player), /second weapon/);
+    const blank = await f.addWeapon();
+    await assert.rejects(resolveCommerce({ ...request('advanced17', 17, ['', 'refine.brave']),
+      weaponId: blank.id, weaponState: weaponState(blank) }, f.player), /Basic/);
+  });
+};
+
+tests['Blacksmith purchases wait for completion and honor the refine-another-weapon Yes/No decision'] = async () => {
+  const { default: CommerceApp } = await import('../modules/sheets/commerceApp.ts');
+  await withCommerceFixture(async f => {
+    game.user = f.gm;
+    const sword = await f.addWeapon();
+    f.actor.system.money = 2000;
+    const stock = f.settings.get('commerce');
+    for (const id of ['refine.steel', 'refine.furflaying']) {
+      const item = f.definitions.find(item => item.id === id);
+      stock.refines.push({ item, price: item.system.costG });
+    }
+    const app = new CommerceApp('forge', f.definitions, f.actor);
+    app.draft = ['refine.steel', ''];
+    let closed = 0, prompts = 0, again = true;
+    app.close = async () => { closed++; };
+    foundry.applications.api.DialogV2 = { confirm: async options => {
+      assert.equal(sword.system.refines[0].id, prompts === 0 ? 'refine.steel' : 'refine.furflaying');
+      assert.match(options.content, /Do you need to refine another weapon/);
+      prompts++; return again;
+    } };
+    await app._prepareContext();
+    await CommerceApp._onForge.call(app);
+    assert.equal(f.actor.system.money, 1600);
+    assert.equal(closed, 0);
+    assert.deepEqual(app.draft, ['refine.steel', ''], 'successful purchase resets to the saved weapon');
+    app.draft = ['refine.furflaying', '']; again = false;
+    await app._prepareContext();
+    await CommerceApp._onForge.call(app);
+    assert.equal(f.actor.system.money, 1000);
+    assert.equal(sword.system.might, 6);
+    assert.equal(closed, 1);
+    assert.equal(prompts, 2);
+  });
+};
+
+tests['Blacksmith and reward windows reset draft refinements on weapon changes and expose only viable offers'] = async () => {
+  const { default: CommerceApp } = await import('../modules/sheets/commerceApp.ts');
+  await withCommerceFixture(async f => {
+    const sword = await f.addWeapon(), bow = await f.addWeapon('weapon.bow.iron');
+    const stock = f.settings.get('commerce');
+    for (const id of ['refine.steel', 'refine.brave', 'refine.furflaying']) {
+      const item = f.definitions.find(item => item.id === id);
+      stock.refines.push({ item, price: item.system.costG });
+    }
+    const app = new CommerceApp('forge', f.definitions, f.actor);
+    app.draft = ['refine.steel', 'refine.brave'];
+    app.selectWeapon(bow.id);
+    assert.deepEqual(app.draft, ['', ''], 'weapon changes clear pending purchases');
+    let context = await app._prepareContext();
+    assert.equal(context.slots[0].options.some(option => option.id === 'refine.brave'), false);
+    assert.equal(context.slots[0].options.some(option => option.id === 'refine.furflaying'), true);
+    assert.equal(context.slots[0].options.some(option => option.id === 'refine.cheap'), false);
+    f.actor.system.level = 7;
+    const reward = new CommerceApp('reward', f.definitions, f.actor);
+    context = await reward._prepareContext();
+    assert.equal(context.milestones[0].level, 7);
+    assert.equal(context.slots[1].options.some(option => option.id === 'refine.brave'), false);
+    assert.equal(context.weapons.some(option => option.id.startsWith('weapon.')), false);
+    assert.equal(context.weapons[0].id, sword.id);
   });
 };
 

@@ -1,0 +1,79 @@
+<div class="commerce-body">
+  <header class="commerce-header">
+    <div><div class="sheet-eyebrow">Heroes of Lite / Downtime</div><h2>{{title}}</h2></div>
+    {{#unless editing}}<div class="commerce-gold">{{gold}} <span>Gold</span></div>{{/unless}}
+  </header>
+  {{#if chooseActor}}<label class="commerce-field">Customer
+    <select data-customer aria-label="Customer">{{#each actors}}<option value="{{id}}" {{#if selected}}selected{{/if}}>{{name}}</option>{{/each}}</select>
+  </label>{{/if}}
+  {{#if editing}}
+    <aside class="commerce-guidance">
+      <strong>GM controls availability. No automatic character-level restrictions.</strong>
+      <p>Stock guidance: Lv 1 Cheap + Long/Enchanted/Slaying; 7+ one Basic; 17+ any Attribute in Slot 2; 27+ multiple Attributes.
+      Blacksmith guidance: Basic from 7; Basic/Advanced from 17. Stock is unlimited and shared.</p>
+      <button type="button" data-action="visit"><i class="fas fa-eye"></i> Visit as a character</button>
+    </aside>
+  {{/if}}
+  {{#if showTabs}}<nav class="commerce-tabs" aria-label="Merchandise categories">
+    {{#each tabs}}<button type="button" data-action="tab" data-tab="{{id}}" class="{{#if selected}}active{{/if}}">{{name}}</button>{{/each}}
+  </nav>{{/if}}
+  {{#if forgeStock}}
+    <p class="hol-hint">Only checked Attributes can be purchased or dropped at this blacksmith. GM-only Attributes require explicit selection here. Unknown prices must be entered first. Changes save immediately.</p>
+    <div class="commerce-list">
+      {{#each refines}}<article class="commerce-row" data-refine-offer="{{id}}">
+        <label><input type="checkbox" data-forge-enabled {{#if enabled}}checked{{/if}}> {{name}} <small>{{system.category}}</small></label>
+        <p>{{description}}</p>
+        <label>Attribute cost (g)<input type="number" step="1" data-forge-price value="{{price}}" aria-label="{{name}} cost"></label>
+      </article>{{/each}}
+    </div>
+  {{else}}
+    {{#if forge}}
+      <p class="hol-hint">{{forgeInstructions}}</p>
+      {{#if reward}}<label class="commerce-field">Unclaimed reward
+        <select data-milestone aria-label="Level-up reward">{{#each milestones}}<option value="{{level}}" {{#if selected}}selected{{/if}}>Level {{level}}</option>{{/each}}</select>
+      </label>{{/if}}
+      {{#if customize}}
+        <label class="commerce-field">Weapon name<input data-custom-name value="{{customName}}" maxlength="120"></label>
+      {{else}}
+        <label class="commerce-field">Weapon
+          <select data-weapon aria-label="Weapon"><option value="">Choose a weapon...</option>{{#each weapons}}<option value="{{id}}" {{#if selected}}selected{{/if}}>{{name}}</option>{{/each}}</select>
+        </label>
+      {{/if}}
+      <section class="commerce-slots" aria-label="Refine slots">
+        {{#each slots}}<div class="commerce-slot" data-drop-slot="{{index}}">
+          <label>{{label}}<select data-refine-slot="{{index}}" aria-label="{{label}}" {{#if locked}}disabled{{/if}}>
+            {{#each options}}<option value="{{id}}" {{#if selected}}selected{{/if}}>{{name}}</option>{{/each}}
+          </select></label>
+          {{#each options}}{{#if selected}}<p>{{description}}</p>{{/if}}{{/each}}
+          <small>{{#if locked}}This existing Attribute cannot be changed here.{{else}}Choose an Attribute or drop a viable Refine here.{{/if}}</small>
+        </div>{{/each}}
+      </section>
+      {{#if preview}}<div class="commerce-preview">{{preview.might}} Might <span>Range {{preview.range.min}}-{{preview.range.max}}</span></div>{{/if}}
+      {{#if customize}}<label class="commerce-field">Sale price (g)
+        <input type="number" min="0" step="1" data-custom-price value="{{customPrice}}" placeholder="Set price for unpriced weapons">
+      </label>{{/if}}
+      <footer class="commerce-footer">
+        <strong>Total: {{#if canForge}}{{price}}g{{else}}{{#if price}}{{price}}g{{else}}--{{/if}}{{/if}}</strong>
+        {{#if reason}}<p role="status">{{reason}}</p>{{/if}}
+        <button type="button" data-action="forge" {{#unless canForge}}disabled{{/unless}}>
+          {{#if customize}}Save as New Listing{{else}}{{#if reward}}Claim Refinement{{else}}Buy Refinements{{/if}}{{/if}}
+        </button>
+      </footer>
+    {{else}}
+      {{#if stock}}<p class="hol-hint">Check listings to offer them. Edit opens a weapon designer with two refine slots, including GM-only Attributes; saving adds a new listing. Prices and stock selections save immediately.</p>{{/if}}
+      <div class="commerce-list">
+        {{#each offers}}<article class="commerce-row" data-offer="{{id}}">
+          <div class="commerce-item-heading">
+            {{#if ../stock}}<input type="checkbox" data-shop-enabled aria-label="Offer {{item.name}}" {{#if enabled}}checked{{/if}}>{{/if}}
+            <h3>{{item.name}}</h3>
+            {{#if ../stock}}<label>Price (g)<input type="number" min="0" step="1" data-shop-price value="{{price}}" aria-label="{{item.name}} price"></label>
+            {{else}}<strong>{{price}}g</strong>{{/if}}
+          </div>
+          <p>{{facts}}</p>
+          {{#if ../stock}}{{#if (eq item.type "weapon")}}<button type="button" data-action="edit" data-offer="{{id}}"><i class="fas fa-pen"></i> Edit / Create Variant</button>{{/if}}
+          {{else}}<button type="button" data-action="buy" data-offer="{{id}}" {{#unless validPrice}}disabled{{/unless}} {{#unless canBuy}}disabled{{/unless}}>Buy One</button>{{/if}}
+        </article>{{else}}<p class="commerce-empty">No items offered in this category. The GM can configure stock using the same shop icon.</p>{{/each}}
+      </div>
+    {{/if}}
+  {{/if}}
+</div>

@@ -81,8 +81,54 @@ Players start at level 1 unless the GM sets the sheet level and enables
 **Optional Rules (GM) > Higher-level creation**. This records the authorized
 starting level rather than trusting later player level edits. Higher-level
 skills qualify at their respective unlock levels, not just the final level.
-Choose earned level 7/17/27 weapon Attributes on the weapon's Refines section
-after creation, following the normal attribute limits.
+Earned level 7/17/27 refinements open a level-up prompt and remain available through
+the sheet's **Level-Up Refine** button until claimed.
+
+Shops, blacksmiths and level-up refinements
+
+The **Shop** (store) and **Blacksmith** (hammer) icons are on the token controls
+and character workflow bar, in normal and battle modes. Players choose an owned
+customer; the GM opens the corresponding stock manager. An active GM must be
+connected to process purchases. GM managers include a **Visit as a character**
+button for testing the player view.
+
+Shop stock is shared and unlimited. The active GM checks which weapons and
+consumables are for sale, using weapon-type and Items tabs. The catalog includes
+basic weapons and every printed example weapon, including Siege examples.
+**Edit / Create Variant** opens a two-slot designer with compatible Basic,
+Advanced and GM-only Attributes, a custom name and sale price. Saving adds an
+unchecked listing without overwriting the original. Unknown prices, such as Siege
+weapons, must be set by the GM before sale. Printed example prices are preserved;
+Might and range are derived from the base weapon and Attribute definitions where
+example tables disagree with those definitions.
+
+The GM chooses which Attributes a blacksmith offers, including explicit GM-only
+exceptions and their prices. Progression recommendations are shown as guidance,
+not automatic customer-level locks. Players select an inventory weapon, then use
+the two selectors or drag compatible, offered Refines into the slots. Switching
+weapons discards pending selections. The total is **200g once per purchase plus
+the new/replaced Attributes' prices**; unchanged Attributes cost nothing and
+removed Attributes are not refunded. GM-approved discounts cannot pay Gold back
+to the customer. Successful forging asks whether to refine another weapon.
+
+Level-up rewards are independent of blacksmith stock: **7** grants one Basic
+Attribute; **17** grants any normal Attribute on a weapon already carrying Basic,
+or a Basic Attribute otherwise; **27** grants any normal Attribute. Rewards fill
+one empty slot, rather than replacing an existing Attribute. At level 27 only,
+a character owning fewer than two weapons may instead pay **500g** for a basic
+weapon with a free Basic Attribute. Each milestone is saved once by the GM;
+unclaimed rewards remain available after closing the modal or skipping levels.
+Legacy characters have no historical refinement receipts: the GM should review
+any manually granted rewards before allowing outstanding claims.
+
+All paths enforce two added Attributes, at most one Advanced (Slot 2), no
+duplicates including innate Attributes, compatible weapon groups, and permanent
+Cheap/Close/Sealed restrictions. Innate Attributes use no added slot. Purchases
+recheck ownership, current stock/prices, weapon state and funds on the active GM,
+serialize concurrent buyers, and persist Gold, inventory and grant receipts
+together. Failures are reported in private chat and notifications. Identical
+weapons and consumables are separate inventory copies; re-dropping the same
+owned document just re-registers it. Skills still cannot be learned twice.
 
 **Learn Skills** opens after level, movement, size and proficiency are present.
 Search by name/effect, filter by skill type, and click Learn to fill the next
