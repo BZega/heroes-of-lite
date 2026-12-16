@@ -1,10 +1,12 @@
 <div class="hol-sheet-inner">
-    <header class="command-header"><img src="{{img}}" alt=""><div><strong>{{name}}</strong><small>{{#if isWall}}Targetable destructible terrain{{else}}Targetable treasure chest{{/if}}</small></div></header>
+    <header class="command-header"><img src="{{img}}" alt=""><div><strong>{{name}}</strong><small>{{#if isWall}}Targetable destructible terrain{{/if}}{{#if isChest}}Targetable treasure chest{{/if}}{{#if isSiege}}Adjacent-unit siege emplacement{{/if}}{{#if isTerrain}}Terrain across this token's footprint{{/if}}</small></div></header>
     <fieldset {{#unless isGM}}disabled{{/unless}}>
         <label>Name <input type="text" name="name" value="{{name}}"></label>
         <label>Type <select name="system.kind" {{#if onScene}}disabled{{/if}}>
             <option value="wall" {{#if isWall}}selected{{/if}}>Cracked Wall</option>
             <option value="chest" {{#if isChest}}selected{{/if}}>Treasure Chest</option>
+            <option value="siege" {{#if isSiege}}selected{{/if}}>Siege Emplacement</option>
+            <option value="terrain" {{#if isTerrain}}selected{{/if}}>Terrain</option>
         </select></label>
         {{#if isWall}}
         <p>Impassable until destroyed. Combat uses 0 Speed, Defense, Resistance and Avoid; this object cannot counterattack.</p>
@@ -13,7 +15,8 @@
         <label>Linked native wall IDs <input type="text" name="system.wallIds" value="{{system.wallIds}}" placeholder="Comma-separated wall IDs"></label>
         {{#if onScene}}<button type="button" class="hol-button" data-action="linkWalls"><i class="fas fa-link"></i> Link selected native walls</button>{{/if}}
         <small>Optional: leave this sheet open, switch to the Walls layer, select native walls, then link them here. At 0 HP, their movement, vision, light and sound restrictions are removed. Repairing restores them. Each wall may link to only one object.</small>
-        {{else}}
+        {{/if}}
+        {{#if isChest}}
         <p>Drop a weapon or consumable here to assign the reward, or paste its UUID. Opening gives a separate copy to the opening unit.</p>
         <label>Reward Item UUID <input type="text" name="system.lootUuid" value="{{system.lootUuid}}" placeholder="Drop an Item onto this sheet"></label>
         <label>Chest state <select name="system.openState">
@@ -23,6 +26,19 @@
         </select></label>
         <small>Only reset a chest after checking its awarded loot, key uses and spent action. Copied tokens retain their current state.</small>
         {{/if}}
+        {{#if isSiege}}
+        <p>Drop a siege weapon Item here, or paste its UUID. Adjacent units can use it at range 3-10; it is impassable and cannot be carried or equipped.</p>
+        <label>Siege weapon Item UUID <input type="text" name="system.weaponUuid" value="{{system.weaponUuid}}" placeholder="Drop a siege weapon onto this sheet"></label>
+        <label>Ammunition (-1 = unlimited) <input type="number" name="system.ammo" min="-1" step="1" value="{{system.ammo}}"></label>
+        <small>Each placed token has independent ammunition. Use a world Item or compendium accessible to players so they can preview its weapon stats.</small>
+        {{/if}}
+        {{#if isTerrain}}
+        <label>Terrain <select name="system.terrainKey">{{selectOptions terrainOptions selected=system.terrainKey}}</select></label>
+        <label>Overlap priority <input type="number" name="system.terrainPriority" step="1" value="{{system.terrainPriority}}"></label>
+        <p>Applies movement costs and terrain effects across the token's footprint without occupying a unit space. Higher priority wins when terrain tokens overlap.</p>
+        <small>Configure Prototype Token width and height before dragging the Actor onto the scene. Configure a placed token to resize that instance. Terrain tokens override tagged Tiles and Regions; physical map objects override ground terrain.</small>
+        {{/if}}
+        <small>Create these as Map Object Actors and drag them onto a scene. Configure the Actor for future placements; configure a placed token's sheet for that instance only.</small>
         {{#if isGM}}<button type="submit" class="hol-button primary"><i class="fas fa-save"></i> Save Object</button>{{/if}}
     </fieldset>
 </div>

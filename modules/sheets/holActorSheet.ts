@@ -29,7 +29,6 @@ import { supportLocked } from '../automation/supports.ts';
 export default class HolActorSheet extends foundry.applications.api.HandlebarsApplicationMixin(foundry.applications.sheets.ActorSheetV2) {
     private _inventoryCleaned = false;
     private _battleModeActive = false;
-    private _attackListeners?: AbortController;
     private _transformHooks: { name: string; id: number }[] = [];
     private _sheetActions?: HolActionMenu;
     _activeTabId?: string;
@@ -50,6 +49,7 @@ export default class HolActorSheet extends foundry.applications.api.HandlebarsAp
             closeOnSubmit: false
         },
         actions: {
+            attackTarget: this._onAttackTarget,
             adjustField: this._onAdjustField,
             editPortrait: this._onEditPortrait,
             incrementCharge: this._onIncrementCharge,
@@ -130,8 +130,12 @@ export default class HolActorSheet extends foundry.applications.api.HandlebarsAp
                 this._sheetActions = new HolActionMenu(actionToken);
                 this._sheetActions.embeddedRefresh = () => this.render();
             }
+            const actions = await this._sheetActions._prepareContext();
             context['sheetActions'] = await foundry.applications.handlebars.renderTemplate(
-                appTemplate('action-menu.html'), { ...await this._sheetActions._prepareContext(), embedded: true });
+                appTemplate('action-menu.html'), { ...actions, embedded: true,
+                    showMovement: true, showSkills: true, showAttack: true, showItems: true,
+                    skills: actions.skills.filter((skill: { action: unknown; unlock: boolean; teleport: unknown; postCombat: unknown }) =>
+                        skill.action || skill.unlock || skill.teleport || skill.postCombat) });
         }
 
         // Work against a copy so writes in this method do NOT mutate the live actor.
@@ -328,7 +332,8 @@ export default class HolActorSheet extends foundry.applications.api.HandlebarsAp
             };
             this._transformHooks = [
                 { name: 'controlToken', id: Hooks.on('controlToken', (token: Token) => {
-                    if (token.actor?.uuid === this.document.uuid) void this.render();
+                    if (token.actor?.uuid === this.document.uuid
+                      || (!this.document.token && token.document.actorId === this.document.id)) void this.render();
                 }) },
                 { name: 'updateToken', id: Hooks.on('updateToken', (token: TokenDocument, changes: Record<string, unknown>) => {
                     refresh();
@@ -346,8 +351,7 @@ export default class HolActorSheet extends foundry.applications.api.HandlebarsAp
                 }) }
             ];
         }
-        this._activateAttackButtons();
-        this.element.querySelector<HTMLElement>('.sheet-unit-actions')?.addEventListener('click', event => {
+        this.element.querySelectorAll<HTMLElement>('.sheet-unit-actions').forEach(section => section.addEventListener('click', event => {
             const button = (event.target as Element).closest<HTMLElement>('[data-action]');
             if (!button || button.hasAttribute('disabled')) return;
             event.preventDefault();
@@ -361,7 +365,7 @@ export default class HolActorSheet extends foundry.applications.api.HandlebarsAp
                 console.error('HoL | Sheet action failed:', error);
                 ui.notifications.error(error instanceof Error ? error.message : 'Sheet action failed.');
             });
-        }, { capture: true });
+        }, { capture: true }));
         activateSheetTabs(this);
         this._activateDragDrop();
         this._updateBattleHPBar();
@@ -372,19 +376,7 @@ export default class HolActorSheet extends foundry.applications.api.HandlebarsAp
     override _onClose(options: Record<string, unknown>): void {
         for (const hook of this._transformHooks) Hooks.off(hook.name, hook.id);
         this._transformHooks = [];
-        this._attackListeners?.abort();
         super._onClose(options);
-    }
-
-    _activateAttackButtons(): void {
-        this._attackListeners?.abort();
-        this._attackListeners = new AbortController();
-        this.element.querySelectorAll<HTMLButtonElement>('.hol-attack-button').forEach(button => {
-            button.addEventListener('click', event => {
-                event.preventDefault();
-                void HolActorSheet._onAttackTarget.call(this);
-            }, { signal: this._attackListeners!.signal });
-        });
     }
 
     /**
@@ -906,51 +898,41 @@ export default class HolActorSheet extends foundry.applications.api.HandlebarsAp
         const actor = this.document as Actor;
         const weaponId = target.dataset['weaponId'] ?? '';
         const weapon = actor.items.get(weaponId) ?? null;
-        if (!weapon || !canEquipWeapon(actor, weapon)) {
+        const nextId = actor.system.inventory?.equipped === weaponId ? '' : weaponId;
+        if (!actor.isOwner || !weapon || !(actor.system.inventory?.weapons ?? []).includes(weaponId)
+          || (nextId && !canEquipWeapon(actor, weapon))) {
             ui.notifications?.warn('That weapon is not carried or the unit lacks its proficiency.');
             return;
         }
-        if ((phaseState(game.combat)?.index ?? -1) >= 0
-          && game.combat?.combatants.some(entry => entry.actor?.uuid === actor.uuid)) {
-            const matches = (canvas?.tokens?.placeables ?? []).filter(token => token.actor?.uuid === actor.uuid);
-            const selected = matches.filter(token => (canvas?.tokens?.controlled ?? []).includes(token));
-            const tokens = selected.length ? selected : matches;
-            if (tokens.length !== 1) {
-                ui.notifications?.warn('Select exactly one token for this unit to equip during a phase.');
-                return;
-            }
+        const token = this._transformationToken();
+        if (token) {
             try {
-                await requestEquipment(tokens[0]!, weaponId);
+                await requestEquipment(token, nextId);
             } catch (error) {
                 console.error('HoL | Could not request equipment change:', error);
                 ui.notifications?.error(error instanceof Error ? error.message : 'Could not change equipment. See the console.');
             }
             return;
         }
-        await actor.update({ 'system.inventory.equipped': weaponId });
+        if (game.combat?.combatants.some(entry => entry.actor?.id === actor.id)) {
+            ui.notifications.warn('Select exactly one token for this unit to change equipment during an encounter.');
+            return;
+        }
+        await actor.update({ 'system.inventory.equipped': nextId });
 
         // Refines that buff the wielder only apply while the weapon is held.
-        await syncRefineEffects(actor, weapon, weapon ? weaponRefines(weapon) : []);
+        await syncRefineEffects(actor, nextId ? weapon : null, nextId ? weaponRefines(weapon) : []);
     }
 
     static async _onAttackTarget(this: HolActorSheet): Promise<void> {
         const actor = this.document as Actor;
-        const matchesActor = (token: Token): boolean =>
-            token.actor?.uuid === actor.uuid || (!actor.token && token.document.actorId === actor.id);
-        const controlled = (canvas?.tokens?.controlled ?? []).filter(matchesActor);
-        const active = controlled.length ? controlled : actor.getActiveTokens().filter(matchesActor);
-        if (active.length !== 1) {
-            ui.notifications?.warn('Select exactly one token for this character before attacking.');
-            return;
-        }
-        const targets = Array.from(game.user.targets);
-        if (targets.length !== 1) {
-            ui.notifications?.warn('Target exactly one unit first.');
+        const token = this._transformationToken();
+        if (!actor.isOwner || !token?.actor?.isOwner) {
+            ui.notifications.warn('Select exactly one owned token for this character before attacking.');
             return;
         }
         try {
-            const { default: HolCombatForecast } = await import('../combat/forecast.ts');
-            await HolCombatForecast.open(active[0], targets[0]);
+            await HolActionMenu._onAttack.call(new HolActionMenu(token));
         } catch (error) {
             console.error('HoL | Failed to open combat forecast:', error);
             ui.notifications?.error('Could not open the combat forecast. See the console for details.');

@@ -1,4 +1,10 @@
 {
+  "TYPES": {
+    "Actor": {
+      "unit": "Unit",
+      "mapObject": "Map Object (Wall, Chest, Siege or Terrain)"
+    }
+  },
   "HeroesOfLite": {
     "UI": {}
   }

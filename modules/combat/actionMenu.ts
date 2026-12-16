@@ -29,10 +29,10 @@ import { choosePerformStats } from '../perform.ts';
 import { buildForecast } from './engine.ts';
 import { availableCombatStrategies } from './strategies.ts';
 import { keyKind, promptObjectInteraction } from '../mapObjects/interactions.ts';
-import { openSteal, openTrade, openSell } from '../inventoryTransactions.ts';
+import { openSteal, openTrade } from '../inventoryTransactions.ts';
 import { isUtilityItem, promptUtilityItem } from '../mapObjects/utilityItems.ts';
 import { promptBossAction, configureBoss, readBossState } from './bosses.ts';
-import { adjacentSiege, chooseSiege, placeSiege } from './siege.ts';
+import { adjacentSiege, chooseSiege } from './siege.ts';
 import { promptUnitCheck } from '../checks.ts';
 import { isLivingProfile } from '../personalSkills.ts';
 
@@ -103,11 +103,9 @@ export default class HolActionMenu extends foundry.applications.api.HandlebarsAp
       equip: HolActionMenu._onEquip,
       trade: HolActionMenu._onExtraAction,
       steal: HolActionMenu._onExtraAction,
-      sellGems: HolActionMenu._onExtraAction,
       divide: HolActionMenu._onExtraAction,
       repairBarriers: HolActionMenu._onExtraAction,
       siege: HolActionMenu._onExtraAction,
-      placeSiege: HolActionMenu._onExtraAction,
       checks: HolActionMenu._onExtraAction,
       bossConfig: HolActionMenu._onExtraAction
     }
@@ -335,6 +333,10 @@ export default class HolActionMenu extends foundry.applications.api.HandlebarsAp
       movementExhausted: movement.tracked && movement.remaining === 0,
       canterMovement: movement.canter,
       folder: this._folder,
+      showMovement: this._folder === 'movement',
+      showSkills: this._folder === 'skills',
+      showAttack: this._folder === 'attack',
+      showItems: this._folder === 'items',
       configured,
       canAct,
       canInteract: canAct && (profile.skills.has('steal') || consumables.some(item => {
@@ -406,12 +408,10 @@ export default class HolActionMenu extends foundry.applications.api.HandlebarsAp
     const action = element.dataset['action'];
     if (action === 'trade') await openTrade(this.token);
     else if (action === 'steal') await openSteal(this.token);
-    else if (action === 'sellGems') await openSell(this.token.actor!);
     else if (action === 'checks') await promptUnitCheck(this.token.actor!);
     else if (action === 'bossConfig') await configureBoss(this.token.actor!);
     else if (action === 'divide') await promptBossAction(this.token, 'divide');
     else if (action === 'repairBarriers') await promptBossAction(this.token, 'repair');
-    else if (action === 'placeSiege') await placeSiege(this.token);
     else if (action === 'siege') {
       const berserk = buildUnitProfile(this.token.actor!, { weaponTags }).status.indiscriminate;
       if (!this.target && !berserk) throw new Error('Target a unit or cracked wall first.');

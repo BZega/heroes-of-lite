@@ -290,6 +290,7 @@ declare global {
   const game: Game;
 
   class Token {
+    getSnappedPosition(position: Point): Point;
     initializeVisionSource(options?: { deleted?: boolean }): void;
     readonly id: string;
     readonly name: string;

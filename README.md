@@ -91,12 +91,14 @@ Players start at level 1 unless the GM sets the sheet level and enables
 starting level rather than trusting later player level edits. Higher-level
 skills qualify at their respective unlock levels, not just the final level.
 Earned level 7/17/27 refinements open a level-up prompt and remain available through
-the sheet's **Level-Up Refine** button until claimed.
+the **Level-Up Refine** button in the Items sidebar until claimed.
 
 Shops, blacksmiths and level-up refinements
 
-The **Shop** (store) and **Blacksmith** (hammer) icons are on the token controls
-and character workflow bar, in normal and battle modes. Players choose an owned
+The **Shop** (store) and **Blacksmith** (hammer) buttons are in Foundry's **Items
+sidebar**, alongside **Starting Purchases**, **Level-Up Refine** and **Redeem
+Gems**. These services are no longer on character sheets or scene controls.
+Players choose an owned
 customer; the GM opens the corresponding stock manager. An active GM must be
 connected to process purchases. GM managers include a **Visit as a character**
 button for testing the player view.
@@ -162,7 +164,8 @@ custom description does not create new automation.
 Inventory, utility items and checks
 
 The unit action controls include **Trade**, **Steal** when learned,
-**Redeem Gems**, and **Checks**, in both sheet modes. Trade transfers actual
+**Interact**, and **Checks**, in both sheet modes. **Redeem Gems** is in the
+Items sidebar. Trade transfers actual
 inventory with an adjacent ally, spends a half action and is limited to once
 per phase. Steal offers legal unequipped enemy items or level x 10 generated
 Gold. Gems redeem at their printed face value. Shop customers with Barter may
@@ -196,20 +199,26 @@ An interrupted creation exposes **Resume Divide** to the GM without paying twice
 New Injured effects still reduce a copy's Attack, Speed, Defense and Resistance.
 Remove defeated copies from the map to release that healing restriction.
 
-**Place Siege Emplacement** takes a siege Item UUID, a clear adjacent location,
-and ammunition (blank for unlimited). Its Tile is impassable. An adjacent unit
-uses **Siege** to attack at range 3-10 with no Attack contribution or follow-up;
+The GM creates a **Map Object** Actor, selects **Siege Emplacement** on its
+sheet, saves, and drops a siege weapon Item onto it (or pastes its UUID).
+Set ammunition to a whole number, or **-1** for unlimited, and drag the Actor
+onto the scene. Each unlinked token has independent ammunition and is impassable.
+**Fire Adjacent Siege Weapon** appears in a unit's actions only when adjacent
+to a visible emplacement; no character action places siege weapons.
+An adjacent unit attacks at range 3-10 with no Attack contribution or follow-up;
 finite ammunition is spent once per exchange. Berserk attacks go to the active
 GM for selection of any legal target, friend or foe, including the actual range
 of a selected siege emplacement. Other actions cannot replace an available
-ordinary equipped-weapon attack.
+ordinary equipped-weapon attack. Existing siege Tiles remain supported.
 
 Tactical ranges and movement correction
 
 Selecting exactly one owned unit draws a **blue movement envelope** from its
 recorded starting position and **red weapon reach** outside that envelope.
 Brighter red marks minimum-to-maximum attack range from the unit's current
-position, including minimum-range holes. The blue envelope stays anchored as
+position, including minimum-range holes, and follows the token's rendered grid
+position during movement animation without waiting for vision updates to settle.
+The blue envelope stays anchored as
 the unit moves; Canter instead previews its remaining allowance. Terrain costs,
 blocking units, Pass, Obstruct, large footprints and native walls feed the same
 path rules as actual movement. Player previews are restricted to currently
@@ -220,7 +229,8 @@ Square-grid scenes are required.
 Under **Movement** in the unit controls (also embedded on both sheet modes),
 **Reset Movement** returns a player to the recorded start and restores movement
 only before an action is spent. The active GM rechecks ownership, turn and
-position; occupied or impassable starting cells cannot be restored. The GM's
+position. Reset teleports directly to the recorded starting location and elevation,
+even through walls or onto a starting cell that is now occupied or impassable. The GM's
 **Force Reset Movement** bypasses action/turn restrictions, but never undoes
 attacks, actions, HP, consumed items or revealed information. Old movement records
 without a starting position cannot be reset; the next fresh turn records one.
@@ -236,10 +246,15 @@ resume normal movement enforcement. Macros may use
 
 The GM-only **Optional Rules** dialog also controls starting purchases and
 additional starting weapons. Enabled options reveal the corresponding player
-buttons. Starting purchases deduct the printed Gold price; they are not free.
-Disable these permissions after setup. Character actions now appear above the
-tabs in **both normal and battle mode**, reusing the selected-token menu's
-handlers and availability checks. Select exactly one token when this actor has
+services in the Items sidebar. Starting purchases deduct the printed Gold price;
+they are not free. Disable these permissions after setup. Character actions
+appear in a dedicated **Actions** tab, with matching controls in the expandable
+**Actions** section below the battle summary in Battle Mode. **Interact**, Rescue, Drop, Take, Trade, Wait, usable
+action/movement skills, staff effects and items reuse the selected-token menu's
+handlers and availability checks. Combat-only and purely passive skills stay in
+Skills rather than cluttering Actions. Equipped-weapon dice open the attack
+forecast; inventory controls can both equip and unequip weapons.
+Select exactly one token when this actor has
 multiple tokens on the scene; no-token sheets show instructions instead.
 
 Optional rulesets
@@ -281,11 +296,23 @@ Targetable walls, locked doors and treasure chests
 
 Restart Foundry after installing this update so the new **Map Object** Actor type
 is registered. On the Token controls, the GM uses **Create Map Object** (dungeon
-icon) to place a **Cracked Wall** or **Treasure Chest** at the centre of the view.
+icon) to place a **Cracked Wall**, **Treasure Chest**, **Siege Emplacement** or
+**Terrain** at the centre of the view. Alternatively, create a **Map Object**
+in the Actors sidebar, select its type on the sheet, save, then drag that Actor
+onto the scene. Each type receives distinguishable default Foundry artwork.
 Double-click the placed token to configure it. These are unlinked tokens: each
 has independent HP and chest state. Do not add map objects to the combat tracker.
 Older terrain tiles tagged Cracked Wall/Chest are not converted automatically;
 replace them with object tokens to gain targeting and interaction automation.
+
+**Terrain** Actors apply the selected terrain across their token footprint.
+Set Prototype Token width/height before placement, or configure a placed token
+to resize that instance. Terrain tokens do not occupy unit spaces; movement
+costs, landing legality, combat terrain bonuses and movement overlays all use
+the same terrain resolver. Higher **Overlap priority** wins between terrain
+tokens (equal priorities use token ID order). They override tagged Tiles/Regions;
+walls, chests and siege emplacements take precedence over ground terrain.
+Existing Tile and Region terrain workflows remain available.
 
 Cracked walls have **20-50 HP** and zero Speed, Defense, Resistance and Avoid.
 Players target them like enemies and use the normal weapon/Attack forecast.

@@ -6,21 +6,45 @@ import type { UnitProfile } from '../../types/hol.ts';
 import { profileAtTargetCell } from '../automation/terrain.ts';
 import { legalAdjacentPlacements } from './placement.ts';
 import { withTurnLock } from './turnLock.ts';
+import { readMapObject } from '../mapObjects/state.ts';
 
-export interface SiegeUse { tile: TileDocument; weapon: Item; ammo: number | null }
+type SiegeEmplacement = TileDocument | TokenDocument;
+export interface SiegeUse { emplacement: SiegeEmplacement; weapon: Item; ammo: number | null }
 
-export function adjacentSiege(token: TokenDocument): TileDocument[] {
-  const scene = token.parent;
-  if (!scene) return [];
-  return Array.from(scene.tiles).filter(tile => !!tile.flags?.[SYSTEM_ID]?.siege
-    && tokenDocumentDistance(token, { parent: scene, x: tile.x, y: tile.y,
-      width: tile.width / scene.grid.size, height: tile.height / scene.grid.size }) === 1);
+function isSiegeToken(emplacement: SiegeEmplacement): emplacement is TokenDocument {
+  return 'actor' in emplacement;
 }
 
-export async function loadSiege(token: TokenDocument, id: string): Promise<SiegeUse> {
-  const tile = adjacentSiege(token).find(entry => entry.id === id);
-  if (!tile || tile.hidden && !game.user.isGM) throw new Error('Stand adjacent to a visible siege emplacement.');
-  const data = tile.flags?.[SYSTEM_ID]?.siege as { weaponUuid?: unknown; ammo?: unknown } | undefined;
+export function siegeEmplacementId(emplacement: SiegeEmplacement): string {
+  return isSiegeToken(emplacement) ? `token:${emplacement.id}` : emplacement.id;
+}
+
+function siegeConfiguration(emplacement: SiegeEmplacement): { weaponUuid: unknown; ammo: unknown } {
+  if (isSiegeToken(emplacement)) {
+    if (!emplacement.actor || emplacement.actor.type !== 'mapObject') throw new Error('The siege Actor is unavailable.');
+    const data = readMapObject(emplacement.actor);
+    if (data.kind !== 'siege') throw new Error('This token is not a siege emplacement.');
+    return { weaponUuid: data.weaponUuid, ammo: data.ammo === -1 ? null : data.ammo };
+  }
+  const data = emplacement.flags?.[SYSTEM_ID]?.siege as { weaponUuid?: unknown; ammo?: unknown } | undefined;
+  return { weaponUuid: data?.weaponUuid, ammo: data?.ammo };
+}
+
+export function adjacentSiege(token: TokenDocument): SiegeEmplacement[] {
+  const scene = token.parent;
+  if (!scene) return [];
+  const tiles = Array.from(scene.tiles).filter(tile => !!tile.flags?.[SYSTEM_ID]?.siege
+    && tokenDocumentDistance(token, { parent: scene, x: tile.x, y: tile.y,
+      width: tile.width / scene.grid.size, height: tile.height / scene.grid.size }) === 1);
+  const tokens = Array.from(scene.tokens ?? []).filter(entry => entry.actor?.type === 'mapObject'
+    && readMapObject(entry.actor).kind === 'siege' && tokenDocumentDistance(token, entry) === 1);
+  return [...tiles, ...tokens];
+}
+
+export async function loadSiege(token: TokenDocument, id: string, requester: GameUser = game.user): Promise<SiegeUse> {
+  const emplacement = adjacentSiege(token).find(entry => siegeEmplacementId(entry) === id);
+  if (!emplacement || emplacement.hidden && !requester.isGM) throw new Error('Stand adjacent to a visible siege emplacement.');
+  const data = siegeConfiguration(emplacement);
   if (typeof data?.weaponUuid !== 'string') throw new Error('The GM must configure the siege weapon.');
   const weapon = await fromUuid(data.weaponUuid);
   if (!(weapon instanceof Item) || weapon.type !== 'weapon' || weapon.system.weaponGroup !== 'siege') {
@@ -29,7 +53,7 @@ export async function loadSiege(token: TokenDocument, id: string): Promise<Siege
   const ammo = data.ammo;
   if (ammo !== null && (!Number.isInteger(ammo) || Number(ammo) < 0)) throw new Error('Invalid siege ammunition configuration.');
   if (ammo === 0) throw new Error('This emplacement has no ammunition remaining.');
-  return { tile, weapon, ammo: ammo === null ? null : Number(ammo) };
+  return { emplacement, weapon, ammo: ammo === null ? null : Number(ammo) };
 }
 
 export function siegeProfile(actor: Actor, siege: SiegeUse, token?: TokenDocument, position?: Point): UnitProfile {
@@ -52,10 +76,13 @@ export function siegeProfile(actor: Actor, siege: SiegeUse, token?: TokenDocumen
 
 export async function spendSiegeAmmo(use: SiegeUse): Promise<void> {
   if (use.ammo === null) return;
-  const current = use.tile.flags?.[SYSTEM_ID]?.siege as { ammo?: number } | undefined;
-  if (current?.ammo !== use.ammo || use.ammo <= 0) throw new Error('Siege ammunition changed before firing.');
-  await use.tile.update({ [`flags.${SYSTEM_ID}.siege.ammo`]: use.ammo - 1 });
-  if ((use.tile.flags?.[SYSTEM_ID]?.siege as { ammo?: number } | undefined)?.ammo !== use.ammo - 1) {
+  if (siegeConfiguration(use.emplacement).ammo !== use.ammo || use.ammo <= 0) throw new Error('Siege ammunition changed before firing.');
+  if (isSiegeToken(use.emplacement)) {
+    await use.emplacement.actor!.update({ 'system.ammo': use.ammo - 1 });
+  } else {
+    await use.emplacement.update({ [`flags.${SYSTEM_ID}.siege.ammo`]: use.ammo - 1 });
+  }
+  if (siegeConfiguration(use.emplacement).ammo !== use.ammo - 1) {
     throw new Error('Ammunition update was cancelled. Resolve the spent action before retrying.');
   }
 }
@@ -66,12 +93,12 @@ export async function chooseSiege(token: Token): Promise<string | null> {
   const value = await foundry.applications.api.DialogV2.prompt({
     window: { title: 'Use Siege Emplacement' },
     content: `<p>The emplacement replaces your equipped weapon for this attack only.</p><select name="siege">${
-      tiles.map((tile, index) => `<option value="${tile.id}">Emplacement ${index + 1}</option>`).join('')}</select>`,
+      tiles.map((tile, index) => `<option value="${siegeEmplacementId(tile)}">Emplacement ${index + 1}</option>`).join('')}</select>`,
     ok: { label: 'Use', callback: (_event: Event, button: HTMLButtonElement) =>
       (button.form!.elements.namedItem('siege') as HTMLSelectElement).value }
   });
   if (value == null) return null;
-  if (typeof value !== 'string' || !tiles.some(tile => tile.id === value)) throw new Error('Choose an adjacent emplacement.');
+  if (typeof value !== 'string' || !tiles.some(tile => siegeEmplacementId(tile) === value)) throw new Error('Choose an adjacent emplacement.');
   return value;
 }
 

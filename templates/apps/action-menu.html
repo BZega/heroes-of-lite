@@ -8,11 +8,15 @@
     {{#if actionReason}}<p class="action-notice">{{actionReason}}</p>{{/if}}
     <div class="command-layout {{#if folder}}has-open-folder{{/if}}">
     <nav class="command-folders" aria-label="Unit actions">
+        {{#unless embedded}}
         <button type="button" data-action="folder" data-folder="movement" class="{{#if movementExhausted}}movement-exhausted{{/if}}" aria-expanded="{{#if (eq folder 'movement')}}true{{else}}false{{/if}}" title="{{movementReason}}"><i class="fas fa-person-walking"></i><span>Movement</span></button>
         <button type="button" data-action="folder" data-folder="skills" aria-expanded="{{#if (eq folder 'skills')}}true{{else}}false{{/if}}"><i class="fas fa-star"></i><span>Skills</span></button>
         <button type="button" data-action="terrain"><i class="fas fa-mountain"></i><span>Terrain</span></button>
         <button type="button" data-action="folder" data-folder="attack" aria-expanded="{{#if (eq folder 'attack')}}true{{else}}false{{/if}}"><i class="fas fa-khanda"></i><span>Attack</span></button>
         <button type="button" data-action="folder" data-folder="items" aria-expanded="{{#if (eq folder 'items')}}true{{else}}false{{/if}}"><i class="fas fa-flask"></i><span>Items</span></button>
+        {{else}}
+        <button type="button" data-action="terrain"><i class="fas fa-mountain"></i><span>Terrain</span></button>
+        {{/unless}}
         <button type="button" data-action="interact" {{#unless canInteract}}disabled{{/unless}} title="Open a targeted adjacent chest or nearby locked door using Steal or a key"><i class="fas fa-key"></i><span>Interact</span></button>
         <button type="button" data-action="trade" {{#unless canAct}}disabled{{/unless}} title="Trade actual inventory with an adjacent ally; half action, once per phase"><i class="fas fa-exchange-alt"></i><span>Trade</span></button>
         {{#if canSteal}}<button type="button" data-action="steal" {{#unless canAct}}disabled{{/unless}}><i class="fas fa-hand"></i><span>Steal</span></button>{{/if}}
@@ -27,7 +31,7 @@
         {{#if isShifter}}<button type="button" data-action="transform" {{#unless canTransform}}disabled{{/unless}} title="{{transformReason}}"><i class="fas fa-paw"></i><span>{{#if isTransformed}}Untransform{{else}}Transform{{/if}}</span></button>{{/if}}
     </nav>
 
-    {{#if (eq folder 'movement')}}
+    {{#if showMovement}}
     <section class="command-detail">
         <strong>{{#if canterMovement}}Canter{{else}}Movement{{/if}}</strong>
         <span>{{movementUsed}} / {{movementTotal}} used &middot; {{movementRemaining}} remaining</span>
@@ -40,7 +44,7 @@
         {{#if movementOverride}}<small>GM dragging ignores turn and movement limits without spending movement. Player requests still use normal rules.</small>{{/if}}{{/if}}
     </section>
     {{/if}}
-    {{#if (eq folder 'skills')}}
+    {{#if showSkills}}
     <section class="command-detail" aria-label="Skills">
         {{#each skills}}
         <div class="command-row"><span>{{this.name}} <small>{{this.type}}</small></span>
@@ -49,12 +53,12 @@
             {{#if this.teleport}}<button type="button" data-action="movementSkill" data-skill-key="{{this.teleport}}" {{#unless ../canTeleport}}disabled{{/unless}}>Move</button>{{/if}}
             {{#if this.postCombat}}<button type="button" data-action="movementSkill" data-skill-key="{{this.postCombat}}" {{#unless ../canResolvePostMovement}}disabled{{/unless}}>Resolve</button>{{/if}}
         </div>
-        {{else}}<span class="empty-text">No skills equipped</span>{{/each}}
+        {{else}}<span class="empty-text">{{#if embedded}}No usable action or movement skills equipped{{else}}No skills equipped{{/if}}</span>{{/each}}
         {{#if hasPostMovement}}<small>Resolve declared post-combat movement in any order. Wait or normal movement forfeits the rest.</small>
         <button type="button" data-action="movementSkill" data-skill-key="skip" {{#unless canResolvePostMovement}}disabled{{/unless}}>Skip remaining movement Strategies</button>{{/if}}
     </section>
     {{/if}}
-    {{#if (eq folder 'attack')}}
+    {{#if showAttack}}
     <section class="command-detail" aria-label="Weapons">
         {{#each weapons}}
         <div class="command-row">
@@ -70,18 +74,16 @@
         {{/if}}{{/if}}{{/if}}
         {{#if isStaffUser}}<button type="button" data-action="staffEffect" {{#unless canAct}}disabled{{/unless}} title="Choose a staff effect for the targeted unit">Staff Effects</button>{{/if}}
         {{#if hasSiege}}<button type="button" data-action="siege" {{#unless canAct}}disabled{{/unless}}>Fire Adjacent Siege Weapon</button>{{/if}}
-        {{#if isGM}}<button type="button" data-action="placeSiege">Place Siege Emplacement</button>
-        <button type="button" data-action="bossConfig">Configure Barriers / HP Markers</button>{{/if}}
+        {{#if isGM}}<button type="button" data-action="bossConfig">Configure Barriers / HP Markers</button>{{/if}}
     </section>
     {{/if}}
-    {{#if (eq folder 'items')}}
+    {{#if showItems}}
     <section class="command-detail" aria-label="Items">
         {{#each consumables}}
         <button type="button" class="command-item" data-action="useItem" data-item-id="{{this.id}}" {{#if this.spent}}disabled{{/if}} {{#unless ../canAct}}disabled{{/unless}}>
             <span>{{this.name}}</span>{{#if this.consumable}}<small>{{this.uses}} uses</small>{{/if}}
         </button>
         {{else}}<span class="empty-text">No items carried</span>{{/each}}
-        <button type="button" data-action="sellGems">Redeem Gems</button>
     </section>
     {{/if}}
     </div>

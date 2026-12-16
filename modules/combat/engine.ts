@@ -303,7 +303,7 @@ export function buildForecast({ attacker, defender, distance = 1, turn = 1, cont
 
   const inAttackerRange = distance >= a.range.min && distance <= a.range.max;
   // Staves cannot initiate combat without Wrathful Staff (rules p.10).
-  a.canAct = !attacker.mapObject && defender.mapObject !== 'chest'
+  a.canAct = !attacker.mapObject && (!defender.mapObject || defender.mapObject === 'wall')
     && a.armed && (attacker.currentHP > 0 || !!attacker.deferredKO) && (defender.currentHP > 0 || !!defender.deferredKO) && inAttackerRange
     && (a.weaponGroup !== 'siege' || !!attacker.usingSiege)
     && !context.attackerBlocked

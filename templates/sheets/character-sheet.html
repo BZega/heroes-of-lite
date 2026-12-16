@@ -31,20 +31,10 @@
         {{#unless creationComplete}}<button type="button" data-action="createCharacter"><i class="fas fa-wand-magic-sparkles"></i> Character Creation</button>{{/unless}}
         <button type="button" data-action="learnSkills" {{#unless canLearnSkills}}disabled{{/unless}} title="Choose level, movement, size and proficiency first">Learn Skills</button>
         {{#if canPersonalSkill}}<button type="button" data-action="personalSkill">Personal Skill</button>{{/if}}
-        {{#if canStartingShop}}<button type="button" data-action="startingShop">Starting Purchases</button>{{/if}}
-        {{#if canEditPortrait}}
-        <button type="button" data-action="shop"><i class="fas fa-store"></i> Shop</button>
-        <button type="button" data-action="blacksmith"><i class="fas fa-hammer"></i> Blacksmith</button>
-        <button type="button" data-action="sellGems">Redeem Gems</button>
-        {{#if refineRewards}}<button type="button" data-action="refineReward"><i class="fas fa-gem"></i> Level-Up Refine ({{refineRewards}})</button>{{/if}}
-        {{/if}}
         {{#if divineDiceEnabled}}<button type="button" data-action="divineDice">Party Divine Dice</button>{{/if}}
         {{#if isGM}}<button type="button" data-action="optionalRules">Optional Rules (GM)</button>
         <button type="button" data-action="bossConfig">Barriers / HP Markers</button>{{/if}}
     </div>
-    <section class="sheet-unit-actions" aria-label="Character actions">
-        {{#if sheetActions}}{{{sheetActions}}}{{else}}<p class="hol-hint">Place this character on the scene and select exactly one of its tokens to use movement, combat, skills, staff effects, items, Rescue, Take, Drop, transformation and Wait here.</p>{{/if}}
-    </section>
     {{!-- ==================== NORMAL MODE ==================== --}}
     <div class="normal-mode-wrapper">
         <nav class="sheet-tabs tabs">
@@ -52,6 +42,7 @@
             <a class="item" data-tab="combat-stats">Combat Stats</a>
             <a class="item" data-tab="non-combat-stats">Non-Combat Stats</a>
             <a class="item" data-tab="inventory">Inventory</a>
+            <a class="item" data-tab="actions">Actions</a>
             <a class="item" data-tab="skills">Skills</a>
             <a class="item" data-tab="supports">Supports</a>
         </nav>
@@ -330,11 +321,9 @@
                                         {{#if this.equipped}}<span class="hol-badge equipped-badge" title="Equipped">E</span>{{/if}}
                                         <a class="item-name" data-action="openEmbeddedItem" data-item-id="{{this.item.id}}" title="Open weapon">{{this.item.name}}</a>
                                         {{#if this.equipped}}
-                                        <button type="button" class="hol-icon-button hol-attack-button" title="Attack targeted enemy" aria-label="Attack targeted enemy"><i class="fas fa-dice-d20"></i></button>
+                                        <button type="button" class="hol-icon-button hol-attack-button" data-action="attackTarget" title="Attack targeted enemy" aria-label="Attack targeted enemy"><i class="fas fa-dice-d20"></i></button>
                                         {{/if}}
-                                        {{#unless this.equipped}}
-                                        <button type="button" class="hol-button subtle" data-action="equipWeapon" data-weapon-id="{{this.item.id}}">Equip</button>
-                                        {{/unless}}
+                                        <button type="button" class="hol-button subtle" data-action="equipWeapon" data-weapon-id="{{this.item.id}}">{{#if this.equipped}}Unequip{{else}}Equip{{/if}}</button>
                                         <button type="button" class="hol-icon-button danger" data-action="removeItem" data-item-id="{{this.item.id}}" data-item-type="weapon" title="Remove">&times;</button>
                                     </div>
                                 {{else}}
@@ -361,6 +350,12 @@
                         </div>
                     </div>
 
+                    <div class="tab" data-tab="actions">
+                        <h3>Actions</h3>
+                        <section class="sheet-unit-actions" aria-label="Character actions">
+                            {{#if sheetActions}}{{{sheetActions}}}{{else}}<p class="hol-hint">Place this character on the scene and select exactly one of its tokens to use attacks, movement, action skills, staff effects, items, Interact, Rescue, Drop, Take, Trade and Wait.</p>{{/if}}
+                        </section>
+                    </div>
                     <div class="tab" data-tab="skills">
                         <div class="section-header">
                             <h3>Skills</h3>
@@ -505,7 +500,8 @@
                     {{#each weaponSlots}}
                     <div class="battle-inv-row {{#if this.equipped}}equipped{{/if}}">
                         {{#if this.item}}<span>{{this.item.name}}</span>{{else}}<span class="empty-text">&mdash;</span>{{/if}}
-                        {{#if this.equipped}}<button type="button" class="hol-icon-button hol-attack-button" title="Attack targeted enemy" aria-label="Attack targeted enemy"><i class="fas fa-dice-d20"></i></button>{{/if}}
+                        {{#if this.equipped}}<button type="button" class="hol-icon-button hol-attack-button" data-action="attackTarget" title="Attack targeted enemy" aria-label="Attack targeted enemy"><i class="fas fa-dice-d20"></i></button>{{/if}}
+                        {{#if this.item}}<button type="button" class="hol-icon-button" data-action="equipWeapon" data-weapon-id="{{this.item.id}}" title="{{#if this.equipped}}Unequip{{else}}Equip{{/if}}">{{#if this.equipped}}U{{else}}E{{/if}}</button>{{/if}}
                     </div>
                     {{/each}}
                     <h4>Items</h4>
@@ -567,5 +563,11 @@
                 </div>
             </div>
         </div>
+        <details class="battle-actions">
+            <summary>Actions</summary>
+            <section class="sheet-unit-actions" aria-label="Character actions">
+                {{#if sheetActions}}{{{sheetActions}}}{{else}}<p class="hol-hint">Select exactly one of this character's scene tokens to use actions, including Interact.</p>{{/if}}
+            </section>
+        </details>
     </div>
 </div>

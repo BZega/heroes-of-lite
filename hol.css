@@ -3120,6 +3120,8 @@
   margin-bottom: 12px;
 }
 .character-sheet .sheet-unit-actions .command-header { display: none; }
+.character-sheet .battle-actions { flex: 0 0 auto; max-height: 50%; overflow-y: auto; }
+.character-sheet .battle-actions > summary { cursor: pointer; padding: 8px; font-weight: 700; }
 .character-sheet .sheet-unit-actions .command-layout { display: block; }
 .character-sheet .sheet-unit-actions .command-folders {
   display: grid;
@@ -3135,9 +3137,13 @@
 }
 .character-sheet .sheet-unit-actions .command-detail {
   margin-top: 8px;
-  max-height: 220px;
-  overflow-y: auto;
+  padding: 10px;
+  border-top: 1px solid var(--hol-border);
 }
+.hol-commerce-shortcuts { display: flex; flex-wrap: wrap; gap: 4px; padding: 6px; }
+.hol-commerce-shortcuts label { flex: 1 0 100%; }
+.hol-commerce-shortcuts select { width: 100%; }
+.hol-commerce-shortcuts button { flex: 1 1 40%; white-space: normal; height: auto; }
 .skill-picker-inner { overflow-y: auto; padding: 12px; }
 .skill-picker-filters { display: flex; gap: 8px; margin-bottom: 12px; }
 .skill-choice { display: flex; align-items: flex-start; gap: 12px; padding: 12px; margin-bottom: 8px; }

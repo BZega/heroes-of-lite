@@ -64,13 +64,16 @@ Handlebars.registerHelper('selectOptions', (choices, options) => {
 
 /** Every window the system can open, with the classes Foundry applies to each. */
 export const WINDOWS = [
-  ...['wall', 'chest'].map(kind => ({
-    slug: `map-object-${kind}`, title: kind === 'wall' ? 'Cracked Wall' : 'Treasure Chest',
+  ...['wall', 'chest', 'siege', 'terrain'].map(kind => ({
+    slug: `map-object-${kind}`, title: `Map Object - ${kind}`,
     template: 'map-object-sheet.html', classes: 'map-object-sheet', width: 540, height: 620,
     context: { name: kind === 'wall' ? 'Cracked Wall' : 'Treasure Chest', img: actorContext.img,
-      isGM: true, isWall: kind === 'wall', isChest: kind === 'chest', isClosed: true, onScene: true,
+      isGM: true, isWall: kind === 'wall', isChest: kind === 'chest',
+      isSiege: kind === 'siege', isTerrain: kind === 'terrain', isClosed: true, onScene: true,
+      terrainOptions: { forest: 'Forest', water: 'Water', mountain: 'Mountain', fort: 'Fort' },
       system: { kind, maxHP: 30, resources: { hp: { value: 22 } }, wallIds: 'wall-1,wall-2',
-        lootUuid: 'Compendium.heroes-of-lite.hol-weapons.Item.iron-sword', openState: 'closed' } }
+        lootUuid: 'Compendium.heroes-of-lite.hol-weapons.Item.iron-sword', openState: 'closed',
+        weaponUuid: 'Item.ballista', ammo: 8, terrainKey: 'forest', terrainPriority: 0 } }
   })),
   ...[
     { slug: 'shop', context: commerceContext },
@@ -408,11 +411,16 @@ export async function renderPreviews() {
     }
     if (win.template === 'character-sheet.html') {
       const actions = await readFile(path.join(repoRoot, 'templates', 'apps', 'action-menu.html'), 'utf8');
-      context.sheetActions = Handlebars.compile(actions)({ ...actionMenuContext, embedded: true });
+      context.sheetActions = Handlebars.compile(actions)({ ...actionMenuContext, embedded: true,
+        showMovement: true, showSkills: true, showAttack: true, showItems: true });
       context.canLearnSkills = true;
       context.isGM = win.slug === 'actor-normal';
       context.divineDiceEnabled = true;
     }
+    if (win.template === 'action-menu.html') Object.assign(context, {
+      showMovement: context.folder === 'movement', showSkills: context.folder === 'skills',
+      showAttack: context.folder === 'attack', showItems: context.folder === 'items'
+    });
     const body = Handlebars.compile(source)(context);
     await writeFile(path.join(outDir, `${win.slug}.html`), page(win, body), 'utf8');
   }

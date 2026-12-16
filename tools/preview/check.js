@@ -216,10 +216,29 @@ async function run() {
       consoleErrors.forEach(error => failures.push(`${win.slug}: console error - ${error}`));
 
       if (win.slug === 'actor-normal' || win.slug === 'actor-battle') {
-        for (const action of ['rescue', 'take', 'stabilize', 'wait', 'terrain', 'trade', 'checks']) {
-          if (!(await page.locator(`.sheet-unit-actions [data-action="${action}"]`).isVisible())) {
+        if (win.slug === 'actor-normal') await page.locator('.sheet-tabs [data-tab="actions"]').click();
+        else await page.locator('.battle-actions > summary').click();
+        const actions = page.locator('.sheet-unit-actions:visible');
+        for (const action of ['interact', 'rescue', 'drop', 'take', 'stabilize', 'wait', 'terrain', 'trade', 'checks', 'actionSkill']) {
+          const button = actions.locator(`[data-action="${action}"]`).first();
+          if (!(await button.isVisible())) {
             failures.push(`${win.slug}: shared ${action} action is missing or hidden`);
+          } else {
+            await button.scrollIntoViewIfNeeded();
+            const reachable = await button.evaluate(element => {
+              const rect = element.getBoundingClientRect();
+              return document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2)?.closest('button') === element;
+            });
+            if (!reachable) failures.push(`${win.slug}: ${action} is clipped or unreachable`);
           }
+        }
+        if (await page.locator('[data-action="shop"], [data-action="blacksmith"], [data-action="placeSiege"], [data-action="sellGems"], [data-action="startingShop"], [data-action="refineReward"]').count()) {
+          failures.push(`${win.slug}: commerce or siege placement leaked onto the character sheet`);
+        }
+        if (win.slug === 'actor-normal') await page.locator('.sheet-tabs [data-tab="inventory"]').click();
+        if (!(await page.locator('.hol-attack-button:visible[data-action="attackTarget"]').count())
+          || !(await page.locator('[data-action="equipWeapon"]:visible').count())) {
+          failures.push(`${win.slug}: native attack or equipment controls are missing`);
         }
         if (!(await page.locator('[data-action="learnSkills"]').isVisible())) failures.push(`${win.slug}: skill picker is inaccessible`);
         const gmSettings = await page.locator('[data-action="optionalRules"]').count();

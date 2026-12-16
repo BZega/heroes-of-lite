@@ -174,7 +174,7 @@ export interface UnitProfile {
   usingSiege?: boolean;
   deferredKO?: boolean;
   markers?: number;
-  mapObject?: 'wall' | 'chest';
+  mapObject?: 'wall' | 'chest' | 'siege' | 'terrain';
   level: number;
   movementType: MovementType;
   statuses: Set<StatusKey>;

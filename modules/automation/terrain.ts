@@ -51,7 +51,7 @@ function tileContains(tile: TileDocument, point: Point): boolean {
   return x >= 0 && x < tile.width && y >= 0 && y < tile.height;
 }
 
-/** Tile terrain overrides Regions; the highest sorted matching tile wins. */
+/** Terrain tokens override Tiles and Regions; physical map objects override ground terrain. */
 function terrainAtPoint(scene: Scene | null, point: Point, token: TokenDocument): string {
   const size = scene?.grid.size ?? canvas?.grid?.size ?? 100;
   let terrain = 'plain';
@@ -66,11 +66,22 @@ function terrainAtPoint(scene: Scene | null, point: Point, token: TokenDocument)
     if (key && !tile.hidden && tileContains(tile, point)) terrain = key;
   }
   let objectTerrain: string | undefined;
+  let terrainPriority = -Infinity;
+  let terrainTokenId = '';
   for (const object of scene?.tokens ?? []) {
     if (object.actor?.type !== 'mapObject' || point.x < object.x || point.y < object.y
       || point.x >= object.x + object.width * size || point.y >= object.y + object.height * size) continue;
     const data = readMapObject(object.actor);
-    if (data.kind === 'wall' && data.resources.hp.value > 0) return 'wall';
+    if (data.kind === 'siege' || data.kind === 'wall' && data.resources.hp.value > 0) return 'wall';
+    if (data.kind === 'terrain') {
+      if (data.terrainPriority > terrainPriority
+        || data.terrainPriority === terrainPriority && object.id.localeCompare(terrainTokenId) > 0) {
+        terrain = data.terrainKey;
+        terrainPriority = data.terrainPriority;
+        terrainTokenId = object.id;
+      }
+      continue;
+    }
     objectTerrain = 'plain';
   }
   if (objectTerrain) terrain = objectTerrain;

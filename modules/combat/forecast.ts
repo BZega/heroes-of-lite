@@ -24,7 +24,7 @@ import { performanceContext } from './performance.ts';
 import { validateStrategyEffects } from './strategyEffects.ts';
 import { boardCombatContext } from './boardSkills.ts';
 import { attackerTargetCell, bossCombatContext, chooseTargetCell, targetedDistance, targetCell } from './bosses.ts';
-import { loadSiege, siegeProfile, type SiegeUse } from './siege.ts';
+import { loadSiege, siegeEmplacementId, siegeProfile, type SiegeUse } from './siege.ts';
 import { profileAtTargetCell } from '../automation/terrain.ts';
 
 const percent = (value: number): string => `${Math.round(value * 100)}%`;
@@ -453,7 +453,7 @@ export default class HolCombatForecast extends foundry.applications.api.Handleba
       validateTechniqueSelections(attacker, defender, forecast, this._techniques ?? [], cost);
       await requestCombat(this.attackerToken, this.defenderToken, this._strategies, this._techniques ?? [], this._strategyParameters ?? {}, {
         ...(this._targetCell !== undefined ? { targetCell: this._targetCell } : {}),
-        ...(this._siege ? { siegeId: this._siege.tile.id } : {})
+        ...(this._siege ? { siegeId: siegeEmplacementId(this._siege.emplacement) } : {})
       });
       await this.close();
     } catch (error) {

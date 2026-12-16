@@ -18,6 +18,8 @@ import { withTurnLock } from '../combat/turnLock.ts';
 import { requestMovementReset } from '../combat/authority.ts';
 import { toggleMovementOverride } from '../combat/movement.ts';
 import CommerceApp from '../sheets/commerceApp.ts';
+import { openStartingShop } from '../sheets/startingShop.ts';
+import { openSell } from '../inventoryTransactions.ts';
 import { createMapObject, promptMapObject } from '../mapObjects/objects.ts';
 import { promptObjectInteraction } from '../mapObjects/interactions.ts';
 import {
@@ -197,21 +199,53 @@ export function registerChatCommands() {
 
 /** GM tools for creating terrain Tiles and tagging Tiles or Regions. */
 export function registerSceneControls() {
+  Hooks.on('renderItemDirectory', (_app: unknown, html: HTMLElement) => {
+    html.querySelector('.hol-commerce-shortcuts')?.remove();
+    const services = document.createElement('div');
+    services.className = 'hol-commerce-shortcuts';
+    const label = document.createElement('label');
+    label.textContent = 'Services for ';
+    const select = document.createElement('select');
+    select.setAttribute('aria-label', 'Character using shops and services');
+    const selected = canvas?.tokens?.controlled?.length === 1
+      ? canvas.tokens.controlled[0]?.document.actorId : game.user.character?.id;
+    for (const actor of game.actors.filter(actor => actor.type === 'unit' && actor.isOwner)) {
+      const option = document.createElement('option');
+      option.value = actor.id;
+      option.textContent = actor.name;
+      option.selected = actor.id === selected;
+      select.append(option);
+    }
+    label.append(select);
+    services.append(label);
+    const character = (): Actor => {
+      const actor = game.actors.get(select.value);
+      if (!actor || actor.type !== 'unit' || !actor.isOwner) throw new Error('Choose a character you own.');
+      return actor;
+    };
+    const entries: [string, string, () => Promise<unknown>][] = [
+      ['Shop', 'fas fa-store', () => CommerceApp.open('shop', game.user.isGM && !select.value ? undefined : character())],
+      ['Blacksmith', 'fas fa-hammer', () => CommerceApp.open('blacksmith', game.user.isGM && !select.value ? undefined : character())],
+      ['Starting Purchases', 'fas fa-coins', () => openStartingShop(character())],
+      ['Level-Up Refine', 'fas fa-gem', () => CommerceApp.open('reward', character())],
+      ['Redeem Gems', 'fas fa-sack-dollar', () => openSell(character())]
+    ];
+    for (const [title, icon, open] of entries) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.innerHTML = `<i class="${icon}"></i> ${title}`;
+      button.addEventListener('click', () => {
+        void Promise.resolve().then(open).catch(error => {
+          console.error('HoL | Could not open service:', error);
+          ui.notifications.error(error instanceof Error ? error.message : 'Could not open service. See the console.');
+        });
+      });
+      services.append(button);
+    }
+    (html.querySelector('.directory-header') ?? html).append(services);
+  });
   Hooks.on('getSceneControlButtons', controls => {
     const tokens = Array.isArray(controls) ? controls.find(control => control.name === 'tokens') : controls.tokens;
-    if (tokens) for (const [name, title, icon, service] of [
-      ['holShop', 'Shop', 'fas fa-store', 'shop'],
-      ['holBlacksmith', 'Blacksmith', 'fas fa-hammer', 'blacksmith']
-    ] as const) {
-      const tool = { name, title, icon, button: true, onChange: () => {
-        void CommerceApp.open(service).catch(error => {
-          console.error('HoL | Could not open shop:', error);
-          ui.notifications.error(error instanceof Error ? error.message : 'Could not open shop.');
-        });
-      } };
-      if (Array.isArray(tokens.tools)) tokens.tools.push(tool);
-      else tokens.tools[name] = tool;
-    }
     if (!game.user.isGM) return;
     if (tokens) {
       const tool = { name: 'holMapObjects', title: 'Create Map Object', icon: 'fas fa-dungeon', button: true,

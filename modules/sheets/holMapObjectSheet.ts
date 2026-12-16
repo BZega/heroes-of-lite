@@ -2,6 +2,7 @@ import { sheetTemplate } from '../constants.ts';
 import { getDragEventData } from '../helpers.ts';
 import { readMapObject } from '../mapObjects/state.ts';
 import { syncObjectWalls } from '../mapObjects/objects.ts';
+import { terrainChoices } from '../rules.ts';
 
 export default class HolMapObjectSheet extends foundry.applications.api.HandlebarsApplicationMixin(
   foundry.applications.sheets.ActorSheetV2
@@ -21,6 +22,7 @@ export default class HolMapObjectSheet extends foundry.applications.api.Handleba
     const actor = this.document as Actor, data = readMapObject(actor);
     return { ...await super._prepareContext(options), name: actor.name, img: actor.img, system: data,
       isGM: game.user.isGM, isWall: data.kind === 'wall', isChest: data.kind === 'chest',
+      isSiege: data.kind === 'siege', isTerrain: data.kind === 'terrain', terrainOptions: terrainChoices(),
       isClosed: data.openState === 'closed', isOpening: data.openState === 'opening', isOpen: data.openState === 'open',
       onScene: !!actor.token?.parent };
   }
@@ -33,8 +35,8 @@ export default class HolMapObjectSheet extends foundry.applications.api.Handleba
     this.element.addEventListener('dragover', event => { if (game.user.isGM) event.preventDefault(); }, optionsWithSignal);
     this.element.addEventListener('drop', event => {
       void this._onDrop(event).catch(error => {
-        console.error('HoL | Chest reward drop failed:', error);
-        ui.notifications.error(error instanceof Error ? error.message : 'Could not set the chest reward.');
+        console.error('HoL | Map object item drop failed:', error);
+        ui.notifications.error(error instanceof Error ? error.message : 'Could not configure the map object Item.');
       });
     }, optionsWithSignal);
   }
@@ -47,12 +49,19 @@ export default class HolMapObjectSheet extends foundry.applications.api.Handleba
   override async _onDrop(event: DragEvent): Promise<void> {
     event.preventDefault();
     const actor = this.document as Actor;
-    if (!game.user.isGM || readMapObject(actor).kind !== 'chest') throw new Error('Only the GM may assign chest loot.');
+    const kind = readMapObject(actor).kind;
+    if (!game.user.isGM || (kind !== 'chest' && kind !== 'siege')) throw new Error('Only the GM may assign chest loot or a siege weapon.');
     const data = getDragEventData(event);
     if (data.type !== 'Item' || typeof data.uuid !== 'string') throw new Error('Drop a weapon or consumable from the sidebar or a compendium.');
     const item = await fromUuid(data.uuid);
-    if (!(item instanceof Item) || !['weapon', 'consumable'].includes(item.type)) throw new Error('A chest contains a weapon or consumable.');
-    await actor.update({ 'system.lootUuid': item.uuid });
+    if (!(item instanceof Item)) throw new Error('Drop an Item from the sidebar or a compendium.');
+    if (kind === 'siege') {
+      if (item.type !== 'weapon' || item.system.weaponGroup !== 'siege') throw new Error('Drop a siege weapon Item.');
+      await actor.update({ 'system.weaponUuid': item.uuid });
+    } else {
+      if (!['weapon', 'consumable'].includes(item.type)) throw new Error('A chest contains a weapon or consumable.');
+      await actor.update({ 'system.lootUuid': item.uuid });
+    }
   }
 
   static async _linkWalls(this: HolMapObjectSheet): Promise<void> {

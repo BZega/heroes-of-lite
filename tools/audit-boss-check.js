@@ -8,7 +8,7 @@ import {
   assertBossCanAct, bossCombatContext, divisionHealingBlocked, expireBossStagger,
   finishBossCombat, readBossState, resolveBossAction, targetedDistance
 } from '../modules/combat/bosses.ts';
-import { adjacentSiege, loadSiege, placeSiege, siegeProfile, spendSiegeAmmo } from '../modules/combat/siege.ts';
+import { adjacentSiege, loadSiege, placeSiege, siegeEmplacementId, siegeProfile, spendSiegeAmmo } from '../modules/combat/siege.ts';
 import { assertBerserkOtherAction, berserkTargets, chooseBerserkTarget } from '../modules/combat/berserk.ts';
 import { applyActionSkills, validateActionSkills } from '../modules/combat/actionSkills.ts';
 import { onPhaseStart } from '../modules/combat/skillLifecycle.ts';
@@ -333,6 +333,53 @@ const tests = {
     target.document.x = 1000;
     assert.deepEqual(berserkTargets(source), []);
     assert.doesNotThrow(() => assertBerserkOtherAction(source));
+  },
+  'Siege Actor tokens enforce adjacency and independent finite or unlimited ammunition': async () => {
+    const hero = new TestActor('hero'), emplacement = new TestActor('ballista');
+    emplacement.type = 'mapObject';
+    emplacement.system = { kind: 'siege', maxHP: 30, resources: { hp: { value: 30 } },
+      openState: 'closed', lootUuid: '', wallIds: '', weaponUuid: 'Item.ballista', ammo: 2,
+      terrainKey: 'forest', terrainPriority: 0 };
+    const foe = new TestActor('foe');
+    const { scene, tokens: [token, siege, target], gm } = encounter([hero, emplacement, foe]);
+    scene.setFlag = async (scope, key, value) => setPath(scene, `flags.${scope}.${key}`, value);
+    target.document.x = 500;
+    const armament = weapon('siege', 12);
+    globalThis.fromUuid = async uuid => uuid === 'Item.ballista' ? armament : null;
+    assert.equal(adjacentSiege(token.document)[0], siege.document);
+    const id = siegeEmplacementId(siege.document);
+    assert.equal(terrainAtCell(scene, siege.document, token.document), 'wall');
+    const use = await loadSiege(token.document, id);
+    const profile = siegeProfile(hero, use);
+    assert.equal(profile.usingSiege, true);
+    assert.deepEqual(profile.equipped.range, { min: 3, max: 10 });
+    const { resolveAuthoritativeCombat } = await import('../modules/combat/authority.ts');
+    const previousRoll = globalThis.Roll;
+    globalThis.Roll = class {
+      constructor(formula) { this.count = Number.parseInt(formula, 10); }
+      async evaluate() {
+        this.dice = [{ results: Array.from({ length: this.count }, () => ({ result: 10 })) }];
+        return this;
+      }
+    };
+    try { await resolveAuthoritativeCombat(token, target, gm, [], [], {}, { siegeId: id }); }
+    finally { globalThis.Roll = previousRoll; }
+    assert.equal(emplacement.system.ammo, 1);
+    assert.equal(foe.system.resources.hp.value, 23, '12 siege Might - 5 Defense, without the user Attack stat');
+    assert.equal(hero.system.inventory.equipped, 'w');
+    await assert.rejects(spendSiegeAmmo(use), /changed/);
+    emplacement.system.ammo = -1;
+    await spendSiegeAmmo(await loadSiege(token.document, id));
+    assert.equal(emplacement.system.ammo, -1);
+    emplacement.system.ammo = 0;
+    await assert.rejects(loadSiege(token.document, id), /no ammunition/);
+    emplacement.system.ammo = 1;
+    siege.document.hidden = true;
+    await assert.rejects(loadSiege(token.document, id, { isGM: false }), /visible/);
+    game.user.isGM = false;
+    await assert.rejects(loadSiege(token.document, id), /visible/);
+    siege.document.hidden = false; siege.document.x = 200;
+    await assert.rejects(loadSiege(token.document, id), /adjacent/);
   },
   'GM siege placement offers clear locations rather than covering the adjacent allied unit': async () => {
     const { scene, tokens: [token] } = encounter([new TestActor('hero'), new TestActor('neighbor')]);

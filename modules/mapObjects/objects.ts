@@ -1,5 +1,14 @@
 import { SYSTEM_ID } from '../constants.ts';
-import { objectWallIds, readMapObject } from './state.ts';
+import { isMapObjectKind, MAP_OBJECT_NAMES, objectWallIds, readMapObject } from './state.ts';
+import type { MapObjectKind } from './state.ts';
+import { TERRAIN_IMAGES } from '../automation/terrain.ts';
+
+export function mapObjectImage(kind: MapObjectKind, terrainKey = 'forest'): string {
+  if (kind === 'siege') return 'icons/svg/target.svg';
+  const image = TERRAIN_IMAGES[kind === 'wall' ? 'crackedWall' : kind === 'chest' ? 'chest' : terrainKey];
+  if (!image) throw new Error('Choose a valid terrain type for the map object image.');
+  return image;
+}
 
 export function linkedObjectWalls(token: TokenDocument): WallDocument[] {
   const ids = objectWallIds(token.actor!);
@@ -33,18 +42,19 @@ export async function syncObjectWalls(token: TokenDocument): Promise<void> {
 }
 
 export async function createMapObject(
-  kind: 'wall' | 'chest', maxHP = 30, lootUuid = '', position: Point = canvas?.stage?.pivot ?? { x: 0, y: 0 }
+  kind: MapObjectKind, maxHP = 30, lootUuid = '', position: Point = canvas?.stage?.pivot ?? { x: 0, y: 0 }
 ): Promise<TokenDocument> {
   if (!game.user.isGM || !canvas?.scene) throw new Error('Only the GM may create map objects on the active scene.');
-  if (!['wall', 'chest'].includes(kind) || !Number.isInteger(maxHP) || maxHP < 20 || maxHP > 50
-    || !Number.isFinite(position.x) || !Number.isFinite(position.y)) throw new Error('Choose a wall or chest and 20-50 HP.');
+  if (!isMapObjectKind(kind) || !Number.isInteger(maxHP) || maxHP < 20 || maxHP > 50
+    || !Number.isFinite(position.x) || !Number.isFinite(position.y)) throw new Error('Choose a map object type and 20-50 wall HP.');
   const scene = canvas.scene, size = scene.grid.size;
   if (!Number.isFinite(size) || size <= 0 || scene.grid.type !== 1) throw new Error('Map objects require a square-grid scene.');
   const [actor] = await Actor.createDocuments([{
-    name: kind === 'wall' ? 'Cracked Wall' : 'Treasure Chest', type: 'mapObject',
-    img: kind === 'wall' ? 'icons/environment/wilderness/wall-ruins.webp' : 'icons/containers/chest/chest-elm-steel-brown.webp',
+    name: MAP_OBJECT_NAMES[kind], type: 'mapObject',
+    img: mapObjectImage(kind),
     ownership: { default: 0 },
-    system: { kind, maxHP, resources: { hp: { value: maxHP } }, lootUuid: lootUuid.trim() },
+    system: { kind, maxHP, resources: { hp: { value: maxHP } }, lootUuid: lootUuid.trim(),
+      weaponUuid: '', ammo: 8, terrainKey: 'forest', terrainPriority: 0 },
     prototypeToken: { actorLink: false, disposition: 0, sight: { enabled: false },
       displayName: 30, displayBars: kind === 'wall' ? 30 : 0,
       bar1: { attribute: kind === 'wall' ? 'resources.hp' : null } }
@@ -61,8 +71,9 @@ export async function promptMapObject(): Promise<void> {
   if (!game.user.isGM) throw new Error('Only the GM may create map objects.');
   const choice = await foundry.applications.api.DialogV2.prompt({
     window: { title: 'Create Map Object' },
-    content: `<p>Place a targetable object at the centre of your view. Double-click its token to configure it.</p>
-      <label>Object <select name="kind"><option value="wall">Cracked Wall</option><option value="chest">Treasure Chest</option></select></label>
+    content: `<p>Create a reusable Actor and place its token at the centre of your view. Double-click the token to configure it.</p>
+      <label>Object <select name="kind">${Object.entries(MAP_OBJECT_NAMES).map(([key, name]) =>
+        `<option value="${key}">${name}</option>`).join('')}</select></label>
       <label>Wall HP <input name="hp" type="number" min="20" max="50" value="30"></label>`,
     ok: { label: 'Create', callback: (_event: Event, button: HTMLButtonElement) => {
       if (!button.form) throw new Error('The map object form is unavailable.');
@@ -71,7 +82,7 @@ export async function promptMapObject(): Promise<void> {
     } }
   });
   if (choice == null) return;
-  if (typeof choice !== 'object' || !('kind' in choice) || (choice.kind !== 'wall' && choice.kind !== 'chest')
+  if (typeof choice !== 'object' || !('kind' in choice) || !isMapObjectKind(choice.kind)
     || !('hp' in choice) || typeof choice.hp !== 'number') throw new Error('Invalid map object selection.');
   await createMapObject(choice.kind, choice.hp);
 }

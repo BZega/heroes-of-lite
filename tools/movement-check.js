@@ -130,7 +130,9 @@ function fixture() {
       return true;
     }
   };
-  const token = { id: doc.id, name: doc.name, actor, document: doc };
+  const token = { id: doc.id, name: doc.name, actor, document: doc,
+    get x() { return doc.x; }, get y() { return doc.y; },
+    getSnappedPosition: point => ({ x: Math.round(point.x / 100) * 100, y: Math.round(point.y / 100) * 100 }) };
   const entry = { id: 'hero-entry', actor, token: doc, flags: {},
     async update(changes) { assignPaths(this, changes); },
     async setFlag(scope, key, value) { assignPaths(this, { [`flags.${scope}.${key}`]: value }); } };
@@ -160,7 +162,8 @@ function fixture() {
     const unitActor = { ...actor, id, uuid: `Actor.${id}`, name: id, flags: {}, items: new Map(), effects: [],
       system: structuredClone(actor.system) };
     const unitDoc = { ...doc, id, uuid: `Scene.map.Token.${id}`, name: id, actor: unitActor, flags: {}, x, y };
-    const unit = { id, name: id, actor: unitActor, document: unitDoc };
+    const unit = { id, name: id, actor: unitActor, document: unitDoc,
+      get x() { return unitDoc.x; }, get y() { return unitDoc.y; }, getSnappedPosition: token.getSnappedPosition };
     const member = { ...entry, id: `${id}-entry`, actor: unitActor, token: unitDoc, flags: {}, initiative: 7 };
     scene.tokens.push(unitDoc);
     canvas.tokens.placeables.push(unit);
@@ -251,7 +254,8 @@ async function withMapObjects(run) {
   const object = (kind = 'chest', x = 100, y = 0) => {
     const id = `object${f.scene.tokens.length}`;
     const actor = { ...f.actor, id, uuid: `Actor.${id}`, name: kind, type: 'mapObject', flags: {}, items: new Map(), effects: [],
-      system: { kind, maxHP: 30, resources: { hp: { value: 30 } }, openState: 'closed', lootUuid: 'Item.reward', wallIds: '' },
+      system: { kind, maxHP: 30, resources: { hp: { value: 30 } }, openState: 'closed', lootUuid: 'Item.reward', wallIds: '',
+        terrainKey: 'forest', terrainPriority: 0, weaponUuid: '', ammo: 8 },
       update: updateActor };
     const doc = { ...f.doc, id, uuid: `Scene.map.Token.${id}`, name: kind, actor, x, y, flags: {}, disposition: 0, actorLink: false };
     const token = { id, name: kind, actor, document: doc };
@@ -361,9 +365,27 @@ const tests = {
     f.entry.flags = {};
     await f.move(f.path([0], [100]));
     f.addUnit('occupant', 0);
-    await assert.rejects(resolveMovementReset(f.token, key, { x: 100, y: 0 }, f.player), /occupied/);
+    await resolveMovementReset(f.token, key, { x: 100, y: 0 }, f.player);
+    assert.deepEqual([f.doc.x, f.doc.y, movementState(f.token).used], [0, 0, 0]);
     f.phases.round = 2;
-    await assert.rejects(resolveMovementReset(f.token, key, { x: 100, y: 0 }, f.gm, true), /changed/);
+    await assert.rejects(resolveMovementReset(f.token, key, { x: 0, y: 0 }, f.gm, true), /changed/);
+  },
+  'Reset teleports to the recorded start despite new impassable terrain, walls and occupants': async () => {
+    const f = fixture();
+    f.doc.elevation = 20;
+    await f.move(f.path([0], [200]));
+    f.tile('wall', 0);
+    assert.match(landingError(f.doc, { x: 0, y: 0 }), /terrain/);
+    f.addUnit('occupant', 0);
+    assert.match(landingError(f.doc, { x: 0, y: 0 }), /occupied/);
+    f.doc.object.checkCollision = () => true;
+    f.doc.elevation = 5;
+    const update = f.doc.update;
+    let operation;
+    f.doc.update = function(changes, options) { operation = options; return update.call(this, changes, options); };
+    await resolveMovementReset(f.token, movementState(f.token).turnKey, { x: 200, y: 0 }, f.player);
+    assert.deepEqual([f.doc.x, f.doc.y, f.doc.elevation, movementState(f.token).used], [0, 0, 20, 0]);
+    assert.deepEqual(operation, { movement: false, animate: false });
   },
   'Player reset requests use the active GM and cannot choose an arbitrary reset destination': async () => {
     const f = fixture();
@@ -418,8 +440,59 @@ const tests = {
     await new Promise(resolve => setTimeout(resolve, 80));
     assert.equal(layers.size, 0);
     f.call('controlToken'); f.call('canvasTearDown');
+    f.call('refreshToken', f.token);
     await new Promise(resolve => setTimeout(resolve, 80));
     assert.equal(layers.size, 0);
+    canvas.tokens.controlled = [f.token];
+    f.call('canvasReady');
+    await new Promise(resolve => setTimeout(resolve, 80));
+    assert(layers.get('hol-attack-current').some(point => point.x === 300 && point.y === 0));
+    f.call('canvasTearDown');
+  },
+  'Current attack highlights follow rendered animation steps immediately without moving the blue envelope': async () => {
+    const f = fixture();
+    arm(f.actor).system.range = { min: 2, max: 2 };
+    const layers = new Map(), paints = new Map();
+    canvas.interface = { grid: {
+      addHighlightLayer(name) { layers.set(name, []); paints.set(name, (paints.get(name) ?? 0) + 1); },
+      destroyHighlightLayer(name) { layers.delete(name); },
+      highlightPosition(name, point) { layers.get(name).push(point); }
+    } };
+    registerRangeOverlay();
+    f.call('controlToken');
+    await new Promise(resolve => setTimeout(resolve, 80));
+    const blue = structuredClone(layers.get('hol-movement')), bluePaints = paints.get('hol-movement');
+    let renderedX = 0;
+    Object.defineProperty(f.token, 'x', { get: () => renderedX });
+    f.doc.x = 400;
+    f.call('updateToken', f.doc, { x: 400 });
+    for (const x of [100, 200, 300, 400]) {
+      renderedX = x;
+      f.call('refreshToken', f.token, { refreshPosition: true });
+      assert(layers.get('hol-attack-current').some(point => point.x === x + 200 && point.y === 0));
+      assert(!layers.get('hol-attack-current').some(point => point.x === x + 100 && point.y === 0), 'minimum-range hole moves too');
+      assert.deepEqual(layers.get('hol-movement'), blue);
+      assert.equal(paints.get('hol-movement'), bluePaints, 'animation frames do not run the full reachability redraw');
+    }
+    const currentPaints = paints.get('hol-attack-current');
+    f.call('refreshToken', f.token, { refreshPosition: true });
+    assert.equal(paints.get('hol-attack-current'), currentPaints, 'unchanged grid positions need no repaint');
+    f.call('canvasTearDown');
+  },
+  'Continuous vision updates cannot indefinitely postpone the movement overlay refresh': async () => {
+    const f = fixture();
+    arm(f.actor);
+    let paints = 0;
+    canvas.interface = { grid: {
+      addHighlightLayer() { paints++; }, destroyHighlightLayer() {}, highlightPosition() {}
+    } };
+    registerRangeOverlay();
+    for (let i = 0; i < 6; i++) {
+      f.call('sightRefresh');
+      await new Promise(resolve => setTimeout(resolve, 20));
+    }
+    assert(paints >= 3, 'a redraw occurs even without a quiet 50 ms interval');
+    f.call('canvasTearDown');
   },
   'Unconditional passive stat grants are profiled once for combat and non-combat consumers': () => {
     const f = fixture();
@@ -614,6 +687,33 @@ const tests = {
       copy.actor.system.wallIds = '';
       wall.actor.system.wallIds = 'missing';
       assert.throws(() => linkedObjectWalls(wall.doc), /missing/);
+    });
+  },
+  'Terrain Actor footprints apply costs and effects without occupying cells, with deterministic overlap priority': async () => {
+    await withMapObjects(async f => {
+      arm(f.actor);
+      f.tile('plain', 100);
+      const terrain = f.object('terrain', 100);
+      terrain.doc.width = 2; terrain.doc.height = 2;
+      assert.equal(terrainAtCell(f.scene, { x: 100, y: 100 }, f.doc), 'forest');
+      assert.equal(terrainAtCell(f.scene, { x: 200, y: 100 }, f.doc), 'forest');
+      assert.equal(terrainAtCell(f.scene, { x: 300, y: 100 }, f.doc), 'plain');
+      assert.equal(movementCost(f.doc, f.path([0], [100])), 2);
+      assert.equal(landingError(f.doc, { x: 100, y: 0 }), '');
+      assert.equal(profileAtTargetCell(f.actor, f.doc, { x: 100, y: 0 }).terrainKey, 'forest');
+      assert.equal(liveForecast(f.token, terrain.token).attacker.canAct, false);
+      const overlay = f.object('terrain', 100);
+      overlay.actor.system.terrainKey = 'fort';
+      overlay.actor.system.terrainPriority = 1;
+      assert.equal(terrainAtCell(f.scene, { x: 100, y: 0 }, f.doc), 'fort');
+      f.scene.tokens.reverse();
+      assert.equal(terrainAtCell(f.scene, { x: 100, y: 0 }, f.doc), 'fort');
+      const siege = f.object('siege', 100);
+      assert.equal(terrainAtCell(f.scene, { x: 100, y: 0 }, f.doc), 'wall');
+      assert.notEqual(landingError(f.doc, { x: 100, y: 0 }), '');
+      assert.equal(liveForecast(f.token, siege.token).attacker.canAct, false);
+      terrain.actor.system.terrainKey = 'invalid-terrain';
+      assert.throws(() => buildUnitProfile(terrain.actor), /Invalid map object/);
     });
   },
   'Intact wall footprints block large units and hidden walls, while chests are passable and cannot be attacked': async () => {

@@ -245,7 +245,7 @@ async function resolveCombatLocked(
   if (!game.users.activeGM?.isSelf) throw new Error('Only the active GM can resolve combat.');
   if (attackerToken.actor?.type !== 'unit') throw new Error('The attacking token must be a unit.');
   onBeforeAction(attackerToken, requester, false, false, true);
-  const siege = options.siegeId ? await loadSiege(attackerToken.document, options.siegeId) : null;
+  const siege = options.siegeId ? await loadSiege(attackerToken.document, options.siegeId, requester) : null;
   const berserk = await chooseBerserkTarget(attackerToken, siege ? siegeProfile(attackerToken.actor, siege) : undefined);
   if (berserk) {
     defenderToken = berserk.token;

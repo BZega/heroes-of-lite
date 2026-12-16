@@ -343,7 +343,7 @@ const tests = {
     const errors = [];
     globalThis.ui = { notifications: { warn: message => errors.push(message), error: message => errors.push(message) } };
     globalThis.renderedForecast = null;
-    await HolActorSheet._onAttackTarget.call(sheet);
+    await HolActorSheet.DEFAULT_OPTIONS.actions.attackTarget.call(sheet);
     assert.deepEqual(errors, []);
     assert.equal(globalThis.renderedForecast.app.attackerToken, attacker);
     assert.equal(globalThis.renderedForecast.app.defenderToken, defender);
@@ -651,23 +651,6 @@ const tests = {
     assert.equal(f.foe.system.inventory.equipped, '');
     assert.equal(f.hero.system.charge, 5);
   }),
-  'Clicking a sheet attack button invokes the attack handler once after rerenders': () => {
-    const sheet = sheetFor({});
-    const button = new EventTarget();
-    sheet.element = { querySelectorAll: selector => selector === '.hol-attack-button' ? [button] : [] };
-    const original = HolActorSheet._onAttackTarget;
-    let calls = 0;
-    HolActorSheet._onAttackTarget = function () { assert.equal(this, sheet); calls++; };
-    try {
-      sheet._activateAttackButtons();
-      sheet._activateAttackButtons();
-      button.dispatchEvent(new Event('click', { cancelable: true }));
-      assert.equal(calls, 1);
-    } finally {
-      HolActorSheet._onAttackTarget = original;
-    }
-  },
-
   'Dropping a level-gated skill below its required level warns and does not assign it': async () => {
     const sheet = sheetFor({ level: 9 });
     const warnings = [];
@@ -2307,6 +2290,24 @@ const tests = {
     }
   },
 
+  'Sheet equipment buttons can unequip and re-equip a carried weapon outside a scene': async () => {
+    const sheet = sheetFor({
+      weaponProficiency: 'sword', inventory: { weapons: ['w'], items: [], equipped: 'w' }
+    }, [weapon('w', 6)]);
+    Object.assign(sheet.document, { id: 'hero', uuid: 'Actor.hero', isOwner: true,
+      getActiveTokens: () => [], update: async changes => {
+        sheet.document.system.inventory.equipped = changes['system.inventory.equipped'];
+      } });
+    const previous = { canvas: globalThis.canvas, combat: game.combat };
+    globalThis.canvas = null; game.combat = null;
+    try {
+      await HolActorSheet.DEFAULT_OPTIONS.actions.equipWeapon.call(sheet, {}, { dataset: { weaponId: 'w' } });
+      assert.equal(sheet.document.system.inventory.equipped, '');
+      await HolActorSheet.DEFAULT_OPTIONS.actions.equipWeapon.call(sheet, {}, { dataset: { weaponId: 'w' } });
+      assert.equal(sheet.document.system.inventory.equipped, 'w');
+    } finally { globalThis.canvas = previous.canvas; game.combat = previous.combat; }
+  },
+
   'Derived non-combat stats cap at 3': async () => {
     const ctx = await sheetFor({ stats: { hp: 15, atk: 3, spd: 20, dex: 5, def: 3, res: 3, luck: 16 } })._prepareContext({});
     assert.equal(ctx.nonCombat.acrobatics, 3);
@@ -3649,16 +3650,37 @@ tests['Player catalogs never enumerate GM packs and reward prompts target one ac
     assert(!catalog.some(item => item.system.category === 'gmOnly'));
     const handlers = new Map(), calls = [];
     Hooks.on = (name, handler) => { handlers.set(name, handler); return handlers.size; };
-    const open = CommerceApp.open;
+    const open = CommerceApp.open, previousDocument = globalThis.document;
     CommerceApp.open = async (...args) => { calls.push(args); };
     try {
       registerSceneControls();
       const controls = { tokens: { tools: {} } };
       handlers.get('getSceneControlButtons')(controls);
-      assert.equal(controls.tokens.tools.holShop.icon, 'fas fa-store');
-      assert.equal(controls.tokens.tools.holBlacksmith.icon, 'fas fa-hammer');
-      controls.tokens.tools.holShop.onChange();
+      assert.equal(controls.tokens.tools.holShop, undefined);
+      assert.equal(controls.tokens.tools.holBlacksmith, undefined);
+      const elements = [];
+      globalThis.document = { createElement: tag => {
+        const node = { tag, children: [], append(child) { this.children.push(child); },
+          setAttribute() {}, addEventListener(_name, listener) { this.click = listener; }, remove() {} };
+        if (tag === 'select') Object.defineProperty(node, 'value', {
+          get: () => node.children.find(option => option.selected)?.value ?? node.children[0]?.value ?? ''
+        });
+        elements.push(node);
+        return node;
+      } };
+      game.actors.get = id => game.actors.find(actor => actor.id === id);
+      let services;
+      handlers.get('renderItemDirectory')({}, { querySelector: () => null, append: node => { services = node; } });
+      assert(services);
+      const shopButton = elements.find(node => node.innerHTML?.includes('fa-store'));
+      const forgeButton = elements.find(node => node.innerHTML?.includes('fa-hammer'));
+      assert(shopButton && forgeButton);
+      shopButton.click();
+      await Promise.resolve();
       assert.equal(calls.pop()[0], 'shop');
+      forgeButton.click();
+      await Promise.resolve();
+      assert.equal(calls.pop()[0], 'blacksmith');
       registerRefineRewardPrompts();
       f.actor.system.level = 6;
       handlers.get('updateActor')(f.actor, { 'system.level': 6 });
@@ -3671,7 +3693,7 @@ tests['Player catalogs never enumerate GM packs and reward prompts target one ac
       f.actor.flags['heroes-of-lite'] = { refineRewards: [7] };
       handlers.get('updateActor')(f.actor, { 'system.level': 7 });
       assert.equal(calls.length, 1, 'a claimed reward must not pop up again');
-    } finally { CommerceApp.open = open; }
+    } finally { CommerceApp.open = open; globalThis.document = previousDocument; }
   });
 };
 
@@ -3771,6 +3793,63 @@ tests['Blacksmith and reward windows reset draft refinements on weapon changes a
     assert.equal(context.slots[1].options.some(option => option.id === 'refine.brave'), false);
     assert.equal(context.weapons.some(option => option.id.startsWith('weapon.')), false);
     assert.equal(context.weapons[0].id, sword.id);
+  });
+};
+
+tests['Native map-object creation assigns distinct Actor and prototype Token art without replacing custom art'] = async () => {
+  const { default: UnitActor } = await import('../modules/documents/holActor.ts');
+  const base = Object.getPrototypeOf(UnitActor.prototype);
+  const previous = base._preCreate, previousUI = globalThis.ui;
+  const errors = [];
+  globalThis.ui = { notifications: { error: message => errors.push(message) } };
+  base._preCreate = async () => {};
+  try {
+    const images = new Set();
+    for (const kind of ['wall', 'chest', 'siege', 'terrain']) {
+      let updates;
+      const actor = { updateSource: changes => { updates = changes; } };
+      await UnitActor.prototype._preCreate.call(actor,
+        { type: 'mapObject', img: 'icons/svg/mystery-man.svg', system: { kind } }, {}, { isGM: true });
+      assert.equal(updates['prototypeToken.actorLink'], false);
+      assert.equal(updates['prototypeToken.sight.enabled'], false);
+      assert.equal(updates.img, updates['prototypeToken.texture.src']);
+      images.add(updates.img);
+    }
+    assert.equal(images.size, 4);
+    let updates;
+    await UnitActor.prototype._preCreate.call({ updateSource: changes => { updates = changes; } },
+      { type: 'mapObject', img: 'custom.webp', prototypeToken: { texture: { src: 'custom-token.webp' } },
+        system: { kind: 'siege' } }, {}, { isGM: true });
+    assert.equal(updates.img, undefined);
+    assert.equal(updates['prototypeToken.texture.src'], undefined);
+    assert.equal(await UnitActor.prototype._preCreate.call({},
+      { type: 'mapObject', system: { kind: 'siege' } }, {}, { isGM: false }), false);
+    assert.match(errors[0], /Only the GM/);
+  } finally { base._preCreate = previous; globalThis.ui = previousUI; }
+};
+
+tests['The Actions tab exposes Interact and usable skills without listing combat-only skills or commerce'] = async () => {
+  await withStrategyEncounter(async f => {
+    f.grant(f.hero, 'draw-back');
+    f.grant(f.hero, 'steal');
+    f.grant(f.hero, 'vantage');
+    f.grant(f.hero, 'sol');
+    canvas.tokens.controlled = [f.attacker];
+    let actions;
+    const source = await readFile(new URL('../templates/apps/action-menu.html', import.meta.url), 'utf8');
+    foundry.applications.handlebars.renderTemplate = async (_path, data) => {
+      actions = data;
+      return Handlebars.compile(source)(data);
+    };
+    const sheet = Object.create(HolActorSheet.prototype);
+    Object.defineProperty(sheet, 'document', { value: f.hero });
+    const context = await sheet._prepareContext({});
+    assert.equal(actions.canInteract, true);
+    assert(actions.skills.some(skill => skill.id === 'draw-back' && skill.action));
+    assert(!actions.skills.some(skill => ['vantage', 'sol'].includes(skill.id)));
+    assert.match(context.sheetActions, /data-action="interact"/);
+    assert.match(context.sheetActions, /data-action="actionSkill"/);
+    assert.doesNotMatch(context.sheetActions, /data-action="(?:folder|placeSiege|sellGems)"/);
   });
 };
 

@@ -98,9 +98,18 @@ HP ends that protection; another lethal strike requires another review.
   remains on a map, including a KO copy. An interrupted creation retains a
   **Resume Divide** transaction guard; the GM can complete it without paying
   HP or creating an existing copy twice.
-- **Place Siege Emplacement** uses a siege Item UUID, a clear adjacent location
-  and GM-set ammunition (blank means unlimited). The Tile is impassable; stand
-  adjacent and use **Siege**. Normal equipped siege items do not bypass this.
+- **Siege Emplacement** Map Object Actors use a siege Item UUID and GM-set
+  ammunition (-1 means unlimited). Drag the Actor onto the scene; each unlinked
+  token is impassable and tracks its own ammunition. Adjacent units alone see
+  **Fire Adjacent Siege Weapon**. Legacy siege Tiles remain supported; character
+  actions no longer place emplacements. Normal equipped siege items do not bypass this.
+- Character sheets expose **Interact**, Rescue/Drop/Take, Trade, Wait and usable
+  action skills through the **Actions** tab (also available in Battle Mode).
+  Equipment controls support both equip and unequip; equipped dice use native
+  sheet action routing. Commerce services live in the Items sidebar.
+- **Terrain** Map Object Actors provide terrain across a draggable token footprint
+  without occupying unit spaces. Movement, forecasts and range overlays share
+  this resolver; tagged Tiles/Regions remain supported.
 - Torch automates use and two-turn duration, but asks the GM to reveal/conceal
   adjacent Fog Zones. This deliberately does not introduce a new Zone engine.
 - Steal Gold creates level x 10 Gold, matching the agreed Pickpocket ruling;

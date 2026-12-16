@@ -11,7 +11,6 @@ import { isRescuePlacement } from './rescue.ts';
 import { isSkillPlacement } from './skillMovement.ts';
 import { blocksSpace } from '../mapObjects/state.ts';
 import { isLivingActor, isLivingProfile, hunterGraspActive } from '../personalSkills.ts';
-import { landingError } from './placement.ts';
 import type { UnitProfile } from '../../types/hol.ts';
 
 interface MovementBudget {
@@ -387,15 +386,14 @@ export async function resolveMovementReset(
     if (reason) throw new Error(reason);
     assertRescueAvailable(token.document);
     const origin = state.budget!.origin!;
-    const blocked = landingError(token.document, origin);
-    if (blocked) throw new Error(`Cannot reset movement: ${blocked}`);
     resetting.add(token.document);
     try {
       await token.document.update({ x: origin.x, y: origin.y,
         ...(origin.elevation === undefined ? {} : { elevation: origin.elevation }),
         [`flags.${SYSTEM_ID}.postCombatMovement`]: null,
-        [`flags.${SYSTEM_ID}.movement`]: { ...state.budget, used: 0, canterUsed: 0 } });
-      if (token.document.x !== origin.x || token.document.y !== origin.y || movementState(token).used !== 0) {
+        [`flags.${SYSTEM_ID}.movement`]: { ...state.budget, used: 0, canterUsed: 0 } }, { movement: false, animate: false });
+      if (token.document.x !== origin.x || token.document.y !== origin.y
+        || origin.elevation !== undefined && token.document.elevation !== origin.elevation || movementState(token).used !== 0) {
         throw new Error('Movement reset was cancelled or changed. The GM must check the unit.');
       }
       await queueTokenTerrain(token.document);

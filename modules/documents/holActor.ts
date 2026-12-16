@@ -5,7 +5,8 @@ import { isStabilizing, knockoutState, knockoutUpdate } from '../optionalRules.t
 import { choosePerformStats, readPerformStats } from '../perform.ts';
 import { slugForSkill } from '../skills.ts';
 import { combatArtCost } from '../combat/techniques.ts';
-import { readMapObject } from '../mapObjects/state.ts';
+import { isMapObjectKind, readMapObject } from '../mapObjects/state.ts';
+import { mapObjectImage } from '../mapObjects/objects.ts';
 import { readDeferredKOState, reviewForACause } from '../personalSkills.ts';
 import { divisionHealingBlocked } from '../combat/bosses.ts';
 import { supportUpdateError } from '../automation/supports.ts';
@@ -50,6 +51,27 @@ export function pointUpdate(
  * read-only conveniences that spare callers from reaching into `system` directly.
  */
 export default class HeroesOfLiteActor extends Actor {
+  override async _preCreate(data: Record<string, any>, options: Record<string, unknown>, user: GameUser): Promise<boolean | void> {
+    const result = await super._preCreate(data, options, user);
+    if (result === false || data.type !== 'mapObject') return result;
+    if (!user.isGM) {
+      ui.notifications.error('Only the GM may create map objects.');
+      return false;
+    }
+    const kind = data.system?.kind ?? 'wall';
+    if (!isMapObjectKind(kind)) throw new Error('Choose a valid map object type.');
+    const image = mapObjectImage(kind, data.system?.terrainKey);
+    const generic = (src: unknown): boolean => !src || src === 'icons/svg/mystery-man.svg';
+    const updates: Record<string, unknown> = {
+      'prototypeToken.actorLink': false, 'prototypeToken.disposition': 0, 'prototypeToken.sight.enabled': false,
+      'prototypeToken.displayBars': kind === 'wall' ? 30 : 0,
+      'prototypeToken.bar1.attribute': kind === 'wall' ? 'resources.hp' : null
+    };
+    if (generic(data.img)) updates.img = image;
+    if (generic(data.prototypeToken?.texture?.src)) updates['prototypeToken.texture.src'] = generic(data.img) ? image : data.img;
+    this.updateSource(updates);
+  }
+
   override async _preUpdate(changes: Record<string, any>, options: Record<string, unknown>, user: GameUser): Promise<boolean | void> {
     if (this.type === 'mapObject') {
       if (!user.isGM) {
@@ -61,6 +83,16 @@ export default class HeroesOfLiteActor extends Actor {
         foundry.utils.expandObject(changes).system ?? {}) });
       if (this.token && next.kind !== current.kind) throw new Error('Create a new map object to change its type after placement.');
       if (current.resources.hp.value === 0 && next.wallIds !== current.wallIds) throw new Error('Repair the object before changing its linked walls.');
+      if (next.kind !== current.kind || next.terrainKey !== current.terrainKey) {
+        const previousImage = mapObjectImage(current.kind, current.terrainKey);
+        const image = mapObjectImage(next.kind, next.terrainKey);
+        if (!Object.hasOwn(changes, 'img') && this.img === previousImage) changes.img = image;
+        if (!this.token && this.prototypeToken?.texture.src === previousImage) changes['prototypeToken.texture.src'] = image;
+        if (next.kind !== current.kind && !this.token) {
+          changes['prototypeToken.displayBars'] = next.kind === 'wall' ? 30 : 0;
+          changes['prototypeToken.bar1.attribute'] = next.kind === 'wall' ? 'resources.hp' : null;
+        }
+      }
     }
     if (this.type === 'unit') {
       const supportError = supportUpdateError(this, changes);
