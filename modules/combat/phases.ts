@@ -2,7 +2,7 @@ import { SYSTEM_ID } from '../constants.ts';
 import { advanceStatusPhase, statusEffects, statusFlags } from '../effects/statuses.ts';
 import { clearPhaseSkillBuffs } from '../effects/buffs.ts';
 import { resetMapCharge, runNegativePhaseStart, runPositivePhaseStart } from './actions.ts';
-import { phaseState } from './phaseState.ts';
+import { phaseState, isPlayerUnit, REQUIRED_PHASES } from './phaseState.ts';
 import { withTurnLock } from './turnLock.ts';
 import { onPhaseEnd, onPhaseStart } from './skillLifecycle.ts';
 import type { PhaseState } from './phaseState.ts';
@@ -27,7 +27,23 @@ function units(combat: Combat): Combatant[] {
   return Array.from(combat.combatants).filter(entry => entry.actor?.type === 'unit' && entry.token);
 }
 
-/** Define the ordered unit types for an encounter before its first phase. */
+/** Player-owned units join the Player phase, or their linked copies' phase, unless the GM chose otherwise. */
+function withPlayerAssignments(combat: Combat, state: PhaseState): PhaseState {
+  const player = state.types.find(type => type.toLowerCase() === 'player');
+  if (!player) return state;
+  const assignments = { ...state.assignments };
+  for (const entry of units(combat)) {
+    if (assignments[entry.id] || !isPlayerUnit(entry.actor)) continue;
+    const linked = units(combat).find(other => other.actor?.uuid === entry.actor!.uuid && assignments[other.id]);
+    assignments[entry.id] = linked ? assignments[linked.id]! : player;
+  }
+  return { ...state, assignments };
+}
+
+/**
+ * Define the ordered unit types for an encounter. Player and Enemy always exist.
+ * Once phases begin, types can only be added, so turn and status records keyed by type stay valid.
+ */
 export async function configureUnitTypes(combat: Combat, types: string[]): Promise<void> {
   return withTurnLock(() => configureUnitTypesLocked(combat, types));
 }
@@ -35,22 +51,49 @@ export async function configureUnitTypes(combat: Combat, types: string[]): Promi
 async function configureUnitTypesLocked(combat: Combat, types: string[]): Promise<void> {
   requireGM(combat);
   const existing = phaseState(combat);
-  if (existing && existing.index >= 0) throw new Error('Unit types cannot be changed after phases begin.');
+  if (existing?.blocked) throw new Error('Resolve the interrupted phase before changing unit types.');
   const cleaned = types.map(type => type.trim());
   if (cleaned.length < 2 || cleaned.length > 50 || cleaned.some(type => !type || type.length > 64)
     || new Set(cleaned.map(type => type.toLowerCase())).size !== cleaned.length) {
     throw new Error('Enter 2–50 distinct, non-empty unit type names of at most 64 characters.');
   }
+  const missing = REQUIRED_PHASES.filter(type => !cleaned.some(entry => entry.toLowerCase() === type.toLowerCase()));
+  if (missing.length) throw new Error(`Encounters always include ${missing.join(' and ')} phases.`);
   const assignments = existing?.assignments ?? {};
   if (Object.values(assignments).some(type => !cleaned.includes(type))) {
     throw new Error('Reassign units before removing or renaming their unit type.');
   }
-  await combat.setFlag(SYSTEM_ID, 'phases', {
-    types: cleaned, assignments, index: -1, round: 0, activationRequired: true
+  let next: PhaseState;
+  if (existing && existing.index >= 0) {
+    const kept = cleaned.filter(type => existing.types.includes(type));
+    if (kept.length !== existing.types.length || kept.some((type, index) => type !== existing.types[index])) {
+      throw new Error('After phases begin, keep existing unit types in their order; you can only add new ones.');
+    }
+    next = { ...existing, types: cleaned, index: cleaned.indexOf(existing.types[existing.index]!) };
+  } else {
+    next = { types: cleaned, assignments, index: -1, round: 0, activationRequired: true };
+  }
+  await combat.setFlag(SYSTEM_ID, 'phases', withPlayerAssignments(combat, next));
+}
+
+/** Place player units that join an encounter, including mid-encounter reinforcements. */
+export function registerPhaseAutomation(): void {
+  Hooks.on('createCombatant', (entry: Combatant) => {
+    const combat = entry.parent;
+    if (!game.users.activeGM?.isSelf || !combat || !entry.token || !isPlayerUnit(entry.actor)) return;
+    void withTurnLock(async () => {
+      const state = phaseState(combat);
+      if (!state || state.blocked || state.assignments[entry.id]) return;
+      const next = withPlayerAssignments(combat, state);
+      if (next.assignments[entry.id]) await combat.setFlag(SYSTEM_ID, 'phases', next);
+    }).catch(error => {
+      console.error('HoL | Could not assign the player unit phase:', error);
+      ui.notifications?.error(error instanceof Error ? error.message : 'Could not assign the player unit phase.');
+    });
   });
 }
 
-/** Assign combatants to a configured type without changing their disposition. */
+/** Assign combatants to a configured type without changing their disposition, including defections mid-encounter. */
 export async function assignUnitType(combat: Combat, ids: string[], type: string): Promise<void> {
   return withTurnLock(() => assignUnitTypeLocked(combat, ids, type));
 }
@@ -60,14 +103,19 @@ async function assignUnitTypeLocked(combat: Combat, ids: string[], type: string)
   const state = phaseState(combat);
   if (!state || !state.types.includes(type)) throw new Error('Configure that unit type first.');
   if (state.blocked) throw new Error('Resolve the interrupted phase before changing assignments.');
-  const validIds = new Set(units(combat).map(entry => entry.id));
+  const encounterUnits = units(combat);
+  const validIds = new Set(encounterUnits.map(entry => entry.id));
   if (!ids.length || ids.some(id => !validIds.has(id))) throw new Error('Select encounter units to assign.');
-  if (state.index >= 0 && ids.some(id => state.assignments[id] && state.assignments[id] !== type)) {
-    throw new Error('Assigned unit types cannot be changed after phases begin.');
-  }
+  // Linked copies share one Actor and must stay in the same phase.
+  const actors = new Set(encounterUnits.filter(entry => ids.includes(entry.id)).map(entry => entry.actor!.uuid));
+  const moved = encounterUnits.filter(entry => actors.has(entry.actor!.uuid)).map(entry => entry.id);
   const assignments = { ...state.assignments };
-  for (const id of ids) assignments[id] = type;
+  for (const id of moved) assignments[id] = type;
   await combat.setFlag(SYSTEM_ID, 'phases', { ...state, assignments });
+  const active = combat.flags?.[SYSTEM_ID]?.['activeUnit'] as { id?: string } | null | undefined;
+  if (active?.id && moved.includes(active.id) && state.assignments[active.id] !== type) {
+    await combat.setFlag(SYSTEM_ID, 'activeUnit', null);
+  }
 }
 
 /** Advance all units of one type together, with the rules' phase-start ordering. */
@@ -77,9 +125,10 @@ export async function advanceUnitPhase(combat: Combat): Promise<void> {
 
 async function advanceUnitPhaseLocked(combat: Combat): Promise<void> {
   requireGM(combat);
-  const state = phaseState(combat);
-  if (!state || !state.types.length) throw new Error('Configure unit types first.');
-  if (state.blocked) throw new Error('The previous phase was interrupted; resolve it before advancing.');
+  const stored = phaseState(combat);
+  if (!stored || !stored.types.length) throw new Error('Configure unit types first.');
+  if (stored.blocked) throw new Error('The previous phase was interrupted; resolve it before advancing.');
+  const state = withPlayerAssignments(combat, stored);
   const combatants = units(combat);
   if (!combatants.length || combatants.some(entry => !state.types.includes(state.assignments[entry.id] ?? ''))) {
     throw new Error('Assign every unit in the encounter to a unit type first.');
@@ -167,16 +216,23 @@ async function resumeUnitPhasesLocked(combat: Combat): Promise<void> {
 
 export async function promptUnitTypes(combat: Combat | null = game.combat): Promise<void> {
   requireGM(combat);
-  const initial = phaseState(combat)?.types.join('\n') ?? 'Player\nPartner\nEnemy\nOther';
+  const state = phaseState(combat);
+  const started = !!state && state.index >= 0;
+  const initial = state?.types.join('\n') ?? 'Player\nPartner\nEnemy\nOther';
+  const hint = started
+    ? 'Add new unit types on their own lines, anywhere in the order. Existing types cannot be renamed, removed or reordered once phases begin.'
+    : 'Enter one unit type per line, in phase order.';
   const value = await foundry.applications.api.DialogV2.prompt({
-    window: { title: 'Encounter Unit Types' },
-    content: `<p>Enter one unit type per line, in phase order.</p><textarea name="types" rows="6">${escapeHtml(initial)}</textarea>`,
+    window: { title: started ? 'Add Encounter Phases' : 'Encounter Unit Types' },
+    content: `<p>${hint} Player and Enemy phases are always required; player-owned units join Player automatically.</p>`
+      + `<textarea name="types" rows="6">${escapeHtml(initial)}</textarea>`,
     ok: { label: 'Save', callback: (_event: Event, button: HTMLButtonElement) =>
       (button.form?.elements.namedItem('types') as HTMLTextAreaElement).value }
   });
   if (typeof value !== 'string') return;
   await configureUnitTypes(combat, value.split(/\r?\n/).filter(line => line.trim()));
-  ui.notifications?.info('Unit types saved. Select tokens and assign their type.');
+  ui.notifications?.info(started ? 'Encounter phases updated. Assign any new units to their phase.'
+    : 'Unit types saved. Player units were assigned; assign the remaining units.');
 }
 
 export async function promptAssignUnitType(): Promise<void> {

@@ -9,6 +9,13 @@ export interface PhaseState {
   activationRequired?: boolean;
 }
 
+export const REQUIRED_PHASES = ['Player', 'Enemy'] as const;
+
+/** A unit any non-GM user owns belongs to the players. */
+export function isPlayerUnit(actor: Actor | null | undefined): boolean {
+  return actor?.type === 'unit' && game.users.contents.some(user => !user.isGM && actor.testUserPermission(user, 'OWNER'));
+}
+
 export function phaseState(combat: Combat | null | undefined): PhaseState | null {
   const value = combat?.flags?.[SYSTEM_ID]?.['phases'];
   if (!value || typeof value !== 'object') return null;

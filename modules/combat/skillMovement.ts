@@ -249,7 +249,9 @@ export async function resolveMovementSkill(token: Token, request: MovementSkillR
       plan = { placements: [{ token: token.document, path: [{ x: token.document.x, y: token.document.y }, request.destination] }],
         transitThrough: [], teleport: true };
       const state = movementState(token);
-      budget = { ...state.budget!, used: state.total };
+      budget = { ...state.budget!,
+        origin: state.budget!.origin ?? { x: token.document.x, y: token.document.y, elevation: token.document.elevation },
+        used: state.total };
     } else {
       pending = pendingMovement(token.document);
       if (!pending || request.pendingId !== pending.id) throw new Error('That post-combat movement window has ended.');

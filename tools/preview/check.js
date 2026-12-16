@@ -368,6 +368,10 @@ async function run() {
         if (overflowing) failures.push('action-menu: a folder icon or label overflows its button');
       }
 
+      if (win.slug === 'action-menu-player' && await page.locator('[data-action="resetMovement"]').count()) {
+        failures.push('action-menu-player: GM-only movement reset is visible');
+      }
+
       if (win.classes.includes('actor-sheet') || win.classes.includes('item-sheet')) {
         for (const width of [560, 400]) {
           await page.locator('.hol-sheet').evaluate((root, size) => { root.style.width = `${size}px`; }, width);

@@ -54,7 +54,6 @@ interface MovementRequest extends TokenRequest {
   path: MovementWaypoint[];
   turnKey: string;
   reset?: boolean;
-  force?: boolean;
 }
 
 interface RescueRequest extends TokenRequest {
@@ -115,7 +114,7 @@ function readMovementRequest(value: unknown): MovementRequest | null {
   }
   if (data.reset !== undefined && typeof data.reset !== 'boolean'
     || data.force !== undefined && typeof data.force !== 'boolean') return null;
-  return { ...token, path, turnKey: data.turnKey, reset: data.reset, force: data.force };
+  return { ...token, path, turnKey: data.turnKey, reset: data.reset };
 }
 
 interface ActivationRequest extends TokenRequest {
@@ -381,6 +380,9 @@ export async function resolveAuthoritativeTransform(token: Token, requester: Gam
     onBeforeAction(token, requester, true);
     if (halfActionsUsed(token)) throw new Error('Transform before using any actions.');
     await toggleTransform(token);
+    const combatant = availableWholeAction(token, true)!;
+    const phase = phaseState(game.combat)!;
+    await combatant.setFlag(SYSTEM_ID, 'movementResetBlocked', { round: phase.round, type: phase.types[phase.index] });
   });
 }
 
@@ -512,7 +514,7 @@ async function processMovement(userId: string, request: MovementRequest): Promis
   if (!canvas?.scene || canvas.scene.id !== request.sceneId) throw new Error('The active GM must view the moving unit\'s scene.');
   const token = canvas.tokens?.placeables.find(entry => entry.id === request.attackerId);
   if (!token) throw new Error('The moving unit is no longer on the scene.');
-  if (request.reset) await resolveMovementReset(token, request.turnKey, request.path[0]!, user, request.force);
+  if (request.reset) await resolveMovementReset(token, request.turnKey, request.path[0]!, user);
   else await resolveAuthoritativeMovement(token, request.path, request.turnKey, user);
 }
 
@@ -601,18 +603,18 @@ export async function requestMovement(token: Token, path: MovementWaypoint[], tu
   });
 }
 
-export async function requestMovementReset(token: Token, force = false): Promise<void> {
+export async function requestMovementReset(token: Token): Promise<void> {
+  if (!game.user.isGM) throw new Error('Only a GM may reset movement.');
   const gm = game.users.activeGM, scene = token.document.parent;
   if (!gm || !scene) throw new Error('An active GM viewing this scene is required to reset movement.');
   if (!token.actor?.isOwner) throw new Error('You do not control this unit.');
-  if (force && !game.user.isGM) throw new Error('Only a GM may force a movement reset.');
   const state = movementState(token), from = { x: token.document.x, y: token.document.y };
-  if (gm.isSelf) return resolveMovementReset(token, state.turnKey, from, game.user, force);
+  if (gm.isSelf) return resolveMovementReset(token, state.turnKey, from, game.user);
   await ChatMessage.create({
     content: '<p>Movement reset requested; awaiting the active GM. Actions and other effects are not undone.</p>',
     whisper: [gm.id, game.user.id],
     flags: { [SYSTEM_ID]: { movementRequest: {
-      sceneId: scene.id, attackerId: token.id, path: [from, from], turnKey: state.turnKey, reset: true, force
+      sceneId: scene.id, attackerId: token.id, path: [from, from], turnKey: state.turnKey, reset: true
     } } }
   });
 }

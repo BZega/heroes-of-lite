@@ -1,6 +1,7 @@
 import { buildUnitProfile } from '../rules.ts';
 import { weaponTags } from '../refineIndex.ts';
 import { isCarried } from '../combat/rescueState.ts';
+import { isPlayerUnit } from '../combat/phaseState.ts';
 
 export default class HeroesOfLiteToken extends TokenDocument {
   protected override _prepareDetectionModes(): void {
@@ -14,6 +15,14 @@ export default class HeroesOfLiteToken extends TokenDocument {
     }
     super._prepareDetectionModes();
   }
+}
+
+export function registerUnitTokenDefaults(): void {
+  Hooks.on('preCreateToken', (token: TokenDocument) => {
+    if (isPlayerUnit(token.actor)) {
+      token.updateSource({ 'sight.enabled': true, actorLink: true });
+    }
+  });
 }
 
 /** Reprepare from source so removing a skill restores GM-configured sight without writing token data. */

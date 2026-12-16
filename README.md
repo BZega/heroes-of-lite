@@ -244,7 +244,13 @@ Brighter red marks minimum-to-maximum attack range from the unit's current
 position, including minimum-range holes, and follows the token's rendered grid
 position during movement animation without waiting for vision updates to settle.
 The blue envelope stays anchored as
-the unit moves; Canter instead previews its remaining allowance. Terrain costs,
+the unit moves; Canter instead previews its remaining allowance. An equipped
+staff shows **green healing reach** for Heal and Restore (range 1, or 7 with
+Physic). Red marks anything that can affect enemies, such as Wrathful Staff
+attacks and Shock, Silence, Break or Berserk effects, and takes priority where
+it overlaps green; for example, a Physic staff whose attack reaches only 1-2
+shows red for 1-2 and green for 3-7. Silenced units show no staff reach.
+Terrain costs,
 blocking units, Pass, Obstruct, large footprints and native walls feed the same
 path rules as actual movement. Player previews are restricted to currently
 visible spaces and do not expose hidden occupants. These are equipped-weapon
@@ -252,14 +258,13 @@ range previews, not hit forecasts, siege previews or optional Combat Art reach.
 Square-grid scenes are required.
 
 Under **Movement** in the unit controls (also embedded on both sheet modes),
-**Reset Movement** returns a player to the recorded start and restores movement
-only before an action is spent. The active GM rechecks ownership, turn and
-position. Reset teleports directly to the recorded starting location and elevation,
-even through walls or onto a starting cell that is now occupied or impassable. The GM's
-**Force Reset Movement** bypasses action/turn restrictions, but never undoes
-attacks, actions, HP, consumed items or revealed information. Old movement records
-without a starting position cannot be reset; the next fresh turn records one.
-Legacy initiative encounters require the GM to perform resets.
+the GM's **Force Reset Movement** becomes available when the active unit has
+used movement but has not spent an action. It returns the unit directly to its
+recorded starting location and elevation, ignoring walls, units and terrain, and
+resets movement used to zero. It does not undo HP, items or revealed information.
+Old movement records without a starting position cannot be reset; the next fresh
+turn records one. Reset requires configured encounter phases with unit activation;
+legacy initiative does not track actions sufficiently to verify eligibility.
 
 **GM Movement Override: ON/OFF** is an explicit, per-client toggle, off by default.
 While on, that GM may drag units outside their activated turn or beyond movement
@@ -654,6 +659,18 @@ same opposing token. Both participants' history is saved on the Scene by the GM
 after combat, not when opening forecasts or using staff Effects. Starting a new
 map resets this history along with Charge; phase/round changes do not.
 
+Newly placed unit tokens owned by a player have native Token Vision enabled and
+are linked to their Actor by default; the GM can change these settings afterward.
+Linked tokens share HP, effects and inventory with the Actor and its other linked
+tokens. GM-only units keep their configured token defaults. Existing tokens are
+not changed: before linking an existing token, compare and preserve any independent
+token Actor changes, since linking switches it to the base Actor's data. If a
+player sees "There is no Token in this Scene which gives you visibility of the
+area", open the placed token's configuration and enable **Vision** on its Vision
+tab. Also ensure the scene is active, the player owns the actor, and the scene
+has illumination or appropriate vision settings. A placed token's settings are
+independent of the actor's Prototype Token.
+
 Keen Vision integrates with native Foundry token sight: an assigned, living,
 deployed user gets sight enabled with a minimum range of 4 grid spaces, converted
 to the Scene's distance units. Longer GM-configured ranges and vision modes
@@ -744,9 +761,13 @@ Phase bookkeeping
 Create an encounter and add its units, then use the combat tracker:
 
 1. The GM selects **Configure** and enters phase names in their desired order.
-   The suggested phases are Player, Partner, Enemy, and Other (neutral).
-2. The GM assigns each unit to a phase using its tracker dropdown, then selects
-   **Start phases**. No initiative rolls are needed.
+   The suggested phases are Player, Partner, Enemy, and Other (neutral). Player
+   and Enemy phases are always required.
+2. Units owned by a player join the Player phase automatically, both when the
+   phases are configured and whenever they are added to the tracker later.
+   Linked copies of a unit share its phase. The GM assigns every other unit
+   using its tracker dropdown, then selects **Start phases**. No initiative
+   rolls are needed.
 3. During a phase, a player selects **Activate** on an owned unit; the GM can
    activate any unit. Only one unit may act at a time. The active unit stays
    active after spending its actions; select **Wait** to finish its turn and
@@ -755,7 +776,15 @@ Create an encounter and add its units, then use the combat tracker:
 4. The GM selects **Next phase** when ready. Phases without assigned units are
    skipped. The system applies phase-start effects and counts down statuses
    inflicted by the phase; chat reports unit changes, not phase announcements.
-   Assigned units cannot change phase after phases begin.
+
+During an encounter, the GM can select **Add phase** to insert new phases
+anywhere in the order, for example for reinforcements or neutral units. Existing
+phases cannot be renamed, removed or reordered after phases begin. The GM can
+also move any unit to a different phase from its tracker dropdown, such as a
+Partner unit defecting to the Enemy. Its linked copies move with it, and an
+active unit that changes phase is deactivated. A unit that has already acted
+this round can act again if it moves to a phase that has not yet happened.
+Token dispositions are not changed.
 
 The active GM must be connected and viewing the encounter's scene to process
 activation and actions. Phases use the system's own turn counter, not Foundry's

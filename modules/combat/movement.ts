@@ -2,7 +2,7 @@ import { SYSTEM_ID } from '../constants.ts';
 import { buildUnitProfile, terrainMoveCost, TERRAIN } from '../rules.ts';
 import { weaponTags } from '../refineIndex.ts';
 import { queueTokenTerrain, terrainAtCell } from '../automation/terrain.ts';
-import { activeUnit, availableWholeAction, halfActionsUsed, spentWholeAction } from './actionState.ts';
+import { activeUnit, availableWholeAction, halfActionsUsed, movementResetBlocked, recordedHalfActions, spentWholeAction } from './actionState.ts';
 import { phaseRound, phaseState, unitPhase } from './phaseState.ts';
 import { withTurnLock } from './turnLock.ts';
 import { requestMovement } from './authority.ts';
@@ -361,28 +361,39 @@ function validateMovement(token: Token, path: MovementWaypoint[]): {
   return { ...movement, budget, turnKey: state.turnKey };
 }
 
-export function movementResetReason(token: Token, force = false): string {
-  if (force && !game.user.isGM) return 'Only a GM may force a movement reset.';
+export function movementResetReason(token: Token, isGM = game.user.isGM): string {
+  if (!isGM) return 'Only a GM may reset movement.';
   const state = movementState(token);
   if (!state.tracked || !state.budget?.origin) return 'No starting position is recorded for this turn.';
-  if (!force && !phaseState(game.combat)) return 'Ask the GM to reset movement in a legacy initiative encounter.';
-  if (!force && state.reason) return state.reason;
-  if (!force && (halfActionsUsed(token, true) > 0 || state.canter)) return 'Movement can only be reset before spending an action.';
+  if (!state.budget.used && !state.budget.canterUsed) return 'This unit has not used movement.';
+  const combat = game.combat;
+  const phase = phaseState(combat);
+  if (!combat || !phase || phase.index < 0 || !phase.activationRequired) {
+    return 'Start configured encounter phases and activate this unit to reset movement.';
+  }
+  if (phase.blocked) return 'The phase is interrupted and must be resolved by the GM.';
+  const combatant = activeUnit(combat);
+  if (!combatant || combatant.token?.uuid !== token.document.uuid) return 'Only the active unit can reset movement.';
+  const type = phase.types[phase.index]!;
+  if (recordedHalfActions(combatant, phase.round, type) > 0 || spentWholeAction(combatant, phase.round, type)
+    || movementResetBlocked(combatant, phase.round, type)) {
+    return 'Movement can only be reset before spending an action.';
+  }
   return '';
 }
 
 export async function resolveMovementReset(
-  token: Token, turnKey: string, from: Point, requester: GameUser, force = false
+  token: Token, turnKey: string, from: Point, requester: GameUser
 ): Promise<void> {
   return withTurnLock(async () => {
     if (!game.users.activeGM?.isSelf) throw new Error('Only the active GM can reset movement.');
+    if (!requester.isGM) throw new Error('Only a GM may reset movement.');
     if (!token.actor?.testUserPermission(requester, 'OWNER')) throw new Error('You do not control this unit.');
-    if (force && !requester.isGM) throw new Error('Only a GM may force a movement reset.');
     const state = movementState(token);
     if (state.turnKey !== turnKey || token.document.x !== from.x || token.document.y !== from.y) {
       throw new Error('The unit or turn changed. Reopen its movement controls.');
     }
-    const reason = movementResetReason(token, force);
+    const reason = movementResetReason(token, requester.isGM);
     if (reason) throw new Error(reason);
     assertRescueAvailable(token.document);
     const origin = state.budget!.origin!;
@@ -460,7 +471,8 @@ export function registerMovementAutomation(): void {
   });
   Hooks.on('preUpdateToken', (document: TokenDocument, changes: Record<string, unknown>, operation: { movement?: unknown }) => {
     if (document.actor?.type !== 'unit' || !('x' in changes || 'y' in changes)) return;
-    if ((changes.x ?? document.x) === document.x && (changes.y ?? document.y) === document.y) return;
+    if ((changes.x ?? document.x) === document.x && (changes.y ?? document.y) === document.y
+      && !(resolved.has(document) && game.users.activeGM?.isSelf)) return;
     const destination = { x: Number(changes.x ?? document.x), y: Number(changes.y ?? document.y) };
     if (isRescuePlacement(document, destination) || isSkillPlacement(document, destination)) return;
     try {

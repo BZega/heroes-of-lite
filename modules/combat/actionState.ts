@@ -13,7 +13,11 @@ export function endedTurn(combatant: Combatant, round: number, type: string): bo
   return phaseFlag(combatant, 'endedTurn', round, type);
 }
 
-function phaseFlag(combatant: Combatant, key: 'wholeAction' | 'endedTurn', round: number, type: string): boolean {
+export function movementResetBlocked(combatant: Combatant, round: number, type: string): boolean {
+  return phaseFlag(combatant, 'movementResetBlocked', round, type);
+}
+
+function phaseFlag(combatant: Combatant, key: 'wholeAction' | 'endedTurn' | 'movementResetBlocked', round: number, type: string): boolean {
   const previous = combatant.flags?.[SYSTEM_ID]?.[key];
   if (previous === undefined) return false;
   if (!previous || typeof previous !== 'object'
@@ -147,6 +151,7 @@ export async function refreshUnit(token: TokenDocument, keepActive = false): Pro
   const reset = { round: 0, type: '' };
   await combatant.update({
     [`flags.${SYSTEM_ID}.wholeAction`]: reset, [`flags.${SYSTEM_ID}.endedTurn`]: reset,
+    [`flags.${SYSTEM_ID}.movementResetBlocked`]: reset,
     [`flags.${SYSTEM_ID}.halfActions`]: { ...reset, count: 0 }
   });
   await token.setFlag(SYSTEM_ID, 'movement', {

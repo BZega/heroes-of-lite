@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { gmMovementOverride, movementCost, movementState, reachableMovement, registerMovementAutomation,
+import { gmMovementOverride, movementCost, movementResetReason, movementState, reachableMovement, registerMovementAutomation,
   resolveAuthoritativeMovement, resolveMovementReset, toggleMovementOverride } from '../modules/combat/movement.ts';
 import { registerRangeOverlay, tacticalRange } from '../modules/combat/rangeOverlay.ts';
 import { createTerrainTile, promptTerrainTile, promptRegionTerrain, TERRAIN_IMAGES, profileAtTargetCell, registerTerrainAutomation, syncSceneTerrain, syncTokenTerrain, terrainAtCell, terrainForToken } from '../modules/automation/terrain.ts';
@@ -7,7 +7,7 @@ import { registerCombatAuthority } from '../modules/combat/authority.ts';
 import { statusEffectData } from '../modules/effects/statuses.ts';
 import { autoDropRescuedUnit, registerRescueAutomation, rescueCombatContext, rescueDropSpaces, resolveAuthoritativeRescue } from '../modules/combat/rescue.ts';
 import { assertRescueAvailable, carriedUnit, isCarried, rescueRecovery } from '../modules/combat/rescueState.ts';
-import { availableWholeAction, finishUnitTurn } from '../modules/combat/actionState.ts';
+import { availableWholeAction, finishUnitTurn, refreshUnit } from '../modules/combat/actionState.ts';
 import { buildUnitProfile, terrainEffectsFor, terrainMoveCost } from '../modules/rules.ts';
 import { buildForecast } from '../modules/combat/engine.ts';
 import { evaluateSkills } from '../modules/combat/skillEffects.ts';
@@ -334,6 +334,45 @@ const tests = {
     f.phases.index = 1;
     assert.doesNotThrow(() => tacticalRange(f.token), 'inactive selected units can still preview ranges');
   },
+  'Staves preview green healing, red enemy reach wins overlaps, and Physic extends only healing beyond damage': async () => {
+    const has = (points, x, y = 0) => points.some(point => point.x === x && point.y === y);
+    let f = await staffFixture([]);
+    let range = tacticalRange(f.token);
+    assert(has(range.currentHeal, 100) && !has(range.currentHeal, 200), 'a plain staff heals adjacent allies');
+    assert.deepEqual([range.attack, range.currentAttack], [[], []], 'staves cannot attack without Wrathful Staff');
+    assert(range.heal.length > 0 && !range.heal.some(point => has(range.movement, point.x, point.y)));
+
+    f = await staffFixture(['physic', 'shock']);
+    range = tacticalRange(f.token);
+    assert(has(range.currentAttack, 700) && !has(range.currentAttack, 800));
+    assert.deepEqual([range.heal, range.currentHeal], [[], []], 'equal enemy reach covers all healing squares');
+
+    f = await staffFixture(['physic']);
+    f.staff.system.range = { min: 1, max: 2 };
+    seedSkill(f.actor, 'wrathful-staff');
+    range = tacticalRange(f.token);
+    assert(has(range.currentAttack, 200) && !has(range.currentAttack, 300));
+    assert(!has(range.currentHeal, 200) && has(range.currentHeal, 300) && has(range.currentHeal, 700) && !has(range.currentHeal, 800));
+    assert(!range.heal.some(point => has(range.attack, point.x, point.y)), 'red and green never overlap');
+    f.actor.effects.push({ id: 'silence', ...statusEffectData('silenced') });
+    assert.equal(buildUnitProfile(f.actor).status.blocksMagic, true);
+    assert.deepEqual(tacticalRange(f.token).currentHeal, [], 'Silenced units cannot use staff healing');
+
+    const layers = new Map();
+    f = await staffFixture(['physic']);
+    canvas.interface = { grid: {
+      addHighlightLayer(name) { layers.set(name, []); },
+      destroyHighlightLayer(name) { layers.delete(name); },
+      highlightPosition(name, point) { layers.get(name).push(point); }
+    } };
+    registerRangeOverlay();
+    f.call('controlToken');
+    await new Promise(resolve => setTimeout(resolve, 80));
+    assert(layers.get('hol-heal-current').some(point => point.x === 700 && point.y === 0 && point.color === 0x3fbf5f));
+    assert(layers.get('hol-heal-outer').length > 0);
+    assert.equal(layers.get('hol-attack-current').length, 0);
+    f.call('canvasTearDown');
+  },
   'Range preview does not reveal hidden occupants or traverse visibility-filtered squares': () => {
     const f = fixture();
     const hidden = f.addUnit('hidden', 100, 0, 'Enemy');
@@ -349,26 +388,27 @@ const tests = {
   'Reset restores the original position and budget, rejects stale/forged requests and never restores actions or HP': async () => {
     const f = fixture();
     f.doc.elevation = 10;
+    assert.match(movementResetReason(f.token), /starting position/);
     await f.move(f.path([0], [200]));
     const key = movementState(f.token).turnKey;
     assert.deepEqual(f.doc.flags[SYSTEM].movement.origin, { x: 0, y: 0, elevation: 10 });
-    await assert.rejects(resolveMovementReset(f.token, key, { x: 100, y: 0 }, f.player), /changed/);
-    await assert.rejects(resolveMovementReset(f.token, key, { x: 200, y: 0 }, f.player, true), /Only a GM/);
+    await assert.rejects(resolveMovementReset(f.token, key, { x: 100, y: 0 }, f.gm), /changed/);
+    await assert.rejects(resolveMovementReset(f.token, key, { x: 200, y: 0 }, f.player), /Only a GM/);
     f.entry.flags[SYSTEM] = { halfActions: { count: 1, round: 1, type: 'Player' } };
-    await assert.rejects(resolveMovementReset(f.token, key, { x: 200, y: 0 }, f.player), /actions?/);
+    await assert.rejects(resolveMovementReset(f.token, key, { x: 200, y: 0 }, f.gm), /actions?/);
+    f.entry.flags = {};
     f.actor.system.resources.hp.value = 8;
     f.doc.flags[SYSTEM].postCombatMovement = { expired: true };
-    await resolveMovementReset(f.token, key, { x: 200, y: 0 }, f.gm, true);
+    await resolveMovementReset(f.token, key, { x: 200, y: 0 }, f.gm);
     assert.deepEqual([f.doc.x, f.doc.y, movementState(f.token).used, f.actor.system.resources.hp.value], [0, 0, 0, 8]);
-    assert.equal(f.entry.flags[SYSTEM].halfActions.count, 1);
     assert.equal(f.doc.flags[SYSTEM].postCombatMovement, null);
-    f.entry.flags = {};
+    assert.match(movementResetReason(f.token), /not used movement/);
     await f.move(f.path([0], [100]));
     f.addUnit('occupant', 0);
-    await resolveMovementReset(f.token, key, { x: 100, y: 0 }, f.player);
+    await resolveMovementReset(f.token, key, { x: 100, y: 0 }, f.gm);
     assert.deepEqual([f.doc.x, f.doc.y, movementState(f.token).used], [0, 0, 0]);
     f.phases.round = 2;
-    await assert.rejects(resolveMovementReset(f.token, key, { x: 0, y: 0 }, f.gm, true), /changed/);
+    await assert.rejects(resolveMovementReset(f.token, key, { x: 0, y: 0 }, f.gm), /changed/);
   },
   'Reset teleports to the recorded start despite new impassable terrain, walls and occupants': async () => {
     const f = fixture();
@@ -383,22 +423,63 @@ const tests = {
     const update = f.doc.update;
     let operation;
     f.doc.update = function(changes, options) { operation = options; return update.call(this, changes, options); };
-    await resolveMovementReset(f.token, movementState(f.token).turnKey, { x: 200, y: 0 }, f.player);
+    await resolveMovementReset(f.token, movementState(f.token).turnKey, { x: 200, y: 0 }, f.gm);
     assert.deepEqual([f.doc.x, f.doc.y, f.doc.elevation, movementState(f.token).used], [0, 0, 20, 0]);
     assert.deepEqual(operation, { movement: false, animate: false });
   },
-  'Player reset requests use the active GM and cannot choose an arbitrary reset destination': async () => {
+  'Players cannot request a reset, including through an old or forged GM request': async () => {
     const f = fixture();
     await f.move(f.path([0], [200]));
     game.user = f.player; f.gm.isSelf = false;
-    await requestMovementReset(f.token);
-    const message = f.messages.at(-1);
-    assert.equal(message.flags[SYSTEM].movementRequest.reset, true);
+    await assert.rejects(requestMovementReset(f.token), /Only a GM/);
+    assert.match(movementResetReason(f.token), /Only a GM/);
+    const message = await ChatMessage.create({ flags: { [SYSTEM]: { movementRequest: {
+      sceneId: f.scene.id, attackerId: f.token.id, path: [{ x: 200, y: 0 }, { x: 0, y: 0 }],
+      turnKey: movementState(f.token).turnKey, reset: true, force: true
+    } } } });
     assert.equal(f.doc.x, 200);
     game.user = f.gm; f.gm.isSelf = true;
     f.call('createChatMessage', message, {}, f.player.id);
-    await message.completed;
-    assert.deepEqual([f.doc.x, movementState(f.token).used], [0, 0]);
+    assert.equal(await message.completed, 'failed');
+    assert.deepEqual([f.doc.x, movementState(f.token).used], [200, 2]);
+  },
+  'Reset requires the active unit and is disabled after actions, including Swap and Wait': async () => {
+    const f = fixture();
+    await f.move(f.path([0], [100]));
+    const key = movementState(f.token).turnKey, from = { x: 100, y: 0 };
+    const ally = f.addUnit('ally', 200);
+    f.activate(ally.token);
+    assert.match(movementResetReason(f.token), /active unit/);
+    await assert.rejects(resolveMovementReset(f.token, key, from, f.gm), /active unit/);
+    f.activate(f.token);
+    f.entry.flags[SYSTEM] = { halfActions: { round: 1, type: 'Player', count: 1 } };
+    assert.match(movementResetReason(f.token), /action/);
+    f.entry.flags = {};
+    f.entry.flags[SYSTEM] = { movementResetBlocked: { round: 1, type: 'Player' } };
+    assert.match(movementResetReason(f.token), /action/);
+    await refreshUnit(f.token.document, true);
+    await f.doc.setFlag(SYSTEM, 'movement', { encounterId: f.combat.id, round: 1, type: 'Player',
+      used: 1, canterUsed: 0, origin: { x: 0, y: 0 } });
+    assert.equal(movementResetReason(f.token), '');
+    f.entry.flags = {};
+    equipSkill(f.actor, 'swap', 'action');
+    await resolveAuthoritativeActionSkill(f.token, ally.token, ['swap'], f.gm);
+    assert.match(movementResetReason(f.token), /action/);
+    await assert.rejects(resolveMovementReset(f.token, key, { x: 200, y: 0 }, f.gm), /action/);
+    f.entry.flags = {};
+    await resolveAuthoritativeWait(f.token, f.gm);
+    assert.match(movementResetReason(f.token), /active unit/);
+  },
+  'Movement returning to its origin can still be reset, and legacy turns cannot bypass action checks': async () => {
+    const f = fixture();
+    await f.move(f.path([0], [100], [0]));
+    assert.equal(movementState(f.token).used, 2);
+    assert.equal(movementResetReason(f.token), '');
+    await resolveMovementReset(f.token, movementState(f.token).turnKey, { x: 0, y: 0 }, f.gm);
+    assert.equal(movementState(f.token).used, 0);
+    f.combat.flags = {}; f.combat.round = 1;
+    await f.move(f.path([0], [100]));
+    assert.match(movementResetReason(f.token), /configured encounter/);
   },
   'GM override is explicit and client-local, bypasses turn limits, and never exempts authoritative player movement': async () => {
     const f = fixture();
@@ -1050,6 +1131,21 @@ const tests = {
       assert.equal(token.sight.range, 40);
     } finally { globalThis.TokenDocument = previous.tokenDocument; globalThis.foundry = previous.foundry; }
   },
+  'New player-owned unit tokens default to linked actors and vision without changing other tokens': async () => {
+    const f = fixture();
+    const { registerUnitTokenDefaults } = await import('../modules/documents/holToken.ts');
+    game.users.contents = [f.gm, f.player];
+    registerUnitTokenDefaults();
+    const create = actor => {
+      const updates = [];
+      f.call('preCreateToken', { actor, updateSource: changes => updates.push(changes) });
+      return updates;
+    };
+    assert.deepEqual(create(f.actor), [{ 'sight.enabled': true, actorLink: true }]);
+    assert.deepEqual(create({ ...f.actor, testUserPermission: user => user.isGM }), []);
+    assert.deepEqual(create({ ...f.actor, type: 'mapObject' }), []);
+    assert.deepEqual(create(null), []);
+  },
   'Warp teleports an adjacent spent ally through GM authority without spending either movement budget': async () => {
     const f = await staffFixture(['warp', 'physic']);
     f.doc.x = 1000; f.doc.y = 1000;
@@ -1461,6 +1557,12 @@ const tests = {
     context = await menu._prepareContext();
     assert.deepEqual([context.movementUsed, context.movementRemaining, context.movementExhausted], [5, 0, true]);
     assert.equal(context.canResetMovement, true);
+    game.user = f.player;
+    assert.equal((await menu._prepareContext()).canResetMovement, false);
+    game.user = f.gm;
+    f.entry.flags[SYSTEM] = { halfActions: { round: 1, type: 'Player', count: 1 } };
+    assert.equal((await menu._prepareContext()).canResetMovement, false);
+    f.entry.flags = {};
     foundry.applications.api.DialogV2 = { confirm: async () => true };
     menu.refresh = () => {};
     await HolActionMenu.DEFAULT_OPTIONS.actions.resetMovement.call(menu);
@@ -2024,6 +2126,9 @@ const tests = {
       assert.equal(f.entry.flags[SYSTEM], undefined);
       assert.equal(availableWholeAction(f.token, true), f.entry);
       assert.throws(() => teleportDestinations(f.doc, ally.doc, key), /all movement/);
+      assert.equal(movementResetReason(f.token), '');
+      await requestMovementReset(f.token);
+      assert.deepEqual([f.doc.x, f.doc.y, movementState(f.token).used], [0, 0, 0]);
     }
   },
   'Guidance is borrowed from a nearby provider, uses provider Movement for range, and only moves Infantry or Armor': async () => {

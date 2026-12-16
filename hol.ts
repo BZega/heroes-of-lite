@@ -19,7 +19,7 @@ import { registerMapObjects } from './modules/mapObjects/register.ts';
 import { WeaponData, SkillData, RefineData, ConsumableData } from './modules/data/itemData.ts';
 import HeroesOfLiteActor from './modules/documents/holActor.ts';
 import HeroesOfLiteItem from './modules/documents/holItem.ts';
-import HeroesOfLiteToken, { registerKeenVision } from './modules/documents/holToken.ts';
+import HeroesOfLiteToken, { registerKeenVision, registerUnitTokenDefaults } from './modules/documents/holToken.ts';
 import { SCHEMA_VERSION, migrateIfNeeded } from './modules/migration.ts';
 import { statusEffectConfig } from './modules/effects/statuses.ts';
 import { registerTerrainAutomation } from './modules/automation/terrain.ts';
@@ -30,6 +30,7 @@ import { registerSupportAutomation } from './modules/automation/supports.ts';
 import { registerSupportTransactions } from './modules/supportTransactions.ts';
 import { registerCombatAuthority } from './modules/combat/authority.ts';
 import { registerPhaseTracker } from './modules/combat/tracker.ts';
+import { registerPhaseAutomation } from './modules/combat/phases.ts';
 import { registerOptionalAutomation, registerOptionalSettings } from './modules/optionalRules.ts';
 import { registerCreationAuthority } from './modules/creation.ts';
 import { registerPostCombatMovementPrompts } from './modules/combat/movementPrompt.ts';
@@ -65,6 +66,7 @@ Hooks.once('init', function () {
   CONFIG.Item.documentClass = HeroesOfLiteItem;
   CONFIG.Token.documentClass = HeroesOfLiteToken;
   registerKeenVision();
+  registerUnitTokenDefaults();
   registerCreationPermissionsMenu();
   CONFIG.Actor.dataModels = { unit: UnitData, mapObject: MapObjectData };
   CONFIG.Item.dataModels = {
@@ -149,6 +151,7 @@ Hooks.once('init', function () {
   registerBossActions();
   registerRefineRewardPrompts();
   registerPhaseTracker();
+  registerPhaseAutomation();
   registerMovementAutomation();
   registerRangeOverlay();
   registerRescueAutomation();

@@ -1379,7 +1379,9 @@ const tests = {
       assert.equal(await completed, 'deleted');
       assert.equal(shifter.system.gauge, 4);
       assert.equal((await new HolActionMenu(token)._prepareContext()).canTransform, false);
-      assert.equal(entry.flags['heroes-of-lite'], undefined);
+      assert.deepEqual(entry.flags['heroes-of-lite'].movementResetBlocked, { round: 1, type: 'Player' });
+      assert.equal(entry.flags['heroes-of-lite'].wholeAction, undefined);
+      assert.equal(entry.flags['heroes-of-lite'].halfActions, undefined);
       await assert.rejects(resolveAuthoritativeTransform(token, owner), /once per phase/);
       await assert.rejects(resolveAuthoritativeTransform(token, other), /do not control/);
       shifter.system.resources.hp.value = 0;
@@ -1553,12 +1555,12 @@ const tests = {
     const oldCombat = game.combat;
     const oldActors = game.actors;
     game.actors = new Map([hero, enemy, rival, cured].map(actor => [actor.id, actor]));
-    game.users = { activeGM: { isSelf: true } };
+    game.users = { activeGM: { isSelf: true }, contents: [] };
     game.combat = combat;
     globalThis.document = { createElement: () => ({ set textContent(value) { this.innerHTML = value; }, innerHTML: '' }) };
     globalThis.ChatMessage = { create: async () => ({}) };
     try {
-      await configureUnitTypes(combat, ['Player', 'Army', 'Bandits']);
+      await configureUnitTypes(combat, ['Player', 'Army', 'Bandits', 'Enemy']);
       await assignUnitType(combat, ['c0', 'c3'], 'Player');
       await assignUnitType(combat, ['c1'], 'Army');
       await assert.rejects(advanceUnitPhase(combat), /Assign every unit/);
@@ -1593,7 +1595,9 @@ const tests = {
         { id: 'enemy', actor: enemy, document: entries[1].token },
         { isGM: true, targets: new Set() }
       ), /outside its unit type phase/);
-      await assert.rejects(assignUnitType(combat, ['c0'], 'Army'), /cannot be changed/);
+      await assignUnitType(combat, ['c0'], 'Army');
+      assert.equal(unitPhase(combat, entries[0].token), 'phase:Army', 'GMs can switch a unit to another phase mid-encounter');
+      await assignUnitType(combat, ['c0'], 'Player');
       await advanceUnitPhase(combat);
       assert.equal(hero.effects[0].flags['heroes-of-lite'].status.remaining, 1);
       await advanceUnitPhase(combat);
@@ -1613,6 +1617,76 @@ const tests = {
       game.combat = oldCombat;
       game.actors = oldActors;
       globalThis.document = oldDocument;
+    }
+  },
+
+  'Player and Enemy phases are required, player units auto-join Player, and GMs can add phases or switch units mid-encounter': async () => {
+    const { configureUnitTypes, assignUnitType, advanceUnitPhase, registerPhaseAutomation } = await import('../modules/combat/phases.ts');
+    const { phaseState, unitPhase } = await import('../modules/combat/phaseState.ts');
+    const player = { id: 'player', isGM: false };
+    const owned = sheetFor({}).document, partner = sheetFor({}).document, foe = sheetFor({}).document;
+    [owned, partner, foe].forEach((actor, index) => {
+      actor.id = `phase-unit-${index}`;
+      actor.uuid = `Actor.${actor.id}`;
+      actor.update = async () => {};
+      actor.deleteEmbeddedDocuments = async () => {};
+      actor.testUserPermission = user => user.isGM || (actor === owned && user.id === player.id);
+    });
+    const combat = { id: 'phase-join', round: 0, combatants: [], flags: {},
+      async setFlag(scope, key, value) { this.flags[scope] ??= {}; this.flags[scope][key] = structuredClone(value); } };
+    const join = (id, actor) => {
+      const entry = { id, actor, parent: combat, flags: {}, token: { uuid: `Scene.map.Token.${id}` } };
+      combat.combatants.push(entry);
+      return entry;
+    };
+    join('c0', owned); join('c1', partner); join('c2', foe);
+    const previous = { users: game.users, combat: game.combat, actors: game.actors, hooks: globalThis.Hooks,
+      document: globalThis.document, chat: globalThis.ChatMessage };
+    let created;
+    globalThis.Hooks = { on: (name, callback) => { if (name === 'createCombatant') created = callback; } };
+    game.users = { activeGM: { isSelf: true }, contents: [player] };
+    game.combat = combat;
+    game.actors = new Map([owned, partner, foe].map(actor => [actor.id, actor]));
+    globalThis.document = { createElement: () => ({ set textContent(value) { this.innerHTML = value; }, innerHTML: '' }) };
+    globalThis.ChatMessage = { create: async () => ({}) };
+    const assignments = () => phaseState(combat).assignments;
+    try {
+      registerPhaseAutomation();
+      await assert.rejects(configureUnitTypes(combat, ['Player', 'Partner']), /Enemy phases/);
+      await assert.rejects(configureUnitTypes(combat, ['Partner', 'enemy']), /Player phases/);
+      await configureUnitTypes(combat, ['Player', 'Partner', 'Enemy']);
+      assert.deepEqual(assignments(), { c0: 'Player' }, 'only player-owned units are placed automatically');
+      await assignUnitType(combat, ['c1'], 'Partner');
+      await assignUnitType(combat, ['c2'], 'Enemy');
+      await advanceUnitPhase(combat);
+      assert.equal(phaseState(combat).types[phaseState(combat).index], 'Player');
+
+      created(join('c3', owned));
+      await new Promise(resolve => setTimeout(resolve, 10));
+      assert.equal(assignments().c3, 'Player', 'player units added mid-encounter join the Player phase');
+
+      await assert.rejects(configureUnitTypes(combat, ['Partner', 'Player', 'Enemy']), /keep existing/);
+      await assert.rejects(configureUnitTypes(combat, ['Player', 'Enemy', 'Other']), /Reassign units/);
+      await configureUnitTypes(combat, ['Reinforcements', 'Player', 'Partner', 'Enemy', 'Other']);
+      const state = phaseState(combat);
+      assert.equal(state.types[state.index], 'Player', 'adding phases keeps the current phase');
+      assert.equal(state.round, 1);
+
+      combat.flags['heroes-of-lite'].activeUnit = { id: 'c0', round: 1, type: 'Player' };
+      await assignUnitType(combat, ['c0'], 'Other');
+      assert.deepEqual([assignments().c0, assignments().c3], ['Other', 'Other'], 'linked copies switch together');
+      assert.equal(combat.flags['heroes-of-lite'].activeUnit, null, 'a unit leaving the phase is no longer active');
+      await assignUnitType(combat, ['c1'], 'Enemy');
+      assert.equal(unitPhase(combat, combat.combatants[1].token), 'phase:Enemy', 'a Partner unit can defect to the Enemy');
+      await advanceUnitPhase(combat);
+      assert.equal(phaseState(combat).types[phaseState(combat).index], 'Enemy', 'the emptied Partner phase is skipped');
+    } finally {
+      game.users = previous.users;
+      game.combat = previous.combat;
+      game.actors = previous.actors;
+      globalThis.Hooks = previous.hooks;
+      globalThis.document = previous.document;
+      globalThis.ChatMessage = previous.chat;
     }
   },
 
@@ -1717,7 +1791,7 @@ const tests = {
     const combat = { id: 'phase-combat', round: 0, combatants: entries, flags: {},
       async setFlag(scope, key, value) { this.flags[scope] ??= {}; this.flags[scope][key] = structuredClone(value); } };
     const previous = { users: game.users, combat: game.combat, document: globalThis.document };
-    game.users = { activeGM: { isSelf: true } };
+    game.users = { activeGM: { isSelf: true }, contents: [] };
     game.combat = combat;
     globalThis.document = { createElement: () => ({ set textContent(value) { this.innerHTML = value; }, innerHTML: '' }) };
     const messages = [];

@@ -326,8 +326,8 @@ export default class HolActionMenu extends foundry.applications.api.HandlebarsAp
       movementTotal: movement.total,
       movementRemaining: movement.remaining,
       movementTracked: movement.tracked,
-      canResetMovement: !movementResetReason(this.token, game.user.isGM),
-      resetMovementReason: movementResetReason(this.token, game.user.isGM),
+      canResetMovement: !movementResetReason(this.token),
+      resetMovementReason: movementResetReason(this.token),
       movementOverride: gmMovementOverride(),
       movementReason: movement.reason,
       movementExhausted: movement.tracked && movement.remaining === 0,
@@ -658,12 +658,19 @@ export default class HolActionMenu extends foundry.applications.api.HandlebarsAp
   }
 
   static async _onResetMovement(this: HolActionMenu): Promise<void> {
-    const confirmed = await foundry.applications.api.DialogV2.confirm({
-      window: { title: game.user.isGM ? 'Force Reset Movement' : 'Reset Movement' },
-      content: '<p>Return to the recorded starting position and restore movement? Attacks, actions, HP, items and revealed information are not undone.</p>'
-    });
-    if (confirmed) await requestMovementReset(this.token, game.user.isGM);
-    this.refresh();
+    try {
+      const reason = movementResetReason(this.token);
+      if (reason) throw new Error(reason);
+      const confirmed = await foundry.applications.api.DialogV2.confirm({
+        window: { title: 'Force Reset Movement' },
+        content: '<p>Return to the recorded starting position and restore movement? Actions, HP, items and revealed information are not undone.</p>'
+      });
+      if (confirmed) await requestMovementReset(this.token);
+      this.refresh();
+    } catch (error) {
+      console.error('HoL | Could not reset movement:', error);
+      ui.notifications.error(error instanceof Error ? error.message : 'Could not reset movement. See the console.');
+    }
   }
 
   static _onMovementOverride(this: HolActionMenu): void {

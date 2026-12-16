@@ -89,8 +89,8 @@ export function renderPhaseTracker(app: CombatTracker): void {
   if (game.user.isGM) {
     const controls = document.createElement('div');
     controls.className = 'hol-phase-buttons';
-    const configured = button('Configure', () => promptUnitTypes(combat));
-    configured.disabled = !!state && state.index >= 0;
+    const configured = button(state && state.index >= 0 ? 'Add phase' : 'Configure', () => promptUnitTypes(combat));
+    configured.disabled = !!state?.blocked;
     controls.append(configured);
     if (state) {
       controls.append(button(state.blocked ? 'Resume' : state.index < 0 ? 'Start phases' : 'Next phase',
@@ -170,9 +170,10 @@ export function renderPhaseTracker(app: CombatTracker): void {
         else if (active) activate.title = 'Another unit must finish its actions first.';
         controls.append(activate);
       }
-      if (game.user.isGM && entry.actor?.type === 'unit' && state && (state.index < 0 || !state.assignments[id])) {
+      if (game.user.isGM && entry.actor?.type === 'unit' && state) {
         const select = document.createElement('select');
-        select.setAttribute('aria-label', 'Assign unit phase');
+        select.setAttribute('aria-label', state.assignments[id] ? 'Change unit phase' : 'Assign unit phase');
+        select.disabled = !!state.blocked;
         const blank = document.createElement('option');
         blank.value = '';
         blank.textContent = 'Assign phase';

@@ -289,6 +289,17 @@ export const WINDOWS = [
     height: 640
   },
   {
+    slug: 'action-menu-player',
+    title: 'Actions (Player)',
+    icon: 'bolt',
+    template: 'action-menu.html',
+    dir: 'apps',
+    classes: 'action-menu',
+    context: { ...actionMenuContext, isGM: false, canResetMovement: false },
+    width: 320,
+    height: 640
+  },
+  {
     slug: 'action-menu-skills',
     title: 'Post-combat Actions',
     icon: 'bolt',

@@ -4,30 +4,54 @@ import { buildForecast } from './engine.ts';
 import { recordedHalfActions, spentWholeAction } from './actionState.ts';
 import { movementState, reachableMovement } from './movement.ts';
 import { isCarried } from './rescueState.ts';
+import { staffEffects } from './staff.ts';
 import { isLivingProfile } from '../personalSkills.ts';
 import type { UnitProfile } from '../../types/hol.ts';
 
-const LAYERS = ['hol-movement', 'hol-attack-outer', 'hol-attack-current'] as const;
+const LAYERS = ['hol-movement', 'hol-attack-outer', 'hol-attack-current', 'hol-heal-outer', 'hol-heal-current'] as const;
+const STYLES = [
+  { color: 0x3e8eff, border: 0x225ab5, alpha: 0.22 },
+  { color: 0xe64045, border: 0xa51d2d, alpha: 0.22 },
+  { color: 0xe64045, border: 0xffb0b0, alpha: 0.4 },
+  { color: 0x3fbf5f, border: 0x1f7a3a, alpha: 0.22 },
+  { color: 0x3fbf5f, border: 0xa8f0b8, alpha: 0.4 }
+] as const;
 const key = (point: Point): string => `${point.x},${point.y}`;
 
 export interface TacticalRange {
   movement: Point[];
   attack: Point[];
   currentAttack: Point[];
+  heal: Point[];
+  currentHeal: Point[];
 }
 
-function weaponRange(token: Token, profile: UnitProfile, state: ReturnType<typeof movementState>): { min: number; max: number } | null {
+interface Reach { min: number; max: number }
+interface Reaches { attack: Reach[]; heal: Reach[] }
+
+const empty = (movement: Point[] = []): TacticalRange => ({ movement, attack: [], currentAttack: [], heal: [], currentHeal: [] });
+
+/** Red covers anything that can affect enemies; green covers staff healing. */
+function weaponReaches(token: Token, profile: UnitProfile, state: ReturnType<typeof movementState>): Reaches | null {
   const member = game.combat?.combatants.find(entry => entry.token?.uuid === token.document.uuid), budget = state.budget;
   const whole = !!member && !!budget && spentWholeAction(member, budget.round, budget.type);
   const weapon = profile.equipped;
   if (!weapon || whole || state.canter || !isLivingProfile(profile)) return null;
+  const attack: Reach[] = [], heal: Reach[] = [];
   const forecast = buildForecast({ attacker: profile, defender: profile, distance: weapon.range.min });
-  if (!forecast.attacker.canAct) return null;
-  const { min, max } = forecast.attacker.range;
-  if (!Number.isInteger(min) || !Number.isInteger(max) || min < 1 || max < min || max > 100) {
-    throw new Error('Weapon range must be whole spaces between 1 and 100 for the tactical overlay.');
+  if (forecast.attacker.canAct) {
+    const { min, max } = forecast.attacker.range;
+    if (!Number.isInteger(min) || !Number.isInteger(max) || min < 1 || max < min || max > 100) {
+      throw new Error('Weapon range must be whole spaces between 1 and 100 for the tactical overlay.');
+    }
+    attack.push({ min, max });
   }
-  return { min, max };
+  const item = weapon.group === 'staff' && !profile.status.blocksMagic ? token.actor?.items.get(weapon.id) : undefined;
+  for (const effect of item ? staffEffects(item) : []) {
+    if (effect.key === 'heal' || effect.key === 'restore') heal.push({ min: 1, max: effect.range });
+    else if (effect.hostile) attack.push({ min: 1, max: effect.range });
+  }
+  return attack.length || heal.length ? { attack, heal } : null;
 }
 
 function attackRing(document: TokenDocument, origin: Point, { min, max }: { min: number; max: number },
@@ -45,13 +69,25 @@ function attackRing(document: TokenDocument, origin: Point, { min, max }: { min:
   return cells;
 }
 
+function rings(document: TokenDocument, origin: Point, reaches: Reach[], canPreview?: (point: Point) => boolean): Map<string, Point> {
+  const cells = new Map<string, Point>();
+  for (const reach of reaches) for (const cell of attackRing(document, origin, reach, canPreview)) cells.set(key(cell), cell);
+  return cells;
+}
+
+function currentRings(document: TokenDocument, origin: Point, reaches: Reaches | null,
+  canPreview?: (point: Point) => boolean): { attack: Point[]; heal: Point[] } {
+  if (!reaches) return { attack: [], heal: [] };
+  const attack = rings(document, origin, reaches.attack, canPreview);
+  const heal = [...rings(document, origin, reaches.heal, canPreview)].filter(([cell]) => !attack.has(cell)).map(([, point]) => point);
+  return { attack: [...attack.values()], heal };
+}
+
 export function tacticalRange(token: Token, canPreview?: (point: Point) => boolean): TacticalRange {
   const document = token.document, scene = document.parent;
-  if (!scene || scene.grid.type !== 1 || !token.actor || isCarried(document)) {
-    return { movement: [], attack: [], currentAttack: [] };
-  }
+  if (!scene || scene.grid.type !== 1 || !token.actor || isCarried(document)) return empty();
   const profile = buildUnitProfile(token.actor, { weaponTags }), state = movementState(token);
-  if (!isLivingProfile(profile)) return { movement: [], attack: [], currentAttack: [] };
+  if (!isLivingProfile(profile)) return empty();
   const member = game.combat?.combatants.find(entry => entry.token?.uuid === document.uuid), budget = state.budget;
   const whole = !!member && !!budget && spentWholeAction(member, budget.round, budget.type);
   const acted = !!member && !!budget && (whole || recordedHalfActions(member, budget.round, budget.type) > 0);
@@ -66,15 +102,21 @@ export function tacticalRange(token: Token, canPreview?: (point: Point) => boole
     const cell = { x: point.x + x * size, y: point.y + y * size };
     blue.set(key(cell), cell);
   }
-  const reach = weaponRange(token, profile, state);
-  if (!reach) return { movement: [...blue.values()], attack: [], currentAttack: [] };
-  const { max } = reach;
+  const reaches = weaponReaches(token, profile, state);
+  if (!reaches) return empty([...blue.values()]);
+  const max = Math.max(...reaches.attack.map(reach => reach.max), ...reaches.heal.map(reach => reach.max));
   if (positions.length * (max * 2 + document.width) * (max * 2 + document.height) > 2000000) {
     throw new Error('The combined movement/attack range is too large to preview.');
   }
-  const red = new Map<string, Point>();
-  for (const point of positions) for (const cell of attackRing(document, point, reach, canPreview)) if (!blue.has(key(cell))) red.set(key(cell), cell);
-  return { movement: [...blue.values()], attack: [...red.values()], currentAttack: attackRing(document, document, reach, canPreview) };
+  const red = new Map<string, Point>(), green = new Map<string, Point>();
+  for (const point of positions) {
+    for (const [cell, value] of rings(document, point, reaches.attack, canPreview)) if (!blue.has(cell)) red.set(cell, value);
+    for (const [cell, value] of rings(document, point, reaches.heal, canPreview)) if (!blue.has(cell)) green.set(cell, value);
+  }
+  for (const cell of red.keys()) green.delete(cell);
+  const current = currentRings(document, document, reaches, canPreview);
+  return { movement: [...blue.values()], attack: [...red.values()], currentAttack: current.attack,
+    heal: [...green.values()], currentHeal: current.heal };
 }
 
 export function registerRangeOverlay(): void {
@@ -109,8 +151,7 @@ export function registerRangeOverlay(): void {
     grid.destroyHighlightLayer(name);
     grid.addHighlightLayer(name);
     for (const point of points) if (canPreview(point)) grid.highlightPosition(name, {
-      ...point, color: index ? 0xe64045 : 0x3e8eff, border: index === 2 ? 0xffb0b0 : index ? 0xa51d2d : 0x225ab5,
-      alpha: index === 2 ? 0.4 : 0.22
+      ...point, ...STYLES[index]!
     });
   };
   const refreshCurrent = (token: Token): void => {
@@ -119,9 +160,11 @@ export function registerRangeOverlay(): void {
       || token.actor.type !== 'unit' || token.document.parent?.grid.type !== 1 || isCarried(token.document)) return;
     const position = token.getSnappedPosition({ x: token.x, y: token.y }), positionKey = key(position);
     if (currentToken === token && currentPosition === positionKey) return;
-    const profile = buildUnitProfile(token.actor, { weaponTags }), reach = weaponRange(token, profile, movementState(token));
+    const profile = buildUnitProfile(token.actor, { weaponTags }), reaches = weaponReaches(token, profile, movementState(token));
     const canPreview = visibilityFor(token);
-    paint(2, reach ? attackRing(token.document, position, reach, canPreview) : [], canPreview);
+    const current = currentRings(token.document, position, reaches, canPreview);
+    paint(4, current.heal, canPreview);
+    paint(2, current.attack, canPreview);
     currentToken = token;
     currentPosition = positionKey;
   };
@@ -135,6 +178,7 @@ export function registerRangeOverlay(): void {
     const canPreview = visibilityFor(token);
     const range = tacticalRange(token, canPreview);
     paint(0, range.movement, canPreview);
+    paint(3, range.heal, canPreview);
     paint(1, range.attack, canPreview);
     refreshCurrent(token);
   };
