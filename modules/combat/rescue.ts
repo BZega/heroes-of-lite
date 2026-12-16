@@ -155,7 +155,9 @@ export function validateRescueAction(token: Token, target: Token | null, action:
   if (combat && phaseRound(combat) > 0 && !combat.combatants.some(entry => entry.token?.uuid === passenger.uuid)) {
     throw new Error('Add the rescued unit to this encounter first.');
   }
-  if ((phaseState(combat)?.index ?? -1) >= 0) unitPhase(combat, passenger);
+  if ((phaseState(combat)?.index ?? -1) >= 0 && !unitPhase(combat, passenger)) {
+    throw new Error('Assign the rescued unit to an encounter phase first.');
+  }
   return passenger;
 }
 

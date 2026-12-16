@@ -296,7 +296,7 @@ async function advancePhaseStatuses(combat: Combat, phaseOwner: number): Promise
     if (actor?.type !== 'unit' || seen.has(actor.uuid)) continue;
     seen.add(actor.uuid);
 
-    const expired = await advanceStatusPhase(actor, phaseOwner);
+    const expired = await advanceStatusPhase(actor, phaseOwner, combatant.token?.disposition ?? null);
     if (expired.length) {
       const hidden = Array.from(combat.combatants).some(entry =>
         entry.actor?.uuid === actor.uuid && (entry.hidden || entry.token?.hidden));

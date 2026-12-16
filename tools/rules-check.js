@@ -1690,6 +1690,77 @@ const tests = {
     }
   },
 
+  'Token HUD statuses become system statuses on the unit and count down on its own phase': async () => {
+    const { registerStatusHudAutomation } = await import('../modules/effects/statusHud.ts');
+    const { configureUnitTypes, assignUnitType, advanceUnitPhase } = await import('../modules/combat/phases.ts');
+    const { SELF_PHASE, statusFlags: flagsOf } = await import('../modules/effects/statuses.ts');
+    const { buildUnitProfile } = await import('../modules/rules.ts');
+    const previous = { hooks: globalThis.Hooks, users: game.users, combat: game.combat, actors: game.actors,
+      document: globalThis.document, chat: globalThis.ChatMessage, ui: globalThis.ui };
+    let preCreate;
+    globalThis.Hooks = { on: (name, callback) => { if (name === 'preCreateActiveEffect') preCreate = callback; } };
+    const warnings = [];
+    globalThis.ui = { ...globalThis.ui, notifications: { warn: text => warnings.push(text), info() {}, error() {} } };
+    const steady = { id: 'steady', type: 'skill', name: 'Steady', system: { type: 'passive', tags: ['mod:statusDuration:2'] } };
+    const hero = sheetFor({ skills: ['steady'] }, [steady]).document;
+    const foe = sheetFor({}).document;
+    const hud = (actor, key) => {
+      const effect = { parent: actor, statuses: new Set([key]), name: key, flags: {},
+        updateSource(data) { Object.assign(this, structuredClone(data)); } };
+      const allowed = preCreate(effect, {}, {}, 'gm');
+      if (allowed !== false) actor.effects.push({ id: `hud-${key}-${actor.effects.length}`, disabled: false, ...effect });
+      return allowed;
+    };
+    try {
+      registerStatusHudAutomation();
+      for (const [index, actor] of [hero, foe].entries()) {
+        Object.assign(actor, { documentName: 'Actor', id: `hud-${index}`, uuid: `Actor.hud-${index}`, name: `Unit ${index}` });
+        actor.update = async () => {};
+        actor.deleteEmbeddedDocuments = async (_type, ids) => { actor.effects = actor.effects.filter(effect => !ids.includes(effect.id)); };
+        actor.updateEmbeddedDocuments = async (_type, updates) => {
+          for (const update of updates) {
+            flagsOf(actor.effects.find(effect => effect.id === update._id)).remaining = update['flags.heroes-of-lite.status.remaining'];
+          }
+        };
+      }
+      hud(hero, 'poisoned');
+      hud(foe, 'shocked');
+      assert.deepEqual([...buildUnitProfile(hero).status.keys], ['poisoned'], 'the sheet and rules see a HUD status');
+      assert.deepEqual([flagsOf(hero.effects[0]).phaseOwner, flagsOf(hero.effects[0]).remaining], [SELF_PHASE, 2],
+        'duration-shortening skills still apply');
+      assert.equal(flagsOf(foe.effects[0]).remaining, 3);
+      assert.equal(hud(hero, 'poisoned'), false, 'an active status is not duplicated');
+      assert.equal(preCreate({ parent: { documentName: 'Item', type: 'weapon' }, statuses: new Set(['poisoned']) }), undefined);
+
+      const entries = [hero, foe].map((actor, index) => ({ id: `h${index}`, actor, token: { uuid: `Scene.map.Token.h${index}` } }));
+      const combat = { id: 'hud-combat', round: 0, combatants: entries, flags: {},
+        async setFlag(scope, key, value) { this.flags[scope] ??= {}; this.flags[scope][key] = structuredClone(value); } };
+      game.users = { activeGM: { isSelf: true, id: 'gm' }, contents: [] };
+      game.combat = combat;
+      game.actors = new Map([hero, foe].map(actor => [actor.id, actor]));
+      globalThis.document = { createElement: () => ({ set textContent(value) { this.innerHTML = value; }, innerHTML: '' }) };
+      globalThis.ChatMessage = { create: async () => ({}) };
+      await configureUnitTypes(combat, ['Player', 'Enemy']);
+      await assignUnitType(combat, ['h0'], 'Player');
+      await assignUnitType(combat, ['h1'], 'Enemy');
+      await advanceUnitPhase(combat);
+      assert.equal(flagsOf(hero.effects[0]).remaining, 1, 'the Player phase counts down the Player unit status');
+      assert.equal(flagsOf(foe.effects[0]).remaining, 3, 'but not the Enemy unit status');
+      await advanceUnitPhase(combat);
+      assert.equal(flagsOf(foe.effects[0]).remaining, 2);
+      await advanceUnitPhase(combat);
+      assert.equal(hero.effects.some(effect => flagsOf(effect)?.key === 'poisoned'), false, 'it wears off on the unit\'s own phase');
+    } finally {
+      globalThis.Hooks = previous.hooks;
+      game.users = previous.users;
+      game.combat = previous.combat;
+      game.actors = previous.actors;
+      globalThis.document = previous.document;
+      globalThis.ChatMessage = previous.chat;
+      globalThis.ui = previous.ui;
+    }
+  },
+
   'Empty phases are skipped and only unit changes are announced': async () => {
     const { advanceUnitPhase } = await import('../modules/combat/phases.ts');
     const hero = sheetFor({ resources: { hp: { value: 10 } } }).document;

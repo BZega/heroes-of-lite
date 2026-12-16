@@ -334,6 +334,16 @@ const tests = {
     f.phases.index = 1;
     assert.doesNotThrow(() => tacticalRange(f.token), 'inactive selected units can still preview ranges');
   },
+  'A unit that just joined without a phase does not break previews and cannot act until assigned': async () => {
+    const f = fixture();
+    const joined = f.addUnit('joined', 300);
+    delete f.phases.assignments[joined.entry.id];
+    assert.doesNotThrow(() => tacticalRange(f.token), 'other units still preview around the unassigned unit');
+    assert.doesNotThrow(() => tacticalRange(joined.token));
+    assert.throws(() => availableWholeAction(joined.token), /outside its unit type phase/);
+    await f.move(f.path([0], [100]));
+    assert.equal(f.doc.x, 100, 'assigned units keep moving normally');
+  },
   'Staves preview green healing, red enemy reach wins overlaps, and Physic extends only healing beyond damage': async () => {
     const has = (points, x, y = 0) => points.some(point => point.x === x && point.y === y);
     let f = await staffFixture([]);

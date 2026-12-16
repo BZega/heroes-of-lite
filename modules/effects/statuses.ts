@@ -85,12 +85,15 @@ export interface StatusEffectOptions {
   /** Who inflicted it. */
   sourceActorId?: string;
   sourceName?: string;
-  /** Token disposition or configured phase whose turn counts it down. */
+  /** Token disposition or configured phase whose turn counts it down, or SELF_PHASE for the affected unit's own. */
   phaseOwner?: number | string | null;
   /** Turns to recover. */
   turns?: number;
   origin?: string;
 }
+
+/** A status with no inflicting unit, such as one assigned by the GM, counts down on the affected unit's own phase. */
+export const SELF_PHASE = 'self';
 
 /** The Active Effect document data for a status. */
 export function statusEffectData(
@@ -172,10 +175,12 @@ export interface TickedStatus {
  * (rules p.29), so only effects owned by this phase tick.
  *
  * @param phaseOwner Disposition or configured phase that is starting.
+ * @param selfPhase The affected unit's own disposition or configured phase, for SELF_PHASE statuses.
  */
 export function tickStatusEffects(
   effects: ActiveEffect[],
-  phaseOwner: number | string
+  phaseOwner: number | string,
+  selfPhase: number | string | null = null
 ): { expired: ExpiredStatus[]; ticked: TickedStatus[] } {
   const expired: ExpiredStatus[] = [];
   const ticked: TickedStatus[] = [];
@@ -183,11 +188,12 @@ export function tickStatusEffects(
   for (const effect of effects) {
     const status = statusFlags(effect);
     if (!status) continue;
+    const owner = status.phaseOwner === SELF_PHASE ? selfPhase : status.phaseOwner;
     // A status with no recorded owner is never counted down automatically.
-    if (status.phaseOwner === null || status.phaseOwner === undefined) continue;
+    if (owner === null || owner === undefined) continue;
     if (typeof phaseOwner === 'string'
-      ? status.phaseOwner !== phaseOwner
-      : Number(status.phaseOwner) !== phaseOwner) continue;
+      ? owner !== phaseOwner
+      : Number(owner) !== phaseOwner) continue;
 
     const remaining = Math.max(0, Math.trunc(Number(status.remaining) || 0)) - 1;
     if (remaining <= 0) expired.push({ id: effect.id, key: status.key, label: STATUS_DEFS[status.key].label });
@@ -228,24 +234,27 @@ export async function applyStatus(
   const tags = profile?.skillTags ?? new Set<string>();
   if (tags.has('immune:statusEffects')) return false;
 
-  // Steady Heart and friends shorten every status the unit receives.
-  let duration = turns ?? DEFAULT_STATUS_TURNS;
-  for (const tag of tags) {
-    const match = /^mod:statusDuration:(\d+)$/.exec(tag);
-    if (match?.[1]) duration = Math.min(duration, Number(match[1]));
-  }
-
   const data = statusEffectData(key, {
     sourceActorId: source?.id ?? '',
     sourceName: source?.name ?? '',
-    phaseOwner: phaseOwner ?? dispositionOf(source),
-    turns: duration,
+    phaseOwner: phaseOwner ?? (source ? dispositionOf(source) : SELF_PHASE),
+    turns: statusDuration(tags, turns),
     origin: source?.uuid ?? ''
   });
   if (!data) return false;
 
   await actor.createEmbeddedDocuments('ActiveEffect', [data]);
   return true;
+}
+
+/** Steady Heart and friends shorten every status the unit receives. */
+export function statusDuration(tags: Set<string>, turns = DEFAULT_STATUS_TURNS): number {
+  let duration = turns;
+  for (const tag of tags) {
+    const match = /^mod:statusDuration:(\d+)$/.exec(tag);
+    if (match?.[1]) duration = Math.min(duration, Number(match[1]));
+  }
+  return duration;
 }
 
 /** Disposition of whoever inflicted a status, used to decide whose phase ticks it. */
@@ -301,13 +310,16 @@ export async function clearStatusesOnKO(actor: Actor): Promise<string[]> {
 
 /**
  * Count down every status owned by the phase that is starting.
+ * @param selfPhase The actor's own disposition or configured phase, for statuses without an inflicting unit.
  * @returns Labels of the statuses that wore off.
  */
-export async function advanceStatusPhase(actor: Actor, phaseOwner: number | string): Promise<string[]> {
+export async function advanceStatusPhase(
+  actor: Actor, phaseOwner: number | string, selfPhase: number | string | null = null
+): Promise<string[]> {
   const effects = statusEffects(actor);
   if (!effects.length) return [];
 
-  const { expired, ticked } = tickStatusEffects(effects, phaseOwner);
+  const { expired, ticked } = tickStatusEffects(effects, phaseOwner, selfPhase);
 
   if (ticked.length) {
     await actor.updateEmbeddedDocuments('ActiveEffect', ticked.map(entry => ({

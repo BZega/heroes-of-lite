@@ -11,7 +11,7 @@ import assert from 'node:assert/strict';
 
 const {
   STATUS_DEFS, DEFAULT_STATUS_TURNS,
-  statusEffectData, statusFlags, activeStatusKeys, tickStatusEffects, isStatusKey,
+  statusEffectData, statusFlags, activeStatusKeys, tickStatusEffects, isStatusKey, SELF_PHASE,
   applyStatus, removeStatus, cureStatuses, clearStatusesOnKO
 } = await import('../modules/effects/statuses.ts');
 
@@ -181,6 +181,19 @@ const tests = {
       assert.equal(result.ticked.length, 0, `phase ${phase}`);
       assert.equal(result.expired.length, 0, `phase ${phase}`);
     }
+  },
+
+  'Self-referenced statuses count down only on the affected unit\'s own phase': async () => {
+    const own = effect('poisoned', { phaseOwner: SELF_PHASE });
+    assert.equal(tickStatusEffects([own], 'phase:Enemy', 'phase:Player').ticked.length, 0);
+    assert.equal(tickStatusEffects([own], 'phase:Player', 'phase:Player').ticked[0].remaining, 2);
+    assert.equal(tickStatusEffects([own], -1, 1).ticked.length, 0, 'legacy initiative uses the unit disposition');
+    assert.equal(tickStatusEffects([own], 1, 1).ticked.length, 1);
+    assert.equal(tickStatusEffects([own], 1).ticked.length, 0, 'an unknown own phase never ticks');
+
+    const actor = new FakeActor();
+    await applyStatus(actor, 'broken');
+    assert.equal(actor.effects[0].flags[SYSTEM_ID].status.phaseOwner, SELF_PHASE, 'sourceless statuses use the affected unit');
   },
 
   'A shortened status expires in a single phase': () => {

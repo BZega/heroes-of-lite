@@ -1,5 +1,5 @@
 import { SYSTEM_ID } from '../constants.ts';
-import { advanceStatusPhase, statusEffects, statusFlags } from '../effects/statuses.ts';
+import { advanceStatusPhase, SELF_PHASE, statusEffects, statusFlags } from '../effects/statuses.ts';
 import { clearPhaseSkillBuffs } from '../effects/buffs.ts';
 import { resetMapCharge, runNegativePhaseStart, runPositivePhaseStart } from './actions.ts';
 import { phaseState, isPlayerUnit, REQUIRED_PHASES } from './phaseState.ts';
@@ -145,7 +145,10 @@ async function advanceUnitPhaseLocked(combat: Combat): Promise<void> {
     actorTypes.set(actor.uuid, type);
   }
   if (state.index < 0 && Array.from(actors.values()).some(actor =>
-    statusEffects(actor).some(effect => statusFlags(effect)?.phaseOwner != null)
+    statusEffects(actor).some(effect => {
+      const owner = statusFlags(effect)?.phaseOwner;
+      return owner != null && owner !== SELF_PHASE;
+    })
   )) {
     throw new Error('Clear phase-owned statuses before starting custom phases, then reapply them after the first phase begins.');
   }
@@ -186,8 +189,8 @@ async function advanceUnitPhaseLocked(combat: Combat): Promise<void> {
   for (const actor of members) record(actor, await runPositivePhaseStart(actor, combat));
   const skillNotes = await onPhaseStart(combat, state.assignments, type);
   for (const note of skillNotes) record(note.actor, [note.text], note.source);
-  for (const actor of actors.values()) {
-    const expired = await advanceStatusPhase(actor, `phase:${type}`);
+  for (const [id, actor] of actors) {
+    const expired = await advanceStatusPhase(actor, `phase:${type}`, `phase:${actorTypes.get(id)}`);
     if (expired.length) record(actor, [`recovered from ${expired.join(', ')}`]);
   }
   for (const actor of members) record(actor, await runNegativePhaseStart(actor, combat));

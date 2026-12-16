@@ -38,12 +38,13 @@ export function phaseRound(combat: Combat | null | undefined): number {
   return state && state.index >= 0 ? state.round : (combat?.round ?? 0);
 }
 
+/** A combatant awaiting a phase assignment, such as a just-joined player unit, has no phase yet. */
 export function unitPhase(combat: Combat | null | undefined, token: TokenDocument): string | null {
   const state = phaseState(combat);
   if (!state || state.index < 0 || !combat) return null;
   const combatant = combat.combatants.find(entry => entry.token?.uuid === token.uuid);
   const type = combatant ? state.assignments[combatant.id] : undefined;
-  if (!combatant) return null;
-  if (!type || !state.types.includes(type)) throw new Error('The unit has no configured phase.');
+  if (!combatant || !type) return null;
+  if (!state.types.includes(type)) throw new Error('The unit has an invalid configured phase.');
   return `phase:${type}`;
 }

@@ -22,6 +22,7 @@ import HeroesOfLiteItem from './modules/documents/holItem.ts';
 import HeroesOfLiteToken, { registerKeenVision, registerUnitTokenDefaults } from './modules/documents/holToken.ts';
 import { SCHEMA_VERSION, migrateIfNeeded } from './modules/migration.ts';
 import { statusEffectConfig } from './modules/effects/statuses.ts';
+import { registerStatusHudAutomation } from './modules/effects/statusHud.ts';
 import { registerTerrainAutomation } from './modules/automation/terrain.ts';
 import { registerMovementAutomation } from './modules/combat/movement.ts';
 import { registerRangeOverlay } from './modules/combat/rangeOverlay.ts';
@@ -79,6 +80,7 @@ Hooks.once('init', function () {
   // Replace Foundry's generic conditions with the statuses from the rules (p.29).
   CONFIG.statusEffects = statusEffectConfig();
   CONFIG.specialStatusEffects.DEFEATED = 'injured';
+  registerStatusHudAutomation();
 
   Handlebars.registerHelper('includes', (array, value) => Array.isArray(array) && array.includes(value));
   Handlebars.registerHelper('join', (array, separator) => (Array.isArray(array) ? array.join(separator) : ''));

@@ -765,9 +765,10 @@ Create an encounter and add its units, then use the combat tracker:
    and Enemy phases are always required.
 2. Units owned by a player join the Player phase automatically, both when the
    phases are configured and whenever they are added to the tracker later.
-   Linked copies of a unit share its phase. The GM assigns every other unit
-   using its tracker dropdown, then selects **Start phases**. No initiative
-   rolls are needed.
+   Linked copies of a unit share its phase. A unit without a phase cannot act
+   until it is assigned, but does not interrupt other units. The GM assigns every
+   other unit using its tracker dropdown, then selects **Start phases**. No
+   initiative rolls are needed.
 3. During a phase, a player selects **Activate** on an owned unit; the GM can
    activate any unit. Only one unit may act at a time. The active unit stays
    active after spending its actions; select **Wait** to finish its turn and
@@ -793,8 +794,16 @@ when the GM next advances the phase. The commands `/hol phases`, `/hol assign`,
 and `/hol next` remain available. Movement and Rescue/Drop/Take are checked
 against the active unit and its available movement/actions.
 
-Existing phase-owned statuses must be cleared before starting custom phases
-and reapplied after the first phase starts. If a phase is interrupted, check
+Statuses assigned from the token HUD or the character sheet's status toggles
+are real system statuses: they appear on the character sheet and affect the
+rules. With no inflicting unit, they count down at the start of the affected
+unit's own phase (or its disposition's turn in legacy initiative), last 3 turns
+unless a skill shortens them, cannot be stacked, and respect status immunity.
+On an unlinked token, the status belongs to that token's own Actor copy.
+
+Existing statuses owned by an inflicting phase must be cleared before starting
+custom phases and reapplied after the first phase starts. Statuses counted on
+the affected unit's own phase can stay. If a phase is interrupted, check
 and correct any partially applied effects, then use `/hol resume` before
 advancing. Wait, supported self-use consumables, and the supported action skills
 also spend the whole action through the active GM. Successful private action
