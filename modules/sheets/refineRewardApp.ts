@@ -1,7 +1,8 @@
 import { appTemplate } from '../constants.ts';
 import { STARTING_WEAPONS } from '../creation.ts';
-import { pendingRefineRewards, requestCommerce, rewardCatalog, rewardQuote, weaponState } from '../commerce.ts';
-import { resolveRefine, type CommerceItem } from '../refinement.ts';
+import { pendingRefineRewards, refineDefinitions, requestCommerce, rewardCatalog, rewardQuote, weaponState } from '../commerce.ts';
+import { getDragEventData } from '../helpers.ts';
+import { commerceItem, RefinementError, resolveRefine, type CommerceItem } from '../refinement.ts';
 
 const windows = new Map<string, RefineRewardApp>();
 function report(error: unknown): void {
@@ -16,6 +17,7 @@ export default class RefineRewardApp extends foundry.applications.api.Handlebars
   milestone: number;
   weaponId: string;
   refineId = '';
+  selectedSlot = -1;
   private displayedWeaponState?: string;
   private busy = false;
   private actorHook?: number;
@@ -63,48 +65,87 @@ export default class RefineRewardApp extends foundry.applications.api.Handlebars
     return weapons;
   }
 
-  private choice(item: CommerceItem): { ids: string[]; quote: ReturnType<typeof rewardQuote> } | undefined {
-    const weapon = this.actor.items.get(this.weaponId) ?? this.eligible.find(entry =>
-      entry.id === this.weaponId && entry.type === 'weapon');
-    if (!weapon) return undefined;
-    const current = [0, 1].map(index => {
+  private currentWeapon(): CommerceItem | undefined {
+    const owned = this.actor.items.get(this.weaponId);
+    return owned ? commerceItem(owned) : this.eligible.find(entry => entry.id === this.weaponId && entry.type === 'weapon');
+  }
+
+  private choice(weapon: CommerceItem, item: CommerceItem, index: number): { ids: string[]; quote: ReturnType<typeof rewardQuote> } | undefined {
+    const ids = [0, 1].map(index => {
       const id = weapon.system.refines?.[index]?.id;
       return id ? resolveRefine(id, this.catalog).id : '';
     });
-    for (const index of [0, 1]) {
-      if (current[index]) continue;
-      const ids = [...current];
-      ids[index] = item.id;
-      try {
-        return { ids, quote: rewardQuote(this.actor, weapon, ids, this.milestone, this.catalog,
-          !this.actor.items.get(this.weaponId), this.eligible) };
-      } catch {
-        // Ineligible options are excluded; the transaction validates the chosen option again.
-      }
+    if (ids[index]) return undefined;
+    ids[index] = item.id;
+    try {
+      return { ids, quote: rewardQuote(this.actor, weapon, ids, this.milestone, this.catalog,
+        !this.actor.items.get(this.weaponId), this.eligible) };
+    } catch (error) {
+      if (!(error instanceof RefinementError)) throw error;
+      return undefined;
     }
-    return undefined;
+  }
+
+  selectRefine(index: number, id: string): void {
+    if (index !== 0 && index !== 1) throw new Error('Choose a valid Attribute slot.');
+    if (!id) {
+      if (this.selectedSlot === index) { this.refineId = ''; this.selectedSlot = -1; }
+      return;
+    }
+    const weapon = this.currentWeapon();
+    const item = this.eligible.find(entry => entry.type === 'refine' && entry.id === id);
+    if (!weapon || !item || !this.choice(weapon, item, index)) throw new Error('This Attribute is not eligible for that slot.');
+    this.refineId = item.id;
+    this.selectedSlot = index;
+  }
+
+  async dropRefine(event: DragEvent): Promise<void> {
+    event.preventDefault();
+    event.stopPropagation();
+    const target = event.currentTarget as HTMLElement;
+    target.classList.remove('drag-over');
+    const data = getDragEventData(event);
+    if (data.type !== 'Item') throw new Error('Drop an Attribute from the rules compendium.');
+    const dropped = await Item.implementation.fromDropData(data);
+    if (!dropped || dropped.type !== 'refine') throw new Error('Drop an Attribute from the rules compendium.');
+    const entry = commerceItem(dropped);
+    const item = this.eligible.find(candidate => candidate.type === 'refine'
+      && (candidate.id === entry.id || candidate.aliases?.includes(entry.id)
+        || entry.aliases?.includes(candidate.id)));
+    if (!item) throw new Error('This Attribute is not available as a level-up reward.');
+    this.selectRefine(Number(target.dataset.rewardSlot), item.id);
+    await this.render();
   }
 
   override async _prepareContext(): Promise<Record<string, unknown>> {
     const weapons = this.weapons();
     const owned = this.actor.items.get(this.weaponId);
     this.displayedWeaponState = owned ? weaponState(owned) : undefined;
-    const choices = this.eligible.filter(item => item.type === 'refine'
-      && ['basic', 'advanced'].includes(item.system.category)).flatMap(item => {
-      const choice = this.choice(item);
-      return choice ? [{ item, ...choice }] : [];
+    const weapon = this.currentWeapon();
+    if (weapon) refineDefinitions(weapon, this.catalog);
+    const slots = [0, 1].map(index => {
+      const id = weapon?.system.refines?.[index]?.id;
+      const existing = id ? resolveRefine(id, this.catalog) : undefined;
+      const choices = !existing && weapon ? this.eligible.filter(item => item.type === 'refine'
+        && ['basic', 'advanced'].includes(item.system.category)).flatMap(item => {
+        const choice = this.choice(weapon, item, index);
+        return choice ? [{ item, ...choice }] : [];
+      }) : [];
+      return { index, label: index === 0 ? 'Slot 1 - Basic' : 'Slot 2 - Basic / Advanced', existing,
+        disabled: !weapon || !!existing || !choices.length,
+        choices, options: choices.map(({ item }) => ({ id: item.id, name: `${item.name} (${item.system.category})`,
+          selected: item.id === this.refineId && index === this.selectedSlot })) };
     });
-    const selected = choices.find(choice => choice.item.id === this.refineId);
+    const selected = slots[this.selectedSlot]?.choices.find(choice => choice.item.id === this.refineId);
     const price = selected?.quote.price;
     const reason = !weapons.some(weapon => weapon.selected) ? 'Choose a weapon.'
-      : !choices.length ? 'No eligible Attributes are available for this weapon.'
+      : !slots.some(slot => slot.choices.length) ? 'No eligible Attributes are available for this weapon.'
       : !selected ? 'Choose an Attribute.'
       : this.actor.system.money < price! ? 'Not enough Gold for the new weapon.' : '';
     return {
       actorName: this.actor.name, gold: this.actor.system.money,
       milestones: pendingRefineRewards(this.actor).map(level => ({ level, selected: level === this.milestone })),
-      weapons, options: choices.map(({ item }) => ({ id: item.id, name: `${item.name} (${item.system.category})`,
-        selected: item.id === this.refineId })),
+      weapons, slots,
       description: String(selected?.item.system.description ?? '').replace(/<[^>]*>/g, ''),
       preview: selected?.quote.system, price, reason, canClaim: !reason && !this.busy
     };
@@ -118,12 +159,22 @@ export default class RefineRewardApp extends foundry.applications.api.Handlebars
           this.milestone = Number(select.value);
           this.weaponId = this.actor.system.inventory.weapons?.[0] ?? '';
           this.refineId = '';
+          this.selectedSlot = -1;
         } else if (select.hasAttribute('data-weapon')) {
           this.weaponId = select.value;
           this.refineId = '';
-        } else this.refineId = select.value;
+          this.selectedSlot = -1;
+        } else {
+          try { this.selectRefine(Number(select.dataset.rewardRefine), select.value); }
+          catch (error) { report(error); }
+        }
         void this.render().catch(report);
       }));
+    this.element.querySelectorAll<HTMLElement>('[data-reward-drop]').forEach(slot => {
+      slot.addEventListener('dragover', event => { event.preventDefault(); slot.classList.add('drag-over'); });
+      slot.addEventListener('dragleave', () => slot.classList.remove('drag-over'));
+      slot.addEventListener('drop', event => { void this.dropRefine(event).catch(report); });
+    });
     if (this.actorHook === undefined) this.actorHook = Hooks.on('updateActor', (actor: Actor) => {
       if (actor === this.actor && !this.busy) void this.render().catch(report);
     });
@@ -142,7 +193,8 @@ export default class RefineRewardApp extends foundry.applications.api.Handlebars
     try {
       if (!this.weapons().some(weapon => weapon.selected)) throw new Error('Choose an eligible weapon.');
       const item = this.eligible.find(entry => entry.type === 'refine' && entry.id === this.refineId);
-      const choice = item && this.choice(item);
+      const weapon = this.currentWeapon();
+      const choice = weapon && item && this.choice(weapon, item, this.selectedSlot);
       if (!choice) throw new Error('Choose an eligible Attribute.');
       const owned = this.actor.items.get(this.weaponId);
       await requestCommerce(this.actor, {
@@ -156,6 +208,7 @@ export default class RefineRewardApp extends foundry.applications.api.Handlebars
       this.milestone = remaining[0]!;
       this.weaponId = this.actor.system.inventory.weapons?.[0] ?? '';
       this.refineId = '';
+      this.selectedSlot = -1;
       const { catalog, eligible } = await rewardCatalog(this.actor);
       this.catalog = catalog;
       this.eligible = eligible;

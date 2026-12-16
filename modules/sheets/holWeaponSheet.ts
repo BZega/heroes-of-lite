@@ -5,25 +5,7 @@ import { getRefine, weaponRefines, weaponTags } from '../refineIndex.ts';
 import { syncRefineEffects } from '../effects/buffs.ts';
 import type { RefineSlot } from '../../types/hol.ts';
 import { SYSTEM_ID } from '../constants.ts';
-import { commerceItem, refineWeapon } from '../refinement.ts';
-
-const WEAPON_TYPE_NAMES: Record<string, string> = {
-  sword: 'Sword',
-  lance: 'Lance',
-  axe: 'Axe',
-  bow: 'Bow',
-  dagger: 'Dagger',
-  anima: 'Anima',
-  light: 'Light',
-  dark: 'Dark',
-  staff: 'Heal',
-  strike: 'Strike',
-  talons: 'Talons',
-  breath: 'Breath',
-  shiftingStone: 'Shifting Stone',
-  curse: 'Curse',
-  siege: 'Siege'
-};
+import { commerceItem, refinedWeaponName, refineWeapon } from '../refinement.ts';
 
 export default class HolWeaponSheet extends HolItemSheetBase {
   static override DEFAULT_OPTIONS = {
@@ -52,6 +34,7 @@ export default class HolWeaponSheet extends HolItemSheetBase {
     }
     context['innateRefines'] = innateRefines;
     context['innateHeal'] = context['system'].weaponGroup === 'staff';
+    context['canManageRefines'] = game.user.isGM && !this.document.pack;
     context['system'].refines = await Promise.all((context['system'].refines as RefineSlot[]).map(async slot => ({
       ...slot, description: await this._enrichText(getRefine(slot.id)?.description ?? '')
     })));
@@ -71,7 +54,7 @@ export default class HolWeaponSheet extends HolItemSheetBase {
     });
 
     // Compendium documents are read-only, so skip the editing affordances entirely.
-    if (this.document.pack) return;
+    if (this.document.pack || !game.user.isGM) return;
 
     html.querySelectorAll<HTMLElement>('[data-dropzone="refine"]').forEach(slot => {
       slot.addEventListener('dragover', this._onDragOver.bind(this) as EventListener);
@@ -129,6 +112,10 @@ export default class HolWeaponSheet extends HolItemSheetBase {
     const slot = event.currentTarget as HTMLElement;
     slot.classList.remove('drag-over');
 
+    if (!game.user.isGM) {
+      ui.notifications.warn('Only the GM can directly modify weapon refines. Use level-up rewards or the blacksmith.');
+      return;
+    }
     if (this.document.pack) {
       ui.notifications?.warn('Compendium items cannot be modified. Create a copy first.');
       return;
@@ -203,6 +190,10 @@ export default class HolWeaponSheet extends HolItemSheetBase {
     event.preventDefault();
     event.stopPropagation();
 
+    if (!game.user.isGM) {
+      ui.notifications.warn('Only the GM can directly modify weapon refines. Use the blacksmith.');
+      return;
+    }
     if (this.document.pack) {
       ui.notifications.warn('Compendium items cannot be modified. Create a copy first.');
       return;
@@ -290,18 +281,6 @@ export default class HolWeaponSheet extends HolItemSheetBase {
    * Staves drop the type suffix once they carry a refine (a Mend staff is just "Mend").
    */
   _generateWeaponName(refines: RefineSlot[]): string {
-    const weaponGroup: string = this.document.system.weaponGroup ?? '';
-    const refineNames = refines.map(refine => refine?.name).filter(Boolean);
-    const hasRefines = refineNames.length > 0;
-
-    let weaponType = WEAPON_TYPE_NAMES[weaponGroup];
-    if (!weaponType) {
-      weaponType = Object.values(WEAPON_TYPE_NAMES).find(name => this.document.name.includes(name)) ?? 'Weapon';
-    }
-    if (weaponGroup === 'dark' && !hasRefines) weaponType = 'Flux';
-
-    const parts = [...refineNames];
-    if (weaponGroup !== 'staff' || !hasRefines) parts.push(weaponType);
-    return parts.join(' ');
+    return refinedWeaponName(this.document, refines);
   }
 }

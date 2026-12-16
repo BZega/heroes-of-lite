@@ -11,14 +11,16 @@
       <strong>GM controls availability. No automatic character-level restrictions.</strong>
       {{#if stock}}<p>Stock guidance: Lv 1 Cheap + Long/Enchanted/Slaying; 7+ one Basic; 17+ any Attribute in Slot 2; 27+ multiple Attributes. Stock is unlimited and shared.</p>
       {{else}}<p>Blacksmith guidance: Basic from 7; Basic/Advanced from 17. Available Attributes are shared.</p>{{/if}}
+      <button type="button" data-action="toggleAccess" aria-pressed="{{#if serviceOpen}}true{{else}}false{{/if}}">Player access: {{#if serviceOpen}}Open{{else}}Closed{{/if}}</button>
       <button type="button" data-action="visit"><i class="fas fa-eye"></i> Visit as a character</button>
     </aside>
   {{/if}}
+  {{#if accessBlocked}}<p class="hol-hint" role="status">This service is closed to players.</p>{{/if}}
   {{#if showTabs}}<nav class="commerce-tabs" aria-label="Merchandise categories">
     {{#each tabs}}<button type="button" data-action="category" data-category="{{id}}" class="{{#if selected}}active{{/if}}" aria-pressed="{{#if selected}}true{{else}}false{{/if}}">{{name}}</button>{{/each}}
   </nav>{{/if}}
   {{#if forgeStock}}
-    <p class="hol-hint">Only checked Attributes can be purchased or dropped at this blacksmith. GM-only Attributes require explicit selection here. Unknown prices must be entered first. Changes save immediately.</p>
+    <p class="hol-hint">Only checked Attributes can be purchased or dropped at this blacksmith. GM-only Attributes are not offered. Unknown prices must be entered first. Changes save immediately.</p>
     <div class="commerce-list">
       {{#each refines}}<article class="commerce-row" data-refine-offer="{{id}}">
         <label><input type="checkbox" data-forge-enabled {{#if enabled}}checked{{/if}}> {{name}} <small>{{system.category}}</small></label>
@@ -39,7 +41,7 @@
       <section class="commerce-slots" aria-label="Refine slots">
         {{#each slots}}<div class="commerce-slot" data-drop-slot="{{index}}">
           <label>{{label}}<select data-refine-slot="{{index}}" aria-label="{{label}}" {{#if locked}}disabled{{/if}}>
-            {{#each options}}<option value="{{id}}" {{#if selected}}selected{{/if}}>{{name}}</option>{{/each}}
+            {{#each options}}<option value="{{id}}" {{#if selected}}selected{{/if}} {{#if disabled}}disabled{{/if}}>{{name}}</option>{{/each}}
           </select></label>
           {{#each options}}{{#if selected}}<p>{{description}}</p>{{/if}}{{/each}}
           <small>{{#if locked}}This existing Attribute cannot be changed here.{{else}}Choose an Attribute or drop a viable Refine here.{{/if}}</small>

@@ -88,9 +88,9 @@
                     <div class="slot-body">
                         {{#if this.name}}
                             <span class="refine-name">{{this.name}}</span>
-                            <button type="button" class="hol-icon-button remove-refine" data-slot="{{@index}}" title="Remove refine">&times;</button>
+                            {{#if ../canManageRefines}}<button type="button" class="hol-icon-button remove-refine" data-slot="{{@index}}" title="Remove refine">&times;</button>{{/if}}
                         {{else}}
-                            <span class="empty-slot">Drop Refine Here</span>
+                            <span class="empty-slot">{{#if ../canManageRefines}}Drop Refine Here{{else}}Empty{{/if}}</span>
                         {{/if}}
                     </div>
                     {{#if this.description}}<div class="item-prose">{{{this.description}}}</div>{{/if}}
@@ -99,7 +99,7 @@
                 </div>
                 {{/each}}
             </div>
-            <section class="item-rule-card"><h3>Refinement rules</h3><p>Slot 1 accepts Basic Attributes only. A weapon may have two added Attributes, no duplicates, and at most one Advanced Attribute. Innate Attributes do not use these slots.</p><p>Drop an Attribute into an empty slot. Click its name to read its effect.</p></section>
+            <section class="item-rule-card"><h3>Refinement rules</h3><p>Slot 1 accepts Basic Attributes only. A weapon may have two added Attributes, no duplicates, and at most one Advanced Attribute. Innate Attributes do not use these slots.</p><p>{{#if canManageRefines}}Drop an Attribute into an empty slot.{{else}}Use a level-up reward or the blacksmith to refine this weapon.{{/if}} Click its name to read its effect.</p></section>
         </div>
     </section>
 </div>

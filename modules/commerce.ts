@@ -1,6 +1,6 @@
 import { SYSTEM_ID } from './constants.ts';
 import { escapeHTML, STARTING_WEAPONS } from './creation.ts';
-import { commerceItem, refineWeapon, resolveRefine, type CommerceItem } from './refinement.ts';
+import { commerceItem, refinedWeaponName, refineWeapon, RefinementError, resolveRefine, type CommerceItem } from './refinement.ts';
 import { buffFlags, refineEffectData } from './effects/buffs.ts';
 import { withTurnLock } from './combat/turnLock.ts';
 import { SHOP_EXAMPLES } from './shopExamples.ts';
@@ -9,7 +9,13 @@ import type { RefineRecord } from '../types/hol.ts';
 
 export interface ShopOffer { id: string; item: CommerceItem; price: number | null; enabled: boolean; definitions?: CommerceItem[] }
 export interface ForgeOffer { item: CommerceItem; price: number }
-export interface CommerceSettings { revision: string; offers: ShopOffer[]; refines: ForgeOffer[] }
+export interface CommerceSettings {
+  revision: string;
+  offers: ShopOffer[];
+  refines: ForgeOffer[];
+  shopOpen?: boolean;
+  blacksmithOpen?: boolean;
+}
 export interface CommerceRequest {
   id: string;
   actorUuid: string;
@@ -38,6 +44,8 @@ let transactionHandler: CommerceTransactionHandler | undefined;
 let supportHandler: CommerceTransactionHandler | undefined;
 
 export const commerceSettings = (): CommerceSettings => game.settings.get(SYSTEM_ID, 'commerce') as CommerceSettings;
+export const commerceOpen = (settings: CommerceSettings, service: 'shop' | 'blacksmith'): boolean =>
+  service === 'shop' ? settings.shopOpen !== false : settings.blacksmithOpen !== false;
 export const weaponState = (weapon: Item): string => JSON.stringify(weapon.toObject());
 export const pendingRefineRewards = (actor: Actor): number[] => [7, 17, 27].filter(level =>
   Number(actor.system.level) >= level
@@ -92,7 +100,7 @@ export async function playerCommerceCatalog(actor?: Actor): Promise<CommerceItem
   const catalog = await commerceCatalog(false);
   const settings = commerceSettings();
   const published = [
-    ...settings.refines.map(offer => offer.item),
+    ...settings.refines.map(offer => offer.item).filter(item => item.system.category !== 'gmOnly'),
     ...settings.offers.filter(offer => offer.enabled).flatMap(offer => offer.definitions ?? [])
   ];
   for (const item of published) if (!catalog.some(other => other.id === item.id)) catalog.push(item);
@@ -144,6 +152,7 @@ export function forgeQuote(weapon: Item | CommerceItem, ids: string[], settings:
   for (const index of plan.changed) {
     if (!ids[index]) throw new Error('Replace an Attribute rather than paying to leave its slot empty.');
     const refine = resolveRefine(ids[index]!, catalog);
+    if (refine.system.category === 'gmOnly') throw new Error('GM-only Attributes are not available at the blacksmith.');
     const offer = settings.refines.find(offer => offer.item.id === refine.id);
     if (!offer || !Number.isSafeInteger(offer.price)) throw new Error(`${refine.name} is not offered by this blacksmith.`);
     cost += offer.price;
@@ -159,26 +168,29 @@ export function rewardQuote(
   actor: Actor, weapon: Item | CommerceItem, ids: string[], milestone: number, catalog: CommerceItem[], newWeapon = false,
   eligibleCatalog = catalog
 ) {
-  if (!pendingRefineRewards(actor).includes(milestone)) throw new Error('This level-up refinement is unavailable or already claimed.');
+  if (!pendingRefineRewards(actor).includes(milestone)) throw new RefinementError('This level-up refinement is unavailable or already claimed.');
   const plan = refineWeapon(weapon, ids, catalog);
-  if (plan.changed.length !== 1) throw new Error('A level-up reward adds exactly one Attribute.');
+  if (plan.changed.length !== 1) throw new RefinementError('A level-up reward adds exactly one Attribute.');
   const index = plan.changed[0]!;
-  if (weapon.system.refines?.[index]?.id || !ids[index]) throw new Error('Free level-up refinements fill an empty slot; replacements use the blacksmith.');
+  if (weapon.system.refines?.[index]?.id || !ids[index]) throw new RefinementError('Free level-up refinements fill an empty slot; replacements use the blacksmith.');
   const refine = resolveRefine(ids[index]!, catalog);
   if (!eligibleCatalog.some(item => item.type === 'refine' && item.id === refine.id)) {
-    throw new Error('This Attribute is not available as a level-up reward.');
+    throw new RefinementError('This Attribute is not available as a level-up reward.');
   }
-  const hasBasic = (weapon.system.refines ?? []).some((slot: { id: string }) =>
-    slot.id && resolveRefine(slot.id, catalog).system.category === 'basic');
+  const firstSlot = weapon.system.refines?.[0]?.id;
+  const firstIsBasic = !!firstSlot && resolveRefine(firstSlot, catalog).system.category === 'basic';
+  if (milestone === 7 && index === 1 && !firstSlot) {
+    throw new RefinementError('At level 7, place the first Attribute in Slot 1.');
+  }
   if (!['basic', 'advanced'].includes(refine.system.category)
-    || ((milestone === 7 || milestone === 17 && !hasBasic || newWeapon) && refine.system.category !== 'basic')) {
-    throw new Error('This reward requires a Basic Attribute; level 17 requires an existing Basic Attribute to add Advanced.');
+    || ((milestone === 7 || milestone === 17 && !firstIsBasic || newWeapon) && refine.system.category !== 'basic')) {
+    throw new RefinementError('This reward requires a Basic Attribute; level 17 requires a Basic Attribute in Slot 1 to add Advanced.');
   }
   if (newWeapon) {
     const count = actor.items.filter(item => item.type === 'weapon').length;
     if (milestone !== 27 || count >= 2 || !Object.values(STARTING_WEAPONS).includes(weapon.id)
-      || weapon.system.costG !== 500 || weapon.system.refines?.some((slot: { id: string }) => slot.id)) {
-      throw new Error('Only the level 27 reward can buy a 500g basic weapon when you do not own a second weapon.');
+      || weapon.system.costG !== 500 || index !== 0 || weapon.system.refines?.some((slot: { id: string }) => slot.id)) {
+      throw new RefinementError('Only the level 27 reward can buy a 500g basic weapon when you do not own a second weapon.');
     }
   }
   return { ...plan, price: newWeapon ? 500 : 0 };
@@ -205,7 +217,9 @@ export function barterPrice(price: number): number {
 
 /** Gold, inventory, effects and the receipt are persisted in the same Actor update. */
 export async function resolveCommerce(request: CommerceRequest, requester: GameUser): Promise<void> {
-  await resolveCommerceTransaction(async () => {
+  const offline = !game.users.activeGM && !game.user.isGM && requester.id === game.user.id;
+  if (offline && request?.kind === 'reward') throw new Error('An active GM is required to claim level-up refinements.');
+  const execute = async (): Promise<void> => {
     if (!request || !['buy', 'forge', 'reward'].includes(request.kind)
       || typeof request.id !== 'string' || !request.id || request.id.length > 64
       || typeof request.actorUuid !== 'string') throw new Error('Invalid shop request.');
@@ -217,6 +231,9 @@ export async function resolveCommerce(request: CommerceRequest, requester: GameU
     if (receipts.includes(request.id)) return;
     const settings = request.kind === 'reward' ? undefined : commerceSettings();
     if (settings && request.revision !== settings.revision) throw new Error('The shop changed. Refresh and review the new price before buying.');
+    if (settings && !requester.isGM && !commerceOpen(settings, request.kind === 'buy' ? 'shop' : 'blacksmith')) {
+      throw new Error(`The ${request.kind === 'buy' ? 'shop' : 'blacksmith'} is closed to players.`);
+    }
     let data: CommerceItem;
     let price: number;
     let owned: Item | undefined;
@@ -253,7 +270,7 @@ export async function resolveCommerce(request: CommerceRequest, requester: GameU
       if (!Array.isArray(request.refines) || request.refines.length !== 2 || request.refines.some(id => typeof id !== 'string')) {
         throw new Error('Choose two valid refine slots.');
       }
-      const catalog = await commerceCatalog();
+      const catalog = offline ? await playerCommerceCatalog(actor) : await commerceCatalog();
       if (request.kind === 'reward') await addOwnedRefineDefinitions(catalog, actor);
       owned = request.weaponId ? actor.items.get(request.weaponId) : undefined;
       if (owned && (owned.type !== 'weapon' || !actor.system.inventory.weapons.includes(owned.id)
@@ -262,7 +279,7 @@ export async function resolveCommerce(request: CommerceRequest, requester: GameU
       if (!base || !owned && request.kind !== 'reward') throw new Error('Choose a weapon in this character\'s inventory.');
       const plan = request.kind === 'forge' ? forgeQuote(base, request.refines, settings!, catalog)
         : rewardQuote(actor, base, request.refines, Number(request.milestone), catalog, !owned, await commerceCatalog(false));
-      data = { ...base, system: plan.system };
+      data = { ...base, name: refinedWeaponName(base, plan.refines), system: plan.system };
       data.flags = foundry.utils.deepClone(base.flags);
       (data.flags[SYSTEM_ID] ??= {}).refineDefinitions = refineDefinitions(data, catalog);
       price = plan.price;
@@ -291,6 +308,8 @@ export async function resolveCommerce(request: CommerceRequest, requester: GameU
     assertPrice(price);
     if (price !== request.price) throw new Error('The price changed. Refresh and confirm the current total.');
     if (!Number.isSafeInteger(actor.system.money) || actor.system.money < price) throw new Error(`Not enough Gold: this costs ${price}g.`);
+    if (offline && game.users.activeGM) throw new Error('A GM connected. Refresh and retry the transaction.');
+    if (settings && commerceSettings().revision !== request.revision) throw new Error('The shop changed. Refresh and review the new price before buying.');
     const id = owned?.id ?? foundry.utils.randomID();
     const source = { _id: id, name: data.name, type: data.type, img: data.img, system: data.system, flags: data.flags };
     const items = (updates.items as Record<string, unknown>[] | undefined)
@@ -304,14 +323,23 @@ export async function resolveCommerce(request: CommerceRequest, requester: GameU
           !request.barterSacrificeId || itemId !== request.barterSacrificeId), id
       ])],
       [`flags.${SYSTEM_ID}.commerceReceipts`]: [...receipts.slice(-99), request.id]
-    });
+    }, offline ? { holOfflineCommerce: true } : {});
     if (!(actor.flags?.[SYSTEM_ID]?.commerceReceipts as string[] | undefined)?.includes(request.id)) {
       throw new Error('The purchase was rejected. Check your Gold and inventory before retrying.');
     }
-  });
+  };
+  if (offline) await withTurnLock(execute);
+  else await resolveCommerceTransaction(execute);
 }
 
 export async function requestCommerce(actor: Actor, input: Omit<CommerceRequest, 'id' | 'actorUuid'>): Promise<void> {
+  if (!game.users.activeGM && !game.user.isGM && input.kind !== 'reward') {
+    if (!actor.isOwner) throw new Error('You do not control this character.');
+    const request: CommerceRequest = { ...input, actorUuid: actor.uuid, id: foundry.utils.randomID(),
+      ...(input.kind === 'buy' && input.barterSacrificeId
+        ? { personalFlagRevision: JSON.stringify(actor.flags?.[SYSTEM_ID] ?? {}) } : {}) };
+    return resolveCommerce(request, game.user);
+  }
   return requestGMTransaction(actor, 'commerceRequest', {
     ...input,
     ...(input.kind === 'buy' && input.barterSacrificeId
@@ -367,7 +395,7 @@ async function requestGMTransaction<T extends { id: string; actorUuid: string }>
 export function registerCommerce(): void {
   game.settings.register(SYSTEM_ID, 'commerce', {
     name: 'Shop and Blacksmith', scope: 'world', config: false, type: Object,
-    default: { revision: '', offers: [], refines: [] }
+    default: { revision: '', offers: [], refines: [], shopOpen: true, blacksmithOpen: true }
   });
   Hooks.on('updateChatMessage', (message: ChatMessage, _changes: unknown, _options: unknown, userId: string) => {
     const result = message.flags?.[SYSTEM_ID]?.commerceResult as CommerceResult | undefined;

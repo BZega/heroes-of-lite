@@ -13,6 +13,7 @@ import { assertRescueAvailable } from './rescueState.ts';
 import { keyKind } from '../mapObjects/interactions.ts';
 import { itemMagnitude, isLivingProfile } from '../personalSkills.ts';
 import { canRecoverHP, divisionHealingBlocked } from './bosses.ts';
+import { startTempleBlessings } from '../temple.ts';
 
 const announce = (token: Token, flavor: string): Promise<ChatMessage> => ChatMessage.create({
   speaker: ChatMessage.getSpeaker({ token: token.document }),
@@ -29,6 +30,7 @@ const cureAll = /removes all statuses/i;
 const curePoison = /removes poisoned/i;
 
 export async function resetMapCharge(combat: Combat): Promise<void> {
+  await startTempleBlessings(combat);
   const scene = combat.scene ?? combat.combatants.find(entry => !!entry.token?.parent)?.token?.parent;
   if (scene?.flags?.['heroes-of-lite']?.combatHistory != null) {
     await scene.setFlag('heroes-of-lite', 'combatHistory', {});

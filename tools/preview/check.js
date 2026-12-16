@@ -102,6 +102,13 @@ async function run() {
         for (const control of controls) {
           if (await control.isDisabled() !== !!win.context.supportsLocked) failures.push(`${win.slug}: incorrect encounter support lock`);
         }
+        const manualStats = page.locator('input[name^="system.temp."], input[name^="system.bonuses."]');
+        if (await manualStats.count() !== (win.context.isGM ? 14 : 0)) failures.push(`${win.slug}: incorrect manual stat permissions`);
+        const attack = page.locator('.stat-row').filter({ has: page.locator('input[name="system.stats.atk"]') });
+        if ((await attack.locator('.stat-adjustment').first().innerText()).trim() !== '2') failures.push(`${win.slug}: missing automated temporary total`);
+        if (win.context.isGM && await attack.locator('input[name="system.temp.atk"]').inputValue() !== '0') {
+          failures.push(`${win.slug}: manual stat input must not contain automated bonuses`);
+        }
       }
 
       if (win.classes.includes('commerce-app') || win.classes.includes('refine-reward-app')) {
@@ -124,6 +131,9 @@ async function run() {
         }
         if (win.context.showTabs && await page.locator('.commerce-tabs button').count() < 15) {
           failures.push(`${win.slug}: missing weapon/item categories`);
+        }
+        if (win.context.editing && await page.locator('[data-action="toggleAccess"][aria-pressed="true"]').count() !== 1) {
+          failures.push(`${win.slug}: missing player-access toggle`);
         }
         if (win.context.shop) {
           const scrolling = await page.evaluate(() => {
@@ -150,8 +160,10 @@ async function run() {
           if (!(await footer.locator('[data-action="forge"]').isEnabled())) failures.push(`${win.slug}: purchase confirmation unavailable`);
         }
         if (win.classes.includes('refine-reward-app')) {
-          if (await page.locator('[data-reward-refine]').count() !== 1 || await page.locator('[data-refine-slot]').count()) {
-            failures.push(`${win.slug}: expected a separate level-up Attribute selector`);
+          if (await page.locator('[data-reward-refine]').count() !== 2 || await page.locator('[data-refine-slot]').count()
+            || await page.locator('[data-reward-refine="0"] option[value="steel"]').count() !== 1
+            || await page.locator('[data-reward-drop]').count() !== 1) {
+            failures.push(`${win.slug}: expected two separate level-up Attribute slots with eligible choices`);
           }
           if (!await page.locator('[data-action="claim"]').isEnabled()
             || !(await page.locator('.commerce-footer').innerText()).includes('0g')) {

@@ -97,12 +97,26 @@ the **Level-Up Refine** button in the Items sidebar until claimed.
 Shops, blacksmiths and level-up refinements
 
 The **Shop** (store) and **Blacksmith** (hammer) buttons are in Foundry's **Items
-sidebar**, alongside **Starting Purchases**, **Level-Up Refine** and **Redeem
+sidebar**, alongside **Temple** (GM only), **Starting Purchases**, **Level-Up Refine** and **Redeem
 Gems**. These services are no longer on character sheets or scene controls.
 Players choose an owned
-customer; the GM opens the corresponding stock manager. An active GM must be
-connected to process purchases. GM managers include a **Visit as a character**
-button for testing the player view.
+customer; the GM opens the corresponding stock manager. Each manager has a
+separate player-access toggle, open by default; the GM can still visit a closed
+service. When no GM is connected, owners can buy or refine at open services
+using their own client. The active GM remains required for level-up rewards.
+GM managers include a **Visit as a character** button for testing the player view.
+
+The active GM can select a world character and use **Temple** to grant 1–3 points
+in one or two different stats for their next encounter. The blessing activates
+when that encounter starts and expires when it is deleted, including if the
+character was removed from the tracker. Replacing an existing blessing requires
+confirmation. Encounter start and cleanup require an active GM.
+
+Combat stat Temp and Bonus columns show the prepared totals from effects.
+Tonics, temple blessings, weapon refinements and supports apply and remove their
+bonuses automatically. Only the GM sees and can change the separate manual
+adjustment inputs; existing manual adjustments are retained and do not expire
+automatically. Custom or unsupported effects may still require GM adjudication.
 
 Shop and blacksmith stock have separate GM managers. Shop stock is shared and
 unlimited. Use the weapon-type, Items and All categories to browse it. Siege
@@ -115,8 +129,9 @@ weapons, must be set by the GM before sale. Printed example prices are preserved
 Might and range are derived from the base weapon and Attribute definitions where
 example tables disagree with those definitions.
 
-The GM chooses which Attributes a blacksmith offers, including explicit GM-only
-exceptions and their prices. Progression recommendations are shown as guidance,
+The GM chooses which Basic and Advanced Attributes a blacksmith offers and their
+prices. GM-only Attributes cannot be offered or purchased at a blacksmith.
+Progression recommendations are shown as guidance,
 not automatic customer-level locks. Players select an inventory weapon, then use
 the two selectors or drag compatible, offered Refines into the slots. Switching
 weapons discards pending selections. The total is **200g once per purchase plus
@@ -126,21 +141,28 @@ to the customer. Successful forging asks whether to refine another weapon.
 
 The separate Level-Up Refine window uses the public rules catalog, independent
 of blacksmith stock and pricing: **7** grants one Basic
-Attribute; **17** grants any normal Attribute on a weapon already carrying Basic,
-or a Basic Attribute otherwise; **27** grants any normal Attribute. Rewards fill
+Attribute in Slot 1, or Slot 2 if Slot 1 is occupied; **17** grants a Basic
+Attribute in either slot or an Advanced Attribute in Slot 2 when Slot 1 already
+holds a Basic; **27** grants any normal Attribute. Select or drop an eligible
+Attribute in either of the two reward slots. Rewards fill
 one empty slot, rather than replacing an existing Attribute. At level 27 only,
 a character owning fewer than two weapons may instead pay **500g** for a basic
-weapon with a free Basic Attribute. Each milestone is saved once by the GM;
+weapon with a free Basic Attribute in Slot 1. Each milestone is saved once by the GM;
 unclaimed rewards remain available after closing the modal or skipping levels.
+Only GMs can directly add or remove Attributes on weapon sheets; players use
+level-up rewards or the blacksmith.
 Legacy characters have no historical refinement receipts: the GM should review
 any manually granted rewards before allowing outstanding claims.
 
 All paths enforce two added Attributes, at most one Advanced (Slot 2), no
 duplicates including innate Attributes, compatible weapon groups, and permanent
 Cheap/Close/Sealed restrictions. Innate Attributes use no added slot. Purchases
-recheck ownership, current stock/prices, weapon state and funds on the active GM,
-serialize concurrent buyers, and persist Gold, inventory and grant receipts
-together. Failures are reported in private chat and notifications. Identical
+recheck ownership, current stock/prices, weapon state and funds, and persist Gold,
+inventory and receipts together. With an active GM, the GM validates and
+serializes transactions. Offline transactions run on the owner's client, so
+they cannot provide GM-authoritative enforcement or cross-client serialization;
+avoid simultaneous purchases by multiple owners of the same character. Failures
+are reported in notifications and, when routed through the GM, private chat. Identical
 weapons and consumables are separate inventory copies; re-dropping the same
 owned document just re-registers it. Skills still cannot be learned twice.
 

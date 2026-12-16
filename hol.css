@@ -1106,6 +1106,14 @@
   min-width: 0;
   text-align: center;
 }
+.heroes-of-lite.hol-sheet .stat-adjustment {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.3rem;
+  min-width: 0;
+}
+.heroes-of-lite.hol-sheet .stat-adjustment input { width: 4rem; }
 
 /* Non-combat */
 .heroes-of-lite.hol-sheet .unallocated {
@@ -3223,6 +3231,7 @@
 .commerce-slot label { display: flex; flex-direction: column; gap: 8px; font-weight: 600; }
 .commerce-slot select { width: 100%; }
 .commerce-slot small { opacity: .8; }
+.commerce-slot.drag-over { outline: 2px solid #75451c; }
 .commerce-footer { flex-wrap: wrap; border-top: 1px solid #b68b53; padding-top: 14px; }
 .commerce-footer p { flex: 1 1 100%; margin: 0; color: #973b22; }
 .commerce-footer button { flex: 1; min-width: 200px; }

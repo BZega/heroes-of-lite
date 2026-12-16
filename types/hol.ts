@@ -429,7 +429,7 @@ export interface RefineSlot {
 }
 
 export interface BuffFlagData {
-  kind: 'tonic' | 'refine' | 'support' | 'combatArt' | 'phaseSkill';
+  kind: 'tonic' | 'refine' | 'support' | 'combatArt' | 'phaseSkill' | 'temple';
   key: string;
   rank?: SupportRank;
   encounterId?: string;

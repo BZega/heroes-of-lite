@@ -239,8 +239,12 @@
                             <div class="stat-row {{#if this.overCap}}over-cap{{/if}}">
                                 <label>{{this.label}}</label>
                                 <span class="total">{{this.total}}</span>
-                                <input type="number" name="system.temp.{{this.key}}" value="{{this.temp}}" placeholder="0" />
-                                <input type="number" name="system.bonuses.{{this.key}}" value="{{this.bonus}}" placeholder="0" />
+                                <div class="stat-adjustment"><span title="Total temporary adjustment">{{this.temp}}</span>
+                                  {{#if ../isGM}}<input type="number" name="system.temp.{{this.key}}" value="{{this.manualTemp}}" aria-label="Manual {{this.label}} temporary adjustment" title="Manual GM adjustment">{{/if}}
+                                </div>
+                                <div class="stat-adjustment"><span title="Total bonus adjustment">{{this.bonus}}</span>
+                                  {{#if ../isGM}}<input type="number" name="system.bonuses.{{this.key}}" value="{{this.manualBonus}}" aria-label="Manual {{this.label}} bonus adjustment" title="Manual GM adjustment">{{/if}}
+                                </div>
                                 <div class="hol-stepper">
                                     <button type="button" class="hol-icon-button" data-action="adjustField" data-field="system.stats.{{this.key}}" data-delta="-1" data-min="{{this.min}}" data-max="{{this.max}}" title="Decrease {{this.label}}">&minus;</button>
                                     <input type="number" name="system.stats.{{this.key}}" value="{{this.base}}" min="{{this.min}}" max="{{this.max}}" title="Base {{this.min}}-{{this.max}} at this level" />
@@ -249,7 +253,7 @@
                             </div>
                             {{/each}}
                         </div>
-                        <p class="hol-hint">Level {{system.level}} caps: HP {{statCaps.hp}}, other stats {{statCaps.stat}}. Bonus and Temp values ignore caps.</p>
+                        <p class="hol-hint">Level {{system.level}} caps: HP {{statCaps.hp}}, other stats {{statCaps.stat}}. Bonus and Temp totals include automatic effects and ignore caps.{{#if isGM}} Inputs are separate manual GM adjustments.{{/if}}</p>
                         {{#if overspentCombatPoints}}<p class="hol-hint">Combat points overspent: {{overspentCombatPoints}}.</p>{{/if}}
                     </div>
 

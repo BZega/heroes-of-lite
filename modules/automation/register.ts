@@ -19,6 +19,7 @@ import { requestMovementReset } from '../combat/authority.ts';
 import { toggleMovementOverride } from '../combat/movement.ts';
 import CommerceApp from '../sheets/commerceApp.ts';
 import RefineRewardApp from '../sheets/refineRewardApp.ts';
+import { clearTempleBlessings, openTemple } from '../temple.ts';
 import { openStartingShop } from '../sheets/startingShop.ts';
 import { openSell } from '../inventoryTransactions.ts';
 import { createMapObject, promptMapObject } from '../mapObjects/objects.ts';
@@ -238,6 +239,7 @@ export function registerSceneControls() {
       ['Level-Up Refine', 'fas fa-gem', () => RefineRewardApp.open(character())],
       ['Redeem Gems', 'fas fa-sack-dollar', () => openSell(character())]
     ];
+    if (game.user.isGM) entries.splice(2, 0, ['Temple', 'fas fa-place-of-worship', () => openTemple(character())]);
     for (const [title, icon, open] of entries) {
       const button = document.createElement('button');
       button.type = 'button';
@@ -321,6 +323,7 @@ async function endOfMapCleanup(combat: Combat): Promise<void> {
     await clearPhaseSkillBuffs(actor, combat.id);
     if (actor.system.charge) await actor.update({ 'system.charge': 0 });
   }
+  await clearTempleBlessings(combat);
 }
 
 /** Run start-of-phase bookkeeping when the combat turn advances. */
@@ -354,6 +357,6 @@ export function registerTurnAutomation() {
 
   Hooks.on('deleteCombat', async combat => {
     if (!game.users.activeGM?.isSelf) return;
-    await endOfMapCleanup(combat);
+    await withTurnLock(() => endOfMapCleanup(combat));
   });
 }

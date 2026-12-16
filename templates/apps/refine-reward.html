@@ -10,9 +10,19 @@
   <label class="commerce-field">Weapon
     <select data-weapon aria-label="Weapon"><option value="">Choose a weapon...</option>{{#each weapons}}<option value="{{id}}" {{#if selected}}selected{{/if}}>{{name}}</option>{{/each}}</select>
   </label>
-  <label class="commerce-field">Attribute
-    <select data-reward-refine aria-label="Attribute"><option value="">Choose an Attribute...</option>{{#each options}}<option value="{{id}}" {{#if selected}}selected{{/if}}>{{name}}</option>{{/each}}</select>
-  </label>
+  <div class="commerce-slots">
+    {{#each slots}}
+    <div class="commerce-slot" data-reward-slot="{{index}}" {{#unless disabled}}data-reward-drop{{/unless}}>
+      <label>{{label}}
+        <select data-reward-refine="{{index}}" aria-label="{{label}}" {{#if disabled}}disabled{{/if}}>
+          {{#if existing}}<option value="{{existing.id}}" selected>{{existing.name}} (existing)</option>
+          {{else}}<option value="">Choose an Attribute...</option>{{#each options}}<option value="{{id}}" {{#if selected}}selected{{/if}}>{{name}}</option>{{/each}}{{/if}}
+        </select>
+      </label>
+      <small>{{#if existing}}Existing Attribute; cannot be replaced by this reward.{{else}}{{#if disabled}}No eligible Attributes for this slot.{{else}}Choose or drop an Attribute here.{{/if}}{{/if}}</small>
+    </div>
+    {{/each}}
+  </div>
   {{#if description}}<div class="commerce-slot">{{description}}</div>{{/if}}
   {{#if preview}}<div class="commerce-preview">{{preview.might}} Might <span>Range {{preview.range.min}}-{{preview.range.max}}</span></div>{{/if}}
   <footer class="commerce-footer">

@@ -84,14 +84,13 @@ export const WINDOWS = [
   })),
   ...[
     { slug: 'shop', context: commerceContext },
-    { slug: 'shop-stock', context: { ...commerceContext, title: 'Shop Stock (GM)', shop: false, stock: true, editing: true, chooseActor: false,
+    { slug: 'shop-stock', context: { ...commerceContext, title: 'Shop Stock (GM)', shop: false, stock: true, editing: true, serviceOpen: true, chooseActor: false,
       offers: commerceContext.offers.map((offer, index) => ({ ...offer, enabled: index < 2 })) } },
     { slug: 'blacksmith', context: forgeContext },
     { slug: 'blacksmith-stock', context: { ...commerceContext, title: 'Blacksmith Stock (GM)', shop: false, forgeStock: true,
-      editing: true, chooseActor: false, refines: [
+      editing: true, serviceOpen: true, chooseActor: false, refines: [
         { id: 'steel', name: 'Steel', system: { category: 'basic' }, price: 200, enabled: true, description: "Adds +3 to the Weapon's Might." },
-        { id: 'silver', name: 'Silver', system: { category: 'advanced' }, price: 600, enabled: true, description: "Adds +4 to the Weapon's Might." },
-        { id: 'cheap', name: 'Cheap', system: { category: 'gmOnly' }, price: -200, enabled: false, description: 'Subtracts 2 Might. Cannot be removed or changed.' }
+        { id: 'silver', name: 'Silver', system: { category: 'advanced' }, price: 600, enabled: true, description: "Adds +4 to the Weapon's Might." }
       ] } },
     { slug: 'weapon-designer', context: { ...forgeContext, title: 'Design Shop Weapon', customize: true,
       customName: 'Custom Knight Commander Blade', customPrice: 1500, price: 1500, chooseActor: false } }
@@ -100,7 +99,10 @@ export const WINDOWS = [
   { slug: 'refine-reward', title: 'Level-Up Refinement', template: 'refine-reward.html', dir: 'apps',
     classes: 'refine-reward-app', width: 650, height: 600, context: {
       actorName: 'Seris Aldwin', gold: 1500, milestones: [{ level: 7, selected: true }, { level: 17 }],
-      weapons: forgeContext.weapons, options: [{ id: 'steel', name: 'Steel (basic)', selected: true }],
+      weapons: forgeContext.weapons, slots: [
+        { index: 0, label: 'Slot 1 - Basic', options: [{ id: 'steel', name: 'Steel (basic)', selected: true }] },
+        { index: 1, label: 'Slot 2 - Basic / Advanced', disabled: true, options: [] }
+      ],
       description: 'Adds +3 to the weapon’s Might.', preview: { might: 9, range: { min: 1, max: 1 } },
       price: 0, canClaim: true
     } },
@@ -113,6 +115,13 @@ export const WINDOWS = [
     context: actorContext,
     width: 1100,
     height: 760
+  },
+  {
+    slug: 'actor-gm', title: 'HoL Character Sheet (GM)', icon: 'user',
+    template: 'character-sheet.html', classes: 'actor-sheet character-sheet',
+    context: { ...actorContext, isGM: true, combatStatRows: actorContext.combatStatRows.map(row =>
+      ({ ...row, manualTemp: 0, manualBonus: 0 })) },
+    width: 1100, height: 920
   },
   {
     slug: 'actor-battle',
@@ -424,7 +433,7 @@ export async function renderPreviews() {
       context.sheetActions = Handlebars.compile(actions)({ ...actionMenuContext, embedded: true,
         showMovement: true, showSkills: true, showAttack: true, showItems: true });
       context.canLearnSkills = true;
-      context.isGM = win.slug === 'actor-normal';
+      context.isGM = Boolean(win.context.isGM);
       context.divineDiceEnabled = true;
     }
     if (win.template === 'action-menu.html') Object.assign(context, {

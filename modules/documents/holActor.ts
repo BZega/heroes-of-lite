@@ -103,9 +103,17 @@ export default class HeroesOfLiteActor extends Actor {
       const read = (path: string): unknown => Object.hasOwn(changes, path) ? changes[path]
         : path.split('.').reduce<unknown>((object, key) =>
           object && typeof object === 'object' ? (object as Record<string, unknown>)[key] : undefined, changes);
+      if (!user.isGM && (read('system') === null || ['temp', 'bonuses'].some(key => read(`system.${key}`) !== undefined
+        || read(`system.-=${key}`) !== undefined
+        || Object.keys(changes).some(path => path.startsWith(`system.${key}.`))))) {
+        ui.notifications.error('Only the GM may manually change temporary or bonus stats.');
+        return false;
+      }
       const permissions = read(`flags.${SYSTEM_ID}.creationPermissions`);
+      const offlineCommerce = options.holOfflineCommerce === true && !user.isGM
+        && user.id === game.user.id && !game.users.activeGM;
       if (!user.isGM && (read('flags') === null || read(`flags.${SYSTEM_ID}`) === null
-        || read(`flags.-=${SYSTEM_ID}`) !== undefined || ['refineRewards', 'commerceReceipts', 'boss', 'divisionCopy', 'divisionGroup', 'divisionPending', 'deferredKO', 'huntersGrasp'].some(key =>
+        || read(`flags.-=${SYSTEM_ID}`) !== undefined || ['refineRewards', ...(!offlineCommerce ? ['commerceReceipts'] : []), 'boss', 'divisionCopy', 'divisionGroup', 'divisionPending', 'deferredKO', 'huntersGrasp'].some(key =>
           read(`flags.${SYSTEM_ID}.${key}`) !== undefined || read(`flags.${SYSTEM_ID}.-=${key}`) !== undefined
           || Object.keys(changes).some(path => path.startsWith(`flags.${SYSTEM_ID}.${key}.`))))) {
         ui.notifications.error('Only the GM may change protected system state.');

@@ -155,6 +155,7 @@ export default class HolActorSheet extends foundry.applications.api.HandlebarsAp
         const combatStats: Partial<StatBlock> = system.stats || {};
         const bonusStats: Partial<StatBlock>  = system.bonuses  || {};
         const tempStats: Partial<StatBlock>   = system.temp   || {};
+        const manual = actor.toObject().system;
 
         context['profile']                 = profile;
         context['currentHP']               = profile.currentHP;
@@ -202,6 +203,8 @@ export default class HolActorSheet extends foundry.applications.api.HandlebarsAp
             base:    Number(combatStats[key] ?? STAT_FLOOR[key]) || 0,
             temp:    Number(tempStats[key] ?? 0) || 0,
             bonus:   Number(bonusStats[key] ?? 0) || 0,
+            manualTemp: Number(manual.temp?.[key] ?? 0) || 0,
+            manualBonus: Number(manual.bonuses?.[key] ?? 0) || 0,
             min:     STAT_FLOOR[key],
             max:     key === 'hp' ? profile.caps.hp : profile.caps.stat,
             overCap: overCapStats.includes(key)

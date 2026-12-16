@@ -3,7 +3,7 @@ import { escapeHTML } from '../creation.ts';
 import { getDragEventData } from '../helpers.ts';
 import { commerceItem, refineWeapon, resolveRefine, type CommerceItem } from '../refinement.ts';
 import {
-  commerceCatalog, commerceSettings, defaultShopOffers, forgeQuote, hasAssignedBarter,
+  commerceCatalog, commerceOpen, commerceSettings, defaultShopOffers, forgeQuote, hasAssignedBarter,
   playerCommerceCatalog, refineDefinitions, requestCommerce, saveCommerce, weaponState,
   barterPrice, type CommerceRequest, type CommerceSettings, type ShopOffer
 } from '../commerce.ts';
@@ -36,7 +36,7 @@ export default class CommerceApp extends foundry.applications.api.HandlebarsAppl
     window: { title: 'Shops and Services', icon: 'fas fa-store', resizable: true },
     position: { width: 820, height: 720 },
     actions: { category: this._onCategory, buy: this._onBuy, edit: this._onEdit, forge: this._onForge,
-      visit: this._onVisit, cancel: this._onCancel }
+      visit: this._onVisit, cancel: this._onCancel, toggleAccess: this._onToggleAccess }
   };
   static override PARTS = { body: { template: appTemplate('commerce.html') } };
 
@@ -50,6 +50,7 @@ export default class CommerceApp extends foundry.applications.api.HandlebarsAppl
 
   static async open(service: 'shop' | 'blacksmith', actor?: Actor, visit = false): Promise<CommerceApp> {
     const manager = game.user.isGM && !visit;
+    if (!game.user.isGM && !commerceOpen(commerceSettings(), service)) throw new Error(`The ${service} is closed to players.`);
     actor ??= canvas?.tokens?.controlled?.length === 1 ? canvas.tokens.controlled[0]?.actor ?? undefined : game.user.character ?? undefined;
     if (actor?.type !== 'unit' && manager) actor = undefined;
     if (actor?.type !== 'unit' && visit) actor = undefined;
@@ -87,8 +88,10 @@ export default class CommerceApp extends foundry.applications.api.HandlebarsAppl
   }
 
   quote(settings = commerceSettings()) {
-    const weapon = this.currentWeapon();
-    if (!weapon) throw new Error('Choose a weapon first.');
+    const current = this.currentWeapon();
+    if (!current) throw new Error('Choose a weapon first.');
+    const owned = this.actor?.items.get(this.weaponId);
+    const weapon = owned && current === owned ? commerceItem(owned) : current;
     if (this.mode === 'customize') {
       const plan = refineWeapon(weapon, this.draft, this.catalog, { preservePermanent: false });
       return { ...plan, price: this.customPrice ?? plan.system.costG };
@@ -101,6 +104,8 @@ export default class CommerceApp extends foundry.applications.api.HandlebarsAppl
     this.displayedSettings = foundry.utils.deepClone(settings);
     const stock = this.mode === 'stock', forgeStock = this.mode === 'forge-stock';
     const editing = stock || forgeStock;
+    const serviceOpen = commerceOpen(settings, stock || this.mode === 'shop' ? 'shop' : 'blacksmith');
+    const accessBlocked = !game.user.isGM && !serviceOpen;
     const forge = ['forge', 'customize'].includes(this.mode);
     const selected = canvas?.tokens?.controlled;
     const siege = editing && game.user.isGM && selected?.length === 1
@@ -113,10 +118,11 @@ export default class CommerceApp extends foundry.applications.api.HandlebarsAppl
     if (forge) {
       try { const quote = this.quote(settings); price = quote.price; preview = quote.system; }
       catch (error) { reason = errorText(error); }
+      if (accessBlocked) reason = 'The blacksmith is closed to players.';
       if (!reason && (!Number.isSafeInteger(price) || Number(price) < 0)) reason = 'Set a valid price before saving this listing.';
       if (!reason && this.mode !== 'customize' && this.actor!.system.money < Number(price)) reason = 'Not enough Gold.';
     }
-    const available = forgeStock ? this.catalog.filter(item => item.type === 'refine') : [];
+    const available = forgeStock ? this.catalog.filter(item => item.type === 'refine' && item.system.category !== 'gmOnly') : [];
     const refines = available.filter(item => this.tab === 'all' || !item.system.appliesToWeaponGroups?.length || item.system.appliesToWeaponGroups.includes(this.tab))
       .map(item => {
         const offer = settings.refines.find(offer => offer.item.id === item.id);
@@ -127,12 +133,13 @@ export default class CommerceApp extends foundry.applications.api.HandlebarsAppl
       (siege || offer.item.system.weaponGroup !== 'siege') &&
       (this.tab === 'all' || (this.tab === 'items' ? offer.item.type === 'consumable' : offer.item.system.weaponGroup === this.tab)))
       .map(offer => ({ ...offer, validPrice: Number.isSafeInteger(offer.price) && Number(offer.price) >= 0,
-        facts: this.facts(offer.item), canBuy: !this.busy }));
+        facts: this.facts(offer.item), canBuy: !this.busy && !accessBlocked }));
     const weapon = this.currentWeapon();
     const ownedWeapon = this.actor?.items.get(this.weaponId);
     this.displayedWeaponState = ownedWeapon ? weaponState(ownedWeapon) : undefined;
     const candidates = this.mode === 'customize' ? this.catalog.filter(item => item.type === 'refine')
-      : settings.refines.map(offer => this.catalog.find(item => item.id === offer.item.id) ?? offer.item);
+      : settings.refines.map(offer => this.catalog.find(item => item.id === offer.item.id) ?? offer.item)
+        .filter(item => item.system.category !== 'gmOnly');
     const original = [0, 1].map(index => {
       const id = weapon?.system.refines?.[index]?.id;
       return id ? resolveRefine(id, this.catalog) : null;
@@ -143,7 +150,8 @@ export default class CommerceApp extends foundry.applications.api.HandlebarsAppl
       locked: this.mode !== 'customize' && !!original[index]
         && original[index]?.system.tags?.includes('refine:permanent'),
       options: [{ id: '', name: 'Empty', selected: !this.draft[index], description: '' },
-        ...candidates.filter(item => item.id !== this.draft[1 - index] && (!item.system.appliesToWeaponGroups?.length
+        ...candidates.filter(item => (this.mode === 'customize' || item.system.category !== 'gmOnly' || item.id === original[index]?.id)
+          && item.id !== this.draft[1 - index] && (!item.system.appliesToWeaponGroups?.length
           || item.system.appliesToWeaponGroups.includes(weapon?.system.weaponGroup))).filter(item => {
           if (item.id === this.draft[index] || item.id === original[index]?.id) return true;
           const previous = this.draft;
@@ -151,6 +159,7 @@ export default class CommerceApp extends foundry.applications.api.HandlebarsAppl
           try { this.quote(settings); return true; } catch { return false; }
           finally { this.draft = previous; }
         }).map(item => ({ id: item.id, name: `${item.name} (${item.system.category})`, selected: item.id === this.draft[index],
+          disabled: this.mode !== 'customize' && item.system.category === 'gmOnly',
           description: String(item.system.description ?? '').replace(/<[^>]*>/g, '') })),
         ...(this.draft[index] && !candidates.some(item => item.id === this.draft[index])
           ? [{ id: this.draft[index], name: resolveRefine(this.draft[index]!, this.catalog).name, selected: true, description: '' }] : [])]
@@ -162,7 +171,7 @@ export default class CommerceApp extends foundry.applications.api.HandlebarsAppl
     return {
       title: { shop: 'Shop', stock: 'Shop Stock (GM)', forge: 'Blacksmith', 'forge-stock': 'Blacksmith Stock (GM)',
         customize: 'Design Shop Weapon' }[this.mode],
-      stock, forgeStock, editing, forge, customize: this.mode === 'customize',
+      stock, forgeStock, editing, forge, customize: this.mode === 'customize', serviceOpen, accessBlocked,
       shop: this.mode === 'shop', actors: actors.map(actor => ({ id: actor.uuid, name: actor.name, selected: actor.uuid === this.actor?.uuid })),
       chooseActor: !editing && this.mode !== 'customize',
       gold: this.actor?.system.money ?? 0, tabs: [...groups, ...(!forgeStock ? [['items', 'Items']] : []), ['all', 'All']]
@@ -213,6 +222,9 @@ export default class CommerceApp extends foundry.applications.api.HandlebarsAppl
       const enabled = row.querySelector<HTMLInputElement>('[data-forge-enabled]')!.checked;
       const raw = row.querySelector<HTMLInputElement>('[data-forge-price]')!.value;
       const item = this.catalog.find(item => item.id === row.dataset.refineOffer)!;
+      if (!item || item.type !== 'refine' || item.system.category === 'gmOnly') {
+        throw new Error('GM-only Attributes are not available at the blacksmith.');
+      }
       if (enabled && (raw === '' || !Number.isSafeInteger(Number(raw)))) throw new Error('Set an Attribute price before enabling it.');
       await saveCommerce(settings => {
         settings.refines = settings.refines.filter(offer => offer.item.id !== item.id);
@@ -282,6 +294,17 @@ export default class CommerceApp extends foundry.applications.api.HandlebarsAppl
     this.tab = element.dataset.category!; void this.render().catch(report);
   }
   static async _onCancel(this: CommerceApp): Promise<void> { await this.close(); }
+  static async _onToggleAccess(this: CommerceApp): Promise<void> {
+    await this.run(async () => {
+      if (!['stock', 'forge-stock'].includes(this.mode)) throw new Error('Open the GM stock manager to change player access.');
+      const service = this.mode === 'stock' ? 'shop' : 'blacksmith';
+      await saveCommerce(settings => {
+        const open = !commerceOpen(settings, service);
+        if (service === 'shop') settings.shopOpen = open;
+        else settings.blacksmithOpen = open;
+      });
+    });
+  }
   static async _onVisit(this: CommerceApp): Promise<void> {
     try { await CommerceApp.open(this.mode === 'stock' ? 'shop' : 'blacksmith', this.actor, true); } catch (error) { report(error); }
   }
