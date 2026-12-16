@@ -3234,12 +3234,26 @@ tests['Character creation is offered only for owned, uncreated empty characters'
 
     let created;
     let preCreate;
-    globalThis.Hooks = { on: (name, handler) => {
-      if (name === 'createActor') created = handler;
-      if (name === 'preCreateActor') preCreate = handler;
-    } };
+    const listeners = new Map();
+    let nextHook = 0;
+    globalThis.Hooks = {
+      on: (name, handler) => {
+        if (name === 'createActor') created = handler;
+        if (name === 'preCreateActor') preCreate = handler;
+        const id = ++nextHook;
+        listeners.set(id, { name, handler });
+        return id;
+      },
+      off: (_name, id) => { listeners.delete(id); }
+    };
+    let closes = 0;
+    const renderSheet = () => {
+      for (const { name, handler } of [...listeners.values()]) {
+        if (name === 'renderApplicationV2') handler({ document: actor, close() { closes++; } });
+      }
+    };
     let opened = 0;
-    foundry.applications.api.DialogV2 = { wait: async () => { opened++; return null; } };
+    foundry.applications.api.DialogV2 = { wait: async () => { opened++; renderSheet(); return null; } };
     registerCreationAutoOpen();
     const options = { renderSheet: true };
     preCreate(actor, { type: 'unit', system: {} }, options, game.user.id);
@@ -3261,6 +3275,9 @@ tests['Character creation is offered only for owned, uncreated empty characters'
       await settle();
     }
     assert.equal(opened, 2, 'the wizard opens for the player or GM who creates a new unit');
+    assert.equal(closes, 2, 'a sheet Foundry opens during the wizard is closed again');
+    renderSheet();
+    assert.equal(closes, 2, 'sheets open normally once the wizard has ended');
     assert.deepEqual([deletions, sheetRenders], [2, 0], 'closing the wizard early discards the unfinished unit');
     created(actor, {}, game.user.id);
     await settle();

@@ -508,8 +508,16 @@ export function registerCreationAutoOpen(): void {
   });
   Hooks.on('createActor', (actor: Actor & { pack?: string | null }, _options: unknown, userId: string) => {
     if (userId !== game.user.id || actor.type !== 'unit' || actor.pack || !canStartCreation(actor)) return;
+    // Foundry may still open the new sheet; keep it closed while the wizard is in progress.
+    const closeSheet = (app: { document?: { uuid?: string }; close?: () => unknown }): void => {
+      if (app?.document?.uuid === actor.uuid) void app.close?.();
+    };
+    const hooks = ['renderApplicationV2', 'renderActorSheet'].map(name => [name, Hooks.on(name, closeSheet)] as const);
+    const release = (): void => { for (const [name, id] of hooks) Hooks.off(name, id); };
+    if (actor.sheet?.rendered) void (actor.sheet as { close?: () => unknown }).close?.();
     const showSheet = (): void => { if (!actor.sheet?.rendered) void actor.sheet?.render(true); };
     void openCreation(actor).then(async outcome => {
+      release();
       // A unit abandoned mid-wizard would otherwise linger as an unfinished character.
       if (outcome === 'cancelled') {
         if (game.actors.get(actor.id) && !actor.flags?.[SYSTEM_ID]?.['creationComplete']) {
@@ -520,6 +528,7 @@ export function registerCreationAutoOpen(): void {
       }
       showSheet();
     }).catch(error => {
+      release();
       console.error('HoL | Character creation failed:', error);
       ui.notifications.error(error instanceof Error ? error.message : 'Character creation failed.');
       showSheet();
