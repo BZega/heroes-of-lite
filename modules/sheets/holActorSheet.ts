@@ -15,7 +15,7 @@ import { rescueState } from '../combat/rescueState.ts';
 import type { StatBlock, StatKey, StatusKey, SupportRank } from '../../types/hol.ts';
 import HolActionMenu from '../combat/actionMenu.ts';
 import { SYSTEM_ID, appTemplate } from '../constants.ts';
-import { creationPermissions, escapeHTML, openCreation } from '../creation.ts';
+import { canStartCreation, creationPermissions, openCreation } from '../creation.ts';
 import SkillPicker from './skillPicker.ts';
 import { manageDivineDice } from '../optionalRules.ts';
 import { openStartingShop } from './startingShop.ts';
@@ -63,7 +63,6 @@ export default class HolActorSheet extends foundry.applications.api.HandlebarsAp
             setActiveSupport: this._onSetActiveSupport,
             createCharacter: this._onCreateCharacter,
             learnSkills: this._onLearnSkills,
-            optionalRules: this._onOptionalRules,
             personalSkill: this._onPersonalSkill,
             startingShop: this._onStartingShop,
             shop: this._onShop,
@@ -120,8 +119,13 @@ export default class HolActorSheet extends foundry.applications.api.HandlebarsAp
         context['type'] = actor.type;
         context['isGM'] = game.user.isGM;
         context['creationComplete'] = !!actor.flags?.[SYSTEM_ID]?.['creationComplete'];
+        context['canStartCreation'] = canStartCreation(actor);
         context['canLearnSkills'] = actor.isOwner && !!actor.system.weaponProficiency && !!actor.system.movementType && !!actor.system.size;
-        context['canPersonalSkill'] = actor.isOwner && (game.user.isGM || creationPermissions(actor).personal);
+        const assignedSkills = (actor.system.skills ?? []).map((id: string | null) => id ? actor.items.get(id) : null);
+        const personalSlot = personalSkillSlot(assignedSkills);
+        context['canPersonalSkill'] = actor.isOwner && (game.user.isGM || creationPermissions(actor).personal)
+            && !assignedSkills[personalSlot]
+            && !skillSlotError({ system: { typeGroup: 'personal' } }, personalSlot, assignedSkills, actor.system.level);
         context['canStartingShop'] = actor.isOwner && (creationPermissions(actor).purchases || creationPermissions(actor).weapons);
         context['divineDiceEnabled'] = !!game.settings.get(SYSTEM_ID, 'divineDice');
         const actionToken = actor.isOwner ? this._transformationToken() : null;
@@ -703,40 +707,6 @@ export default class HolActorSheet extends foundry.applications.api.HandlebarsAp
             flags: { [SYSTEM_ID]: { personal: true } }
         }]);
         if (item) await this._addSkillToActor(item, slot);
-    }
-
-    static async _onOptionalRules(this: HolActorSheet): Promise<void> {
-        if (!game.user.isGM) { ui.notifications.error('Only the GM may edit optional rules.'); return; }
-        const actor = this.document as Actor;
-        const permissions = creationPermissions(actor);
-        const choices = {
-            personal: 'Allow GM-approved personal skill (replaces the free-choice starting skill)',
-            higherLevel: 'Allow higher-level creation at the current sheet level',
-            purchases: 'Allow additional starting consumable purchases',
-            weapons: 'Allow additional starting weapons (joining mid-campaign)'
-        };
-        const worldChoices = {
-            divineDice: 'Divine Dice (party-wide shared 1, 10 and 20)',
-            classicMode: 'Classic Mode (party-wide KO deadline and removal)',
-            classicMapOnly: 'Classic variant: remove only for the current map'
-        };
-        const result = await foundry.applications.api.DialogV2.prompt({
-            window: { title: 'Optional Rules - GM Only' },
-            content: Object.entries(choices).map(([key, label]) => `<label><input type="checkbox" name="${key}" ${permissions[key as keyof typeof permissions] ? 'checked' : ''}> ${escapeHTML(label)}</label>`).join('')
-                + '<h3>Party-wide Optional Rules</h3><p>These affect the whole world, not just this character.</p>'
-                + Object.entries(worldChoices).map(([key, label]) => `<label><input type="checkbox" name="${key}" ${game.settings.get(SYSTEM_ID, key) ? 'checked' : ''}> ${escapeHTML(label)}</label>`).join(''),
-            ok: { label: 'Save Permissions', callback: (_event: Event, button: HTMLButtonElement) =>
-                Object.fromEntries([...Object.keys(choices), ...Object.keys(worldChoices)].map(key => [key, new FormData(button.form!).has(key)])) }
-        });
-        if (result && typeof result === 'object') {
-            const values = result as Record<string, boolean>;
-            await actor.setFlag(SYSTEM_ID, 'creationPermissions', {
-                ...Object.fromEntries(Object.keys(choices).map(key => [key, !!values[key]])),
-                startingLevel: values.higherLevel ? actor.system.level : 1
-            });
-            for (const key of Object.keys(worldChoices)) await game.settings.set(SYSTEM_ID, key, !!values[key]);
-            await this.render();
-        }
     }
 
     static async _onStartingShop(this: HolActorSheet): Promise<void> {

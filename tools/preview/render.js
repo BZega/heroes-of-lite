@@ -28,7 +28,8 @@ Handlebars.registerHelper('add', (a, b) => Number(a ?? 0) + Number(b ?? 0));
 const commerceContext = {
   title: 'Shop', shop: true, chooseActor: true, gold: 1500, showTabs: true,
   actors: [{ id: 'hero', name: 'Seris Aldwin', selected: true }],
-  tabs: [...Object.entries(WEAPON_GROUP_LABELS), ['items', 'Items']].map(([id, name]) => ({ id, name, selected: id === 'sword' })),
+  tabs: [...Object.entries(WEAPON_GROUP_LABELS).filter(([id]) => id !== 'siege'), ['items', 'Items'], ['all', 'All']]
+    .map(([id, name]) => ({ id, name, selected: id === 'sword' })),
   offers: [
     { id: 'iron', item: { name: 'Iron Sword', type: 'weapon' }, enabled: true, price: 500, validPrice: true, canBuy: true,
       facts: '6 Might | Range 1-1 | No added Attributes' },
@@ -64,6 +65,12 @@ Handlebars.registerHelper('selectOptions', (choices, options) => {
 
 /** Every window the system can open, with the classes Foundry applies to each. */
 export const WINDOWS = [
+  {
+    slug: 'character-permissions', title: 'Character Permissions', template: 'creation-permissions.html',
+    dir: 'apps', classes: 'creation-permissions-app', width: 520, height: 480,
+    context: { hasActor: true, actors: [{ id: 'hero', name: 'Seris Aldwin', selected: true }],
+      permissions: { personal: true, higherLevel: true }, startingLevel: 7 }
+  },
   ...['wall', 'chest', 'siege', 'terrain'].map(kind => ({
     slug: `map-object-${kind}`, title: `Map Object - ${kind}`,
     template: 'map-object-sheet.html', classes: 'map-object-sheet', width: 540, height: 620,

@@ -1,0 +1,15 @@
+<div class="creation-permissions-body">
+  <h2>Character Permissions</h2>
+  <p>These permissions apply only to the selected character. World-wide optional rules are in HoL settings.</p>
+  {{#if hasActor}}
+  <label>Character
+    <select data-permissions-actor>{{#each actors}}<option value="{{id}}" {{#if selected}}selected{{/if}}>{{name}}</option>{{/each}}</select>
+  </label>
+  <label><input type="checkbox" name="personal" {{#if permissions.personal}}checked{{/if}}> Allow GM-approved personal skill</label>
+  <label><input type="checkbox" name="higherLevel" {{#if permissions.higherLevel}}checked{{/if}}> Allow higher-level creation</label>
+  <label>Authorized starting level <input type="number" name="startingLevel" min="1" step="1" value="{{startingLevel}}"></label>
+  <label><input type="checkbox" name="purchases" {{#if permissions.purchases}}checked{{/if}}> Allow additional starting consumable purchases</label>
+  <label><input type="checkbox" name="weapons" {{#if permissions.weapons}}checked{{/if}}> Allow additional starting weapons</label>
+  <button type="button" data-action="save">Save Permissions</button>
+  {{else}}<p>No characters are available.</p>{{/if}}
+</div>

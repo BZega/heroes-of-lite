@@ -2618,28 +2618,10 @@
 
 /* Character and asset sheets */
 .heroes-of-lite.hol-sheet:is(.actor-sheet, .item-sheet, .map-object-sheet) {
-  --hol-navy: #213c4b;
-  --hol-navy-dark: #142a36;
-  --hol-crimson: #a23f40;
-  --hol-gold: #9c743d;
-  --hol-gold-soft: #d8b77c;
-  --hol-parchment: #f5f6f3;
-  --hol-parchment-dark: #e9eeeb;
-  --hol-surface: #fff;
-  --hol-brown: #315a62;
-  --hol-brown-dark: #213c4b;
-  --hol-tan: #e6f0ec;
-  --hol-ink: #253841;
-  --hol-ink-soft: #526870;
-  --hol-muted: #71858a;
-  --hol-border: #d5e0dc;
-  --hol-danger: #a23f40;
-  --hol-success: #39836f;
-  --hol-radius: 12px;
-  --hol-radius-sm: 7px;
-  --hol-gap: 0.8rem;
-  --hol-shadow: 0 3px 14px rgba(32, 59, 65, 0.06);
-  --hol-header: linear-gradient(120deg, #172f3d, #315c60);
+  --hol-radius: 8px;
+  --hol-radius-sm: 5px;
+  --hol-gap: 0.6rem;
+  --hol-shadow: 0 2px 6px rgba(74, 34, 8, 0.12);
 }
 
 .heroes-of-lite.hol-sheet:is(.actor-sheet, .item-sheet, .map-object-sheet) .hol-sheet-inner {
@@ -2649,8 +2631,8 @@
 
 .heroes-of-lite.hol-sheet:is(.actor-sheet, .item-sheet) .sheet-header,
 .heroes-of-lite.hol-sheet.actor-sheet.battle-active .sheet-header {
-  gap: 1.15rem;
-  padding: 1.1rem 1.35rem;
+  gap: 0.8rem;
+  padding: 0.7rem 1rem;
   border: 0;
   background: var(--hol-header);
   box-shadow: none;
@@ -2668,7 +2650,7 @@
 }
 
 .heroes-of-lite.hol-sheet:is(.actor-sheet, .item-sheet) .sheet-eyebrow {
-  color: #b7d4cb;
+  color: var(--hol-tan);
   font-size: 0.65rem;
   font-weight: 700;
   letter-spacing: 0.14em;
@@ -2700,7 +2682,7 @@
 }
 
 .heroes-of-lite.hol-sheet:is(.actor-sheet, .item-sheet) .inline-field label {
-  color: #c8dcd7;
+  color: var(--hol-tan);
   font-size: 0.65rem;
 }
 
@@ -2708,7 +2690,7 @@
 .heroes-of-lite.hol-sheet:is(.actor-sheet, .item-sheet) .inline-field select {
   min-height: 30px;
   border-color: rgba(255, 255, 255, 0.2);
-  background-color: rgba(255, 255, 255, 0.94);
+  background-color: var(--hol-surface);
 }
 
 .heroes-of-lite.hol-sheet:is(.actor-sheet, .item-sheet) .sheet-tabs {
@@ -2718,7 +2700,7 @@
   gap: 0.25rem;
   border: 0;
   border-bottom: 1px solid var(--hol-border);
-  background: #f5f8f6;
+  background: var(--hol-parchment-dark);
 }
 
 .heroes-of-lite.hol-sheet:is(.actor-sheet, .item-sheet) .sheet-tabs .item {
@@ -2733,7 +2715,7 @@
 }
 
 .heroes-of-lite.hol-sheet:is(.actor-sheet, .item-sheet) .sheet-tabs .item:hover {
-  background: #e5eeea;
+  background: var(--hol-gold-soft);
   color: var(--hol-navy);
 }
 
@@ -2744,7 +2726,7 @@
 }
 
 .heroes-of-lite.hol-sheet:is(.actor-sheet, .item-sheet) .tab.active {
-  padding: 1.25rem 1.4rem;
+  padding: 0.85rem 1rem;
 }
 
 .heroes-of-lite.hol-sheet:is(.actor-sheet, .item-sheet) h3,
@@ -2770,7 +2752,7 @@
 .heroes-of-lite.hol-sheet:is(.actor-sheet, .item-sheet) select {
   border-color: var(--hol-border);
   border-radius: 7px;
-  background-color: #f9fbfa;
+  background-color: var(--hol-surface);
   color: var(--hol-ink);
   font-weight: 500;
 }
@@ -2786,9 +2768,9 @@
 .heroes-of-lite.hol-sheet:is(.actor-sheet, .item-sheet) textarea:focus,
 .heroes-of-lite.hol-sheet:is(.actor-sheet, .item-sheet) select:focus,
 .heroes-of-lite.hol-sheet:is(.actor-sheet, .item-sheet) :focus-visible {
-  outline: 2px solid #5b998b;
+  outline: 2px solid var(--hol-gold);
   outline-offset: 1px;
-  border-color: #5b998b;
+  border-color: var(--hol-gold);
   box-shadow: none;
 }
 
@@ -2813,7 +2795,7 @@
 .heroes-of-lite.hol-sheet:is(.actor-sheet, .item-sheet) .stat-bonus-grid .stat-row,
 .heroes-of-lite.hol-sheet:is(.actor-sheet, .item-sheet) .charge-counter {
   border-color: var(--hol-border);
-  background: #fff;
+  background: var(--hol-surface);
 }
 
 .heroes-of-lite.hol-sheet:is(.actor-sheet, .item-sheet) .hol-slot {
@@ -2822,8 +2804,8 @@
 
 .heroes-of-lite.hol-sheet:is(.actor-sheet, .item-sheet) .hol-slot.is-equipped,
 .heroes-of-lite.hol-sheet:is(.actor-sheet, .item-sheet) .support-entry.is-active-support {
-  border-color: #72a898;
-  background: #edf7f2;
+  border-color: var(--hol-gold);
+  background: var(--hol-parchment-dark);
 }
 
 .heroes-of-lite.hol-sheet:is(.actor-sheet, .item-sheet) .skill-slot:is(.over-cap, .has-issue),
@@ -2835,21 +2817,21 @@
 .heroes-of-lite.hol-sheet:is(.actor-sheet, .item-sheet) .hol-tag,
 .heroes-of-lite.hol-sheet:is(.actor-sheet, .item-sheet) .hol-badge {
   border-radius: 999px;
-  background: #e3f0e9;
-  color: #285d50;
+  background: var(--hol-brown);
+  color: var(--hol-tan);
 }
 
 .heroes-of-lite.hol-sheet:is(.actor-sheet, .item-sheet) .hol-button,
 .heroes-of-lite.hol-sheet:is(.actor-sheet, .item-sheet) .hol-icon-button {
   border-color: var(--hol-border);
-  background: #fff;
+  background: var(--hol-surface);
   color: var(--hol-navy);
 }
 
 .heroes-of-lite.hol-sheet:is(.actor-sheet, .item-sheet) .hol-button:hover,
 .heroes-of-lite.hol-sheet:is(.actor-sheet, .item-sheet) .hol-icon-button:hover {
-  border-color: #7ca99c;
-  background: #e3f0e9;
+  border-color: var(--hol-gold);
+  background: var(--hol-parchment-dark);
 }
 
 .heroes-of-lite.hol-sheet.actor-sheet .battle-toggle {
@@ -2863,18 +2845,18 @@
 }
 
 .heroes-of-lite.hol-sheet.actor-sheet .main-layout {
-  grid-template-columns: minmax(230px, 280px) minmax(0, 1fr);
+  grid-template-columns: minmax(210px, 240px) minmax(0, 1fr);
 }
 
 .heroes-of-lite.hol-sheet.actor-sheet .left-column {
-  padding: 1rem;
+  padding: 0.7rem;
   border-right: 1px solid var(--hol-border);
-  background: #f1f5f2;
+  background: var(--hol-parchment-dark);
 }
 
 .heroes-of-lite.hol-sheet.actor-sheet .hp-display {
   padding: 0.9rem;
-  border-top: 3px solid #6fa893;
+  border-top: 3px solid var(--hol-gold);
 }
 
 .heroes-of-lite.hol-sheet.actor-sheet :is(.hp-display > label, .derived-stat label,
@@ -2902,13 +2884,13 @@
   min-height: 52px;
   padding: 0.6rem;
   border-color: var(--hol-border);
-  background: #fff;
+  background: var(--hol-surface);
 }
 
 .heroes-of-lite.hol-sheet.actor-sheet .derived-stat span,
 .heroes-of-lite.hol-sheet.actor-sheet .combat-preview .total,
 .heroes-of-lite.hol-sheet.actor-sheet .stat-table .stat-row .total {
-  color: #276b5b;
+  color: var(--hol-brown);
   font-size: 1.1rem;
 }
 
@@ -2924,7 +2906,7 @@
 .heroes-of-lite.hol-sheet.actor-sheet .stat-table .stat-row {
   padding: 0.45rem 0.55rem;
   border-color: var(--hol-border);
-  background: #f8faf9;
+  background: var(--hol-surface);
 }
 
 .heroes-of-lite.hol-sheet.actor-sheet .battle-grid {
@@ -2932,7 +2914,7 @@
   gap: 0.75rem;
   padding: 0.9rem;
   overflow-y: auto;
-  background: #eef3f0;
+  background: var(--hol-parchment-dark);
 }
 
 .heroes-of-lite.hol-sheet.actor-sheet .battle-quadrant {
@@ -2940,22 +2922,22 @@
   padding: 1rem;
   border: 1px solid var(--hol-border);
   border-radius: 12px;
-  background: #fff;
+  background: var(--hol-surface);
 }
 
 .heroes-of-lite.hol-sheet.actor-sheet :is(.battle-stat-row, .battle-nc-row, .battle-mini-stat) {
   border-color: transparent;
-  background: #f3f7f5;
+  background: var(--hol-parchment);
 }
 
 .heroes-of-lite.hol-sheet.actor-sheet :is(.battle-inv-row, .battle-skill-entry, .battle-support-entry) {
   border-color: var(--hol-border);
-  background: #f8faf9;
+  background: var(--hol-surface);
 }
 
 .heroes-of-lite.hol-sheet.actor-sheet :is(.battle-inv-row.equipped, .battle-skill-entry.has-skill) {
-  border-color: #b7d9ca;
-  background: #edf7f2;
+  border-color: var(--hol-gold);
+  background: var(--hol-parchment);
 }
 
 .heroes-of-lite.hol-sheet.item-sheet .item-facts {
@@ -2970,7 +2952,7 @@
   padding: 0.75rem;
   border: 1px solid var(--hol-border);
   border-radius: 10px;
-  background: #f3f7f5;
+  background: var(--hol-parchment);
 }
 
 .heroes-of-lite.hol-sheet.item-sheet .item-facts dt {
@@ -2992,13 +2974,13 @@
   padding: 1rem;
   border: 1px solid var(--hol-border);
   border-radius: 12px;
-  background: #fff;
+  background: var(--hol-surface);
   overflow-wrap: anywhere;
 }
 
 .heroes-of-lite.hol-sheet.item-sheet .item-requirements {
-  border-left: 4px solid #6b8f91;
-  background: #edf4f2;
+  border-left: 4px solid var(--hol-gold);
+  background: var(--hol-parchment);
 }
 
 .heroes-of-lite.hol-sheet.item-sheet .item-requirements ul {
@@ -3110,9 +3092,23 @@
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
-  padding: 8px 0;
+  padding: 0.15rem 0 0;
 }
 .sheet-workflow-bar > button { width: auto; flex: 0 1 auto; }
+.heroes-of-lite.hol-sheet .sheet-workflow-bar > button {
+  min-height: 26px;
+  padding: 0.2rem 0.55rem;
+  border: 1px solid rgba(240, 192, 128, 0.7);
+  border-radius: var(--hol-radius-sm);
+  background: rgba(0, 0, 0, 0.16);
+  color: #fff4d9;
+  font-size: 0.72rem;
+  line-height: 1.2;
+}
+.heroes-of-lite.hol-sheet .sheet-workflow-bar > button:hover {
+  background: var(--hol-gold-soft);
+  color: var(--hol-brown-dark);
+}
 .character-sheet .sheet-unit-actions {
   border: 1px solid var(--hol-border, #c8c0b3);
   border-radius: 12px;
@@ -3157,9 +3153,23 @@
 .map-object-sheet :is(p, small) { margin: 0; line-height: 1.5; }
 .map-object-sheet small { color: var(--hol-ink-soft); }
 .map-object-sheet .hol-button { width: 100%; }
+.creation-permissions-body { padding: 1rem; display: grid; gap: 0.7rem; }
+.heroes-of-lite.hol-sheet.creation-permissions-app .window-content { overflow-y: auto; }
+.creation-permissions-body :is(h2, p) { margin: 0; }
+.creation-permissions-body label { display: flex; align-items: center; gap: 0.5rem; }
+.creation-permissions-body label:has(select),
+.creation-permissions-body label:has(input[type="number"]) { display: grid; grid-template-columns: 1fr 2fr; }
+.creation-permissions-body button {
+  padding: 0.45rem;
+  border: 1px solid var(--hol-border);
+  border-radius: var(--hol-radius-sm);
+  background: var(--hol-brown);
+  color: var(--hol-tan);
+}
+.creation-permissions-body button:hover { background: var(--hol-brown-dark); }
 
 /* Shops and blacksmith */
-.commerce-app .window-content { overflow: auto; }
+.heroes-of-lite.hol-sheet.commerce-app .window-content { overflow-y: auto; }
 .commerce-body { padding: 18px; display: flex; flex-direction: column; gap: 14px; color: var(--hol-ink, #30251d); }
 .commerce-header, .commerce-item-heading, .commerce-footer, .commerce-preview { display: flex; align-items: center; gap: 14px; justify-content: space-between; }
 .commerce-header h2, .commerce-row h3 { margin: 0; border: 0; }
@@ -3168,6 +3178,21 @@
 .commerce-field { display: grid; grid-template-columns: minmax(100px, 1fr) minmax(0, 3fr); align-items: center; gap: 12px; }
 .commerce-tabs { display: flex; flex-wrap: wrap; gap: 5px; }
 .commerce-tabs button { flex: 0 1 auto; width: auto; padding: 5px 12px; }
+.heroes-of-lite.hol-sheet.commerce-app :is(.commerce-tabs button, .commerce-row button, .commerce-guidance button, .commerce-footer button) {
+  border: 1px solid var(--hol-border);
+  border-radius: var(--hol-radius-sm);
+  background: var(--hol-surface);
+  color: var(--hol-brown-dark);
+  cursor: pointer;
+}
+.heroes-of-lite.hol-sheet.commerce-app :is(.commerce-tabs button, .commerce-row button, .commerce-guidance button, .commerce-footer button):hover:not(:disabled) {
+  background: var(--hol-parchment-dark);
+}
+.heroes-of-lite.hol-sheet.commerce-app .commerce-tabs button.active {
+  background: var(--hol-brown);
+  border-color: var(--hol-brown);
+  color: var(--hol-tan);
+}
 .commerce-tabs button.active { background: #75451c; color: #fff5d8; border-color: #75451c; }
 .commerce-guidance, .commerce-slot { background: #f7e8c5; border: 1px solid #b68b53; border-radius: 8px; padding: 12px; }
 .commerce-guidance p, .commerce-row p, .commerce-slot p { margin: 6px 0; }

@@ -4,6 +4,7 @@ import { buildUnitProfile } from '../rules.ts';
 import { phaseState } from './phaseState.ts';
 import { advanceUnitPhase, assignUnitType, promptUnitTypes, resumeUnitPhases } from './phases.ts';
 import { isCarried, rescueRecovery } from './rescueState.ts';
+import HolActionMenu from './actionMenu.ts';
 
 interface CombatTracker {
   viewed: Combat | null;
@@ -161,6 +162,8 @@ export function renderPhaseTracker(app: CombatTracker): void {
           const token = canvas?.tokens?.placeables.find(candidate => candidate.document.uuid === entry.token?.uuid);
           if (!token) throw new Error('View the scene containing this unit before activating it.');
           await requestActivation(token);
+          token.control({ releaseOthers: true });
+          await HolActionMenu.open(token);
         });
         activate.disabled = !!active || !!state.blocked;
         if (state.blocked) activate.title = 'The GM must resolve the interrupted phase first.';

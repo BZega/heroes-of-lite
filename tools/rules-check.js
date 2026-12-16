@@ -856,7 +856,9 @@ const tests = {
     const callbacks = new Map();
     const selections = [];
     globalThis.Hooks = { on: (name, callback) => callbacks.set(name, callback) };
-    const token = { id: 'hero' };
+    const listeners = new Map();
+    const token = { id: 'hero', on: (name, handler) => listeners.set(name, handler),
+      off: name => listeners.delete(name) };
     globalThis.canvas = { tokens: { controlled: [token] } };
     HolActionMenu.select = async selected => { selections.push(selected); };
     try {
@@ -865,10 +867,14 @@ const tests = {
       callbacks.get('controlToken')();
       await new Promise(resolve => setTimeout(resolve, 10));
       assert.equal(selections[0], token);
+      callbacks.get('drawToken')(token);
+      listeners.get('pointertap')();
+      await new Promise(resolve => setTimeout(resolve, 10));
+      assert.equal(selections[1], token, 'clicking an already-selected unit reopens its action panel');
       canvas.tokens.controlled = [];
       callbacks.get('controlToken')();
       await new Promise(resolve => setTimeout(resolve, 10));
-      assert.equal(selections[1], null);
+      assert.equal(selections[2], null);
     } finally {
       globalThis.Hooks = original.hooks;
       globalThis.canvas = original.canvas;
@@ -3063,6 +3069,66 @@ tests['Creation workflow saves a resumable draft, follows the five steps and com
   });
 };
 
+tests['Character creation is offered only for owned, uncreated empty characters'] = async () => {
+  const { canStartCreation } = await import('../modules/creation.ts');
+  await withCreationFixture(async ({ actor, items }) => {
+    actor.isOwner = true;
+    assert.equal(canStartCreation(actor), true);
+    actor.system.money = 1;
+    assert.equal(canStartCreation(actor), false);
+    actor.system.money = 0;
+    actor.system.skills = ['skill'];
+    assert.equal(canStartCreation(actor), false);
+    actor.system.skills = [];
+    items.push({ id: 'item' });
+    assert.equal(canStartCreation(actor), false);
+    items.pop();
+    actor.flags = { 'heroes-of-lite': { creationComplete: true } };
+    assert.equal(canStartCreation(actor), false);
+    actor.flags = {};
+    actor.isOwner = false;
+    assert.equal(canStartCreation(actor), false);
+  });
+};
+
+tests['GM settings save character-specific permissions and preserve the authorized level'] = async () => {
+  const { default: PermissionsApp, registerCreationPermissionsMenu } = await import('../modules/sheets/creationPermissionsApp.ts');
+  await withCreationFixture(async ({ actor, gm, player }) => {
+    game.user = gm;
+    game.actors = [actor];
+    game.actors.get = id => game.actors.find(entry => entry.id === id);
+    let menu;
+    game.settings.registerMenu = (_scope, _key, options) => { menu = options; };
+    registerCreationPermissionsMenu();
+    assert.equal(menu.restricted, true);
+    assert.equal(menu.type, PermissionsApp);
+    const app = new PermissionsApp();
+    let context = await app._prepareContext();
+    assert.equal(context.actors[0].id, actor.id);
+    const fields = {
+      personal: { checked: true }, higherLevel: { checked: true }, startingLevel: { value: '7' },
+      purchases: { checked: true }, weapons: { checked: false }
+    };
+    app.element = { querySelector: selector => fields[/name="([^"]+)"/.exec(selector)[1]] };
+    app.render = async () => app;
+    await PermissionsApp._onSave.call(app);
+    assert.deepEqual(actor.flags['heroes-of-lite'].creationPermissions,
+      { personal: true, higherLevel: true, startingLevel: 7, purchases: true, weapons: false });
+    actor.system.level = 12;
+    context = await app._prepareContext();
+    assert.equal(context.startingLevel, 7);
+    const other = { ...actor, id: 'other', name: 'Other', flags: {}, system: { ...actor.system, level: 3 } };
+    game.actors.push(other);
+    app.actorId = other.id;
+    context = await app._prepareContext();
+    assert.equal(context.startingLevel, 3);
+    assert.equal(context.permissions.personal, undefined);
+    assert.equal(actor.flags['heroes-of-lite'].creationPermissions.startingLevel, 7);
+    game.user = player;
+    await assert.rejects(() => app._prepareContext(), /Only the GM/);
+  });
+};
+
 tests['Higher-level creation reproduces legal growth at every cap boundary without granting extra non-combat points'] = async () => {
   const { validateCombatPoints, validateCreationPoints, combatPointBudget } = await import('../modules/creation.ts');
   const { STAT_FLOOR, statCapsForLevel } = await import('../modules/rules.ts');
@@ -3694,6 +3760,43 @@ tests['Player catalogs never enumerate GM packs and reward prompts target one ac
       handlers.get('updateActor')(f.actor, { 'system.level': 7 });
       assert.equal(calls.length, 1, 'a claimed reward must not pop up again');
     } finally { CommerceApp.open = open; globalThis.document = previousDocument; }
+  });
+};
+
+tests['Shop categories filter Siege by selected emplacement and All includes only visible stock'] = async () => {
+  const { default: CommerceApp } = await import('../modules/sheets/commerceApp.ts');
+  await withCommerceFixture(async f => {
+    const swordSource = f.catalog.find(item => item.type === 'weapon' && item.system.weaponGroup === 'sword');
+    const sword = { id: swordSource.id, type: swordSource.type, name: swordSource.name,
+      system: structuredClone(swordSource.system) };
+    const siege = { ...sword, id: 'siege-test', name: 'Ballista',
+      system: { ...sword.system, weaponGroup: 'siege' } };
+    const settings = f.settings.get('commerce');
+    settings.offers = [sword, siege].map(item => ({ id: item.id, item, enabled: true, price: 100 }));
+    const app = new CommerceApp('stock', f.catalog, f.actor);
+    app.tab = 'all';
+    game.user = f.gm;
+    let context = await app._prepareContext();
+    assert.equal(context.tabs.at(-1).id, 'all');
+    assert(!context.tabs.some(tab => tab.id === 'siege'));
+    assert.deepEqual(context.offers.map(offer => offer.id), [sword.id]);
+    globalThis.canvas = { tokens: { controlled: [{ actor: { type: 'mapObject', system: { kind: 'siege' } } }] } };
+    context = await app._prepareContext();
+    assert(context.tabs.some(tab => tab.id === 'siege'));
+    assert.equal(context.offers.length, 2);
+    app.tab = 'siege';
+    context = await app._prepareContext();
+    assert.deepEqual(context.offers.map(offer => offer.id), [siege.id]);
+    app.mode = 'forge-stock';
+    context = await app._prepareContext();
+    assert(context.tabs.some(tab => tab.id === 'siege'));
+    app.mode = 'shop';
+    context = await app._prepareContext();
+    assert(!context.tabs.some(tab => tab.id === 'siege'));
+    assert.deepEqual(context.offers.map(offer => offer.id), [sword.id]);
+    app.render = async () => app;
+    CommerceApp._onCategory.call(app, {}, { dataset: { category: 'all' } });
+    assert.equal(app.tab, 'all');
   });
 };
 

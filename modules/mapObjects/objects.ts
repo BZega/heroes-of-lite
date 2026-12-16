@@ -45,6 +45,7 @@ export async function createMapObject(
   kind: MapObjectKind, maxHP = 30, lootUuid = '', position: Point = canvas?.stage?.pivot ?? { x: 0, y: 0 }
 ): Promise<TokenDocument> {
   if (!game.user.isGM || !canvas?.scene) throw new Error('Only the GM may create map objects on the active scene.');
+  if (kind === 'terrain') throw new Error('Create terrain using the Tiles or Regions controls instead.');
   if (!isMapObjectKind(kind) || !Number.isInteger(maxHP) || maxHP < 20 || maxHP > 50
     || !Number.isFinite(position.x) || !Number.isFinite(position.y)) throw new Error('Choose a map object type and 20-50 wall HP.');
   const scene = canvas.scene, size = scene.grid.size;
@@ -72,7 +73,7 @@ export async function promptMapObject(): Promise<void> {
   const choice = await foundry.applications.api.DialogV2.prompt({
     window: { title: 'Create Map Object' },
     content: `<p>Create a reusable Actor and place its token at the centre of your view. Double-click the token to configure it.</p>
-      <label>Object <select name="kind">${Object.entries(MAP_OBJECT_NAMES).map(([key, name]) =>
+      <label>Object <select name="kind">${Object.entries(MAP_OBJECT_NAMES).filter(([key]) => key !== 'terrain').map(([key, name]) =>
         `<option value="${key}">${name}</option>`).join('')}</select></label>
       <label>Wall HP <input name="hp" type="number" min="20" max="50" value="30"></label>`,
     ok: { label: 'Create', callback: (_event: Event, button: HTMLButtonElement) => {

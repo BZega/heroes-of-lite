@@ -14,6 +14,7 @@ import { moveSeededItems, refreshSeededItems, removeEmptyFolders, withUnlockedPa
 import UnitData from './modules/data/unitData.ts';
 import MapObjectData from './modules/data/mapObjectData.ts';
 import HolMapObjectSheet from './modules/sheets/holMapObjectSheet.ts';
+import { registerCreationPermissionsMenu } from './modules/sheets/creationPermissionsApp.ts';
 import { registerMapObjects } from './modules/mapObjects/register.ts';
 import { WeaponData, SkillData, RefineData, ConsumableData } from './modules/data/itemData.ts';
 import HeroesOfLiteActor from './modules/documents/holActor.ts';
@@ -63,6 +64,7 @@ Hooks.once('init', function () {
   CONFIG.Item.documentClass = HeroesOfLiteItem;
   CONFIG.Token.documentClass = HeroesOfLiteToken;
   registerKeenVision();
+  registerCreationPermissionsMenu();
   CONFIG.Actor.dataModels = { unit: UnitData, mapObject: MapObjectData };
   CONFIG.Item.dataModels = {
     weapon: WeaponData,

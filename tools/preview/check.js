@@ -109,6 +109,22 @@ async function run() {
         if (win.context.showTabs && await page.locator('.commerce-tabs button').count() < 15) {
           failures.push(`${win.slug}: missing weapon/item categories`);
         }
+        if (win.context.shop) {
+          const scrolling = await page.evaluate(() => {
+            const list = document.querySelector('.commerce-list');
+            const row = list.firstElementChild;
+            for (let i = 0; i < 12; i++) list.append(row.cloneNode(true));
+            const content = document.querySelector('.window-content');
+            content.scrollTop = content.scrollHeight;
+            const result = { overflow: getComputedStyle(content).overflowY, top: content.scrollTop };
+            while (list.children.length > 3) list.lastElementChild.remove();
+            content.scrollTop = 0;
+            return result;
+          });
+          if (!['auto', 'scroll'].includes(scrolling.overflow) || scrolling.top <= 0) {
+            failures.push(`${win.slug}: merchandise cannot be scrolled`);
+          }
+        }
         if (win.context.forge) {
           if (await page.locator('[data-refine-slot]').count() !== 2) failures.push(`${win.slug}: requires two refine slots`);
           const footer = page.locator('.commerce-footer');
@@ -241,8 +257,7 @@ async function run() {
           failures.push(`${win.slug}: native attack or equipment controls are missing`);
         }
         if (!(await page.locator('[data-action="learnSkills"]').isVisible())) failures.push(`${win.slug}: skill picker is inaccessible`);
-        const gmSettings = await page.locator('[data-action="optionalRules"]').count();
-        if (gmSettings !== (win.slug === 'actor-normal' ? 1 : 0)) failures.push(`${win.slug}: GM-only optional rules visibility is incorrect`);
+        if (await page.locator('[data-action="optionalRules"]').count()) failures.push(`${win.slug}: optional rules belong in system settings`);
       }
 
       if (win.slug === 'skill-picker') {
@@ -448,7 +463,8 @@ async function run() {
         const scene = { id: 'map' };
         const actor = { type: 'unit', isOwner: true, system: { resources: { hp: { value: 30 } } }, flags: {} };
         const tokens = ['c0', 'c1', 'c2'].map(id => ({
-          id, actor, document: { uuid: `Token.${id}`, parent: scene }
+          id, actor, document: { uuid: `Token.${id}`, parent: scene },
+          control: () => { globalThis.controlledTrackerToken = id; }
         }));
         const entries = tokens.map(token => ({
           id: token.id, actor, token: token.document, flags: {}
@@ -466,6 +482,11 @@ async function run() {
         globalThis.canvas = { scene, tokens: { placeables: tokens } };
         globalThis.ui = { notifications: { error: message => { throw new Error(message); } } };
         globalThis.ChatMessage = { create: async data => { globalThis.activationMessage = data; } };
+        globalThis.foundry = { applications: { api: {
+          HandlebarsApplicationMixin: base => base, ApplicationV2: class {}
+        } } };
+        const { default: HolActionMenu } = await import('/dist/modules/combat/actionMenu.js');
+        HolActionMenu.open = async token => { globalThis.openedTrackerToken = token.id; };
         const app = { viewed: combat, element: document.querySelector('#test-tracker'),
           parts: { tracker: document.querySelector('#tracker'), footer: document.querySelector('footer') } };
         const { renderPhaseTracker } = await import('/dist/modules/combat/tracker.js');
@@ -486,6 +507,10 @@ async function run() {
       const request = await trackerPage.evaluate(() => globalThis.activationMessage?.flags?.['heroes-of-lite']?.activateRequest);
       if (request?.sceneId !== 'map' || request?.attackerId !== 'c0' || request?.combatId !== 'combat') {
         failures.push('phase tracker: activation request is incorrect');
+      }
+      await trackerPage.waitForFunction(() => globalThis.openedTrackerToken === 'c0');
+      if (await trackerPage.evaluate(() => globalThis.controlledTrackerToken) !== 'c0') {
+        failures.push('phase tracker: activation did not select the unit');
       }
       await trackerPage.evaluate(() => {
         const { app, combat, renderPhaseTracker } = globalThis.testPhaseTracker;

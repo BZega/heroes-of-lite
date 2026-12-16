@@ -10,25 +10,10 @@ import type { UnitProfile } from '../../types/hol.ts';
 
 const FLAG = 'terrain';
 
-export const TERRAIN_IMAGES: Record<string, string> = {
-  plain: 'icons/environment/wilderness/terrain-rocky-ground.webp',
-  forest: 'icons/environment/wilderness/tree-oak.webp',
-  mountain: 'icons/environment/wilderness/cave-entrance-mountain.webp',
-  fort: 'icons/environment/settlement/castle-tan.webp',
-  throne: 'icons/environment/settlement/castle.webp',
-  water: 'icons/environment/wilderness/terrain-river-road-gray.webp',
-  house: 'icons/environment/settlement/house-city.webp',
-  desert: 'icons/environment/wilderness/terrain-rocks-brown.webp',
-  bridge: 'icons/environment/settlement/bridge-stone.webp',
-  miasma: 'icons/svg/poison.svg',
-  magicVein: 'icons/environment/wilderness/altar-hidden.webp',
-  cursedVein: 'icons/environment/wilderness/portal.webp',
-  pitfall: 'icons/environment/traps/trap-jaw-steel.webp',
-  wall: 'icons/environment/settlement/city-wall.webp',
-  crackedWall: 'icons/environment/wilderness/wall-ruins.webp',
-  door: 'icons/environment/wilderness/mine-interior-dungeon-door.webp',
-  chest: 'icons/containers/chest/chest-elm-steel-brown.webp'
-};
+export const TERRAIN_IMAGES: Record<string, string> = Object.fromEntries([
+  'plain', 'forest', 'mountain', 'fort', 'throne', 'water', 'house', 'desert', 'bridge',
+  'miasma', 'magicVein', 'cursedVein', 'pitfall', 'wall', 'crackedWall', 'door', 'chest'
+].map(key => [key, `systems/${SYSTEM_ID}/assets/terrain/${key}.svg`]));
 
 const reportFailure = (error: unknown): void => {
   console.error('HoL | Terrain sync failed:', error);
@@ -160,8 +145,11 @@ export async function createTerrainTile(
   if (!Number.isInteger(width) || !Number.isInteger(height) || width < 1 || height < 1 || width > 100 || height > 100
     || !Number.isFinite(position.x) || !Number.isFinite(position.y)) throw new Error('Enter a size of 1-100 spaces and valid coordinates.');
   const size = scene.grid.size;
+  if (!Number.isFinite(size) || size <= 0 || scene.grid.type !== 1) throw new Error('Terrain tiles require a square-grid scene.');
+  const originX = scene.dimensions?.sceneX ?? 0, originY = scene.dimensions?.sceneY ?? 0;
   const [tile] = await scene.createEmbeddedDocuments('Tile', [{
-    x: Math.floor(position.x / size) * size, y: Math.floor(position.y / size) * size,
+    x: originX + Math.floor((position.x - originX) / size) * size,
+    y: originY + Math.floor((position.y - originY) / size) * size,
     width: width * size, height: height * size, rotation: 0, hidden: false,
     sort: Math.max(0, ...Array.from(scene.tiles, tile => tile.sort)) + 1,
     texture: { src: image.trim() || TERRAIN_IMAGES[key] },
@@ -185,7 +173,7 @@ export async function promptTerrainTile(): Promise<void> {
       <div class="hol-terrain-palette">${cards}</div>
       <label>Width (spaces) <input name="width" type="number" min="1" max="100" value="1"></label>
       <label>Height (spaces) <input name="height" type="number" min="1" max="100" value="1"></label>
-      <label>Custom image (optional) <input name="image" type="text" placeholder="Use the terrain's stock Foundry image"></label>`,
+      <label>Custom image (optional) <input name="image" type="text" placeholder="Use the bundled terrain artwork"></label>`,
     ok: { label: 'Create Tile', callback: (_event: Event, button: HTMLButtonElement) => {
       if (!button.form) throw new Error('The terrain form is unavailable.');
       const data = new FormData(button.form);

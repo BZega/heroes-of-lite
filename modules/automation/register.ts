@@ -141,6 +141,13 @@ export function registerActionSelection(): void {
     }, 0);
   };
   Hooks.on('controlToken', refresh);
+  const bindClick = (token: Token): void => {
+    token.off('pointertap', onTokenClick);
+    token.on('pointertap', onTokenClick);
+  };
+  const onTokenClick = (): void => { refresh(); };
+  Hooks.on('drawToken', bindClick);
+  Hooks.on('canvasReady', () => { for (const token of canvas?.tokens?.placeables ?? []) bindClick(token); });
   Hooks.on('canvasTearDown', () => {
     if (timer !== undefined) clearTimeout(timer);
     pending = pending.then(() => HolActionMenu.select(null)).catch(error => {

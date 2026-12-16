@@ -6,7 +6,7 @@
             <option value="wall" {{#if isWall}}selected{{/if}}>Cracked Wall</option>
             <option value="chest" {{#if isChest}}selected{{/if}}>Treasure Chest</option>
             <option value="siege" {{#if isSiege}}selected{{/if}}>Siege Emplacement</option>
-            <option value="terrain" {{#if isTerrain}}selected{{/if}}>Terrain</option>
+            {{#if isTerrain}}<option value="terrain" selected>Terrain (legacy)</option>{{/if}}
         </select></label>
         {{#if isWall}}
         <p>Impassable until destroyed. Combat uses 0 Speed, Defense, Resistance and Avoid; this object cannot counterattack.</p>

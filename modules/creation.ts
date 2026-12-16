@@ -389,6 +389,11 @@ function select(name: string, values: Record<string, string>, selected: string):
     `<option value="${escapeHTML(key)}" ${key === selected ? 'selected' : ''}>${escapeHTML(label)}</option>`).join('')}</select>`;
 }
 
+export function canStartCreation(actor: Actor): boolean {
+  return actor.isOwner && !actor.flags?.[SYSTEM_ID]?.['creationComplete']
+    && !actor.items.size && !actor.system.money && !(actor.system.skills ?? []).some(Boolean);
+}
+
 /** A saved draft never grants anything until the explicit review confirmation. */
 export async function openCreation(actor: Actor): Promise<void> {
   if (!actor.isOwner) throw new Error('You do not control this character.');

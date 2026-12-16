@@ -86,8 +86,9 @@ rechecks the requesting player's ownership, current permissions and one-time
 receipt before saving. Player requests report completion or failure in private
 chat; submitting a request alone is not a successful grant.
 
-Players start at level 1 unless the GM sets the sheet level and enables
-**Optional Rules (GM) > Higher-level creation**. This records the authorized
+Players start at level 1 unless the GM opens **HoL settings > Character
+Permissions**, selects the character, and enables higher-level creation with an
+authorized starting level. This records the authorized
 starting level rather than trusting later player level edits. Higher-level
 skills qualify at their respective unlock levels, not just the final level.
 Earned level 7/17/27 refinements open a level-up prompt and remain available through
@@ -103,9 +104,10 @@ customer; the GM opens the corresponding stock manager. An active GM must be
 connected to process purchases. GM managers include a **Visit as a character**
 button for testing the player view.
 
-Shop stock is shared and unlimited. The active GM checks which weapons and
-consumables are for sale, using weapon-type and Items tabs. The catalog includes
-basic weapons and every printed example weapon, including Siege examples.
+Shop and blacksmith stock have separate GM managers. Shop stock is shared and
+unlimited. Use the weapon-type, Items and All categories to browse it. Siege
+listings are visible only in the GM shop manager while one Siege Emplacement
+token is selected; they do not appear in player shops, including All.
 **Edit / Create Variant** opens a two-slot designer with compatible Basic,
 Advanced and GM-only Attributes, a custom name and sale price. Saving adds an
 unchecked listing without overwriting the original. Unknown prices, such as Siege
@@ -244,8 +246,8 @@ resume normal movement enforcement. Macros may use
 `game.heroesOfLite.toggleMovementOverride()` and
 `game.heroesOfLite.resetMovement(token, force)` (force is GM-only).
 
-The GM-only **Optional Rules** dialog also controls starting purchases and
-additional starting weapons. Enabled options reveal the corresponding player
+The GM-only **Character Permissions** settings menu also controls personal skills,
+starting purchases and additional starting weapons for each character. Enabled options reveal the corresponding player
 services in the Items sidebar. Starting purchases deduct the printed Gold price;
 they are not free. Disable these permissions after setup. Character actions
 appear in a dedicated **Actions** tab, with matching controls in the expandable
@@ -296,8 +298,8 @@ Targetable walls, locked doors and treasure chests
 
 Restart Foundry after installing this update so the new **Map Object** Actor type
 is registered. On the Token controls, the GM uses **Create Map Object** (dungeon
-icon) to place a **Cracked Wall**, **Treasure Chest**, **Siege Emplacement** or
-**Terrain** at the centre of the view. Alternatively, create a **Map Object**
+icon) to place a **Cracked Wall**, **Treasure Chest** or **Siege Emplacement**
+at the centre of the view. Alternatively, create a **Map Object**
 in the Actors sidebar, select its type on the sheet, save, then drag that Actor
 onto the scene. Each type receives distinguishable default Foundry artwork.
 Double-click the placed token to configure it. These are unlinked tokens: each
@@ -305,14 +307,14 @@ has independent HP and chest state. Do not add map objects to the combat tracker
 Older terrain tiles tagged Cracked Wall/Chest are not converted automatically;
 replace them with object tokens to gain targeting and interaction automation.
 
-**Terrain** Actors apply the selected terrain across their token footprint.
+Existing **Terrain** Actors remain supported and apply their terrain across their token footprint.
 Set Prototype Token width/height before placement, or configure a placed token
 to resize that instance. Terrain tokens do not occupy unit spaces; movement
 costs, landing legality, combat terrain bonuses and movement overlays all use
 the same terrain resolver. Higher **Overlap priority** wins between terrain
 tokens (equal priorities use token ID order). They override tagged Tiles/Regions;
 walls, chests and siege emplacements take precedence over ground terrain.
-Existing Tile and Region terrain workflows remain available.
+Create new terrain using the Tile and Region workflows instead.
 
 Cracked walls have **20-50 HP** and zero Speed, Defense, Resistance and Avoid.
 Players target them like enemies and use the normal weapon/Attack forecast.
@@ -357,7 +359,7 @@ Do not reset an already-opened chest unless deliberately restocking it.
 One-time scene setup
 Create terrain. On the Tiles layer, use **Create Terrain Tile** (mountain-sun
 icon, GM only). Choose a terrain, its size in grid spaces, and optionally an
-image path. Tiles use matching stock Foundry images and appear at the centre of
+image path. Tiles use bundled terrain artwork and appear at the centre of
 your view. Move, resize, rotate, duplicate, or delete them using Foundry's normal
 tile tools. **Tag Terrain** also assigns rules to existing selected map-art tiles.
 Existing tagged Regions remain supported. Tiles override Regions; the highest

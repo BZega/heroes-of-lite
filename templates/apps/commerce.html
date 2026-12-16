@@ -9,13 +9,13 @@
   {{#if editing}}
     <aside class="commerce-guidance">
       <strong>GM controls availability. No automatic character-level restrictions.</strong>
-      <p>Stock guidance: Lv 1 Cheap + Long/Enchanted/Slaying; 7+ one Basic; 17+ any Attribute in Slot 2; 27+ multiple Attributes.
-      Blacksmith guidance: Basic from 7; Basic/Advanced from 17. Stock is unlimited and shared.</p>
+      {{#if stock}}<p>Stock guidance: Lv 1 Cheap + Long/Enchanted/Slaying; 7+ one Basic; 17+ any Attribute in Slot 2; 27+ multiple Attributes. Stock is unlimited and shared.</p>
+      {{else}}<p>Blacksmith guidance: Basic from 7; Basic/Advanced from 17. Available Attributes are shared.</p>{{/if}}
       <button type="button" data-action="visit"><i class="fas fa-eye"></i> Visit as a character</button>
     </aside>
   {{/if}}
   {{#if showTabs}}<nav class="commerce-tabs" aria-label="Merchandise categories">
-    {{#each tabs}}<button type="button" data-action="tab" data-tab="{{id}}" class="{{#if selected}}active{{/if}}">{{name}}</button>{{/each}}
+    {{#each tabs}}<button type="button" data-action="category" data-category="{{id}}" class="{{#if selected}}active{{/if}}" aria-pressed="{{#if selected}}true{{else}}false{{/if}}">{{name}}</button>{{/each}}
   </nav>{{/if}}
   {{#if forgeStock}}
     <p class="hol-hint">Only checked Attributes can be purchased or dropped at this blacksmith. GM-only Attributes require explicit selection here. Unknown prices must be entered first. Changes save immediately.</p>

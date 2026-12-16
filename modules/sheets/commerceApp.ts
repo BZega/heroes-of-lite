@@ -37,7 +37,7 @@ export default class CommerceApp extends foundry.applications.api.HandlebarsAppl
     classes: ['heroes-of-lite', 'hol-sheet', 'commerce-app'],
     window: { title: 'Shops and Services', icon: 'fas fa-store', resizable: true },
     position: { width: 820, height: 720 },
-    actions: { tab: this._onTab, buy: this._onBuy, edit: this._onEdit, forge: this._onForge,
+    actions: { category: this._onCategory, buy: this._onBuy, edit: this._onEdit, forge: this._onForge,
       visit: this._onVisit, cancel: this._onCancel }
   };
   static override PARTS = { body: { template: appTemplate('commerce.html') } };
@@ -54,6 +54,8 @@ export default class CommerceApp extends foundry.applications.api.HandlebarsAppl
   static async open(service: 'shop' | 'blacksmith' | 'reward', actor?: Actor, visit = false): Promise<CommerceApp> {
     const manager = game.user.isGM && service !== 'reward' && !visit;
     actor ??= canvas?.tokens?.controlled?.length === 1 ? canvas.tokens.controlled[0]?.actor ?? undefined : game.user.character ?? undefined;
+    if (actor?.type !== 'unit' && manager) actor = undefined;
+    if (actor?.type !== 'unit' && visit) actor = undefined;
     if (!manager && actor && (!actor.isOwner || actor.type !== 'unit')) throw new Error('Choose a character you own.');
     if (!manager && !actor) {
       actor = game.actors.find(actor => actor.type === 'unit' && actor.isOwner);
@@ -113,6 +115,11 @@ export default class CommerceApp extends foundry.applications.api.HandlebarsAppl
     const stock = this.mode === 'stock', forgeStock = this.mode === 'forge-stock';
     const editing = stock || forgeStock;
     const forge = ['forge', 'customize', 'reward'].includes(this.mode);
+    const selected = canvas?.tokens?.controlled;
+    const siege = editing && game.user.isGM && selected?.length === 1
+      && selected[0]?.actor?.type === 'mapObject' && selected[0].actor.system.kind === 'siege';
+    const groups = Object.entries(WEAPON_GROUP_LABELS).filter(([id]) => id !== 'siege' || siege);
+    if (this.tab === 'siege' && !siege) this.tab = 'all';
     const actors = game.actors.filter(actor => actor.type === 'unit' && actor.isOwner);
     if (this.actor && !actors.some(actor => actor.uuid === this.actor!.uuid)) actors.push(this.actor);
     let price: number | null = null, reason = '', preview: Item['system'] | undefined;
@@ -123,14 +130,15 @@ export default class CommerceApp extends foundry.applications.api.HandlebarsAppl
       if (!reason && this.mode !== 'customize' && this.actor!.system.money < Number(price)) reason = 'Not enough Gold.';
     }
     const available = forgeStock ? this.catalog.filter(item => item.type === 'refine') : [];
-    const refines = available.filter(item => !item.system.appliesToWeaponGroups?.length || item.system.appliesToWeaponGroups.includes(this.tab))
+    const refines = available.filter(item => this.tab === 'all' || !item.system.appliesToWeaponGroups?.length || item.system.appliesToWeaponGroups.includes(this.tab))
       .map(item => {
         const offer = settings.refines.find(offer => offer.item.id === item.id);
         return { ...item, price: offer?.price ?? item.system.costG, enabled: !!offer,
           description: String(item.system.description ?? '').replace(/<[^>]*>/g, '') };
       });
     const offers = settings.offers.filter(offer => (stock || offer.enabled) &&
-      (this.tab === 'items' ? offer.item.type === 'consumable' : offer.item.system.weaponGroup === this.tab))
+      (siege || offer.item.system.weaponGroup !== 'siege') &&
+      (this.tab === 'all' || (this.tab === 'items' ? offer.item.type === 'consumable' : offer.item.system.weaponGroup === this.tab)))
       .map(offer => ({ ...offer, validPrice: Number.isSafeInteger(offer.price) && Number(offer.price) >= 0,
         facts: this.facts(offer.item), canBuy: !this.busy }));
     const weapon = this.currentWeapon();
@@ -177,7 +185,7 @@ export default class CommerceApp extends foundry.applications.api.HandlebarsAppl
       stock, forgeStock, editing, forge, customize: this.mode === 'customize', reward: this.mode === 'reward',
       shop: this.mode === 'shop', actors: actors.map(actor => ({ id: actor.uuid, name: actor.name, selected: actor.uuid === this.actor?.uuid })),
       chooseActor: !editing && this.mode !== 'customize' && this.mode !== 'reward',
-      gold: this.actor?.system.money ?? 0, tabs: [...Object.entries(WEAPON_GROUP_LABELS), ...(!forgeStock ? [['items', 'Items']] : [])]
+      gold: this.actor?.system.money ?? 0, tabs: [...groups, ...(!forgeStock ? [['items', 'Items']] : []), ['all', 'All']]
         .map(([id, name]) => ({ id, name, selected: this.tab === id })),
       showTabs: !forge, offers, refines, slots, weapons, price, reason, preview,
       canForge: !reason && !this.busy, busy: this.busy,
@@ -283,6 +291,11 @@ export default class CommerceApp extends foundry.applications.api.HandlebarsAppl
         } else if (name === 'updateActor' && document === this.actor) void this.render().catch(report);
       }) });
     }
+    if (!this.hooks.some(hook => hook.name === 'controlToken')) {
+      this.hooks.push({ name: 'controlToken', id: Hooks.on('controlToken', () => {
+        if (['stock', 'forge-stock'].includes(this.mode) && !this.busy) void this.render().catch(report);
+      }) });
+    }
   }
 
   override _onClose(options: Record<string, unknown>): void {
@@ -292,8 +305,8 @@ export default class CommerceApp extends foundry.applications.api.HandlebarsAppl
     super._onClose(options);
   }
 
-  static _onTab(this: CommerceApp, _event: Event, element: HTMLElement): void {
-    this.tab = element.dataset.tab!; void this.render().catch(report);
+  static _onCategory(this: CommerceApp, _event: Event, element: HTMLElement): void {
+    this.tab = element.dataset.category!; void this.render().catch(report);
   }
   static async _onCancel(this: CommerceApp): Promise<void> { await this.close(); }
   static async _onVisit(this: CommerceApp): Promise<void> {

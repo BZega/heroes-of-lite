@@ -249,6 +249,7 @@ declare global {
 
   interface GameSettings {
     register(namespace: string, key: string, data: Record<string, unknown>): void;
+    registerMenu(namespace: string, key: string, data: Record<string, unknown>): void;
     get(namespace: string, key: string): any;
     set(namespace: string, key: string, value: unknown): Promise<unknown>;
   }
@@ -290,6 +291,9 @@ declare global {
   const game: Game;
 
   class Token {
+    control(options?: { releaseOthers?: boolean }): boolean;
+    on(event: string, callback: () => void): this;
+    off(event: string, callback: () => void): this;
     getSnappedPosition(position: Point): Point;
     initializeVisionSource(options?: { deleted?: boolean }): void;
     readonly id: string;

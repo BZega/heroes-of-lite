@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { gmMovementOverride, movementCost, movementState, reachableMovement, registerMovementAutomation,
   resolveAuthoritativeMovement, resolveMovementReset, toggleMovementOverride } from '../modules/combat/movement.ts';
 import { registerRangeOverlay, tacticalRange } from '../modules/combat/rangeOverlay.ts';
-import { createTerrainTile, profileAtTargetCell, registerTerrainAutomation, syncSceneTerrain, syncTokenTerrain, terrainAtCell, terrainForToken } from '../modules/automation/terrain.ts';
+import { createTerrainTile, promptTerrainTile, promptRegionTerrain, TERRAIN_IMAGES, profileAtTargetCell, registerTerrainAutomation, syncSceneTerrain, syncTokenTerrain, terrainAtCell, terrainForToken } from '../modules/automation/terrain.ts';
 import { registerCombatAuthority } from '../modules/combat/authority.ts';
 import { statusEffectData } from '../modules/effects/statuses.ts';
 import { autoDropRescuedUnit, registerRescueAutomation, rescueCombatContext, rescueDropSpaces, resolveAuthoritativeRescue } from '../modules/combat/rescue.ts';
@@ -1211,16 +1211,53 @@ const tests = {
   },
   'Creating terrain tiles persists image, dimensions and tag; only GMs can create them': async () => {
     const f = fixture();
+    await assert.rejects(createMapObject('terrain'), /Tiles or Regions/);
+    for (const image of Object.values(TERRAIN_IMAGES)) {
+      const file = new URL(`../${image.replace('systems/heroes-of-lite/', '')}`, import.meta.url);
+      assert.match(await readFile(file, 'utf8'), /<svg/);
+    }
     const tile = await createTerrainTile('forest', { x: 35, y: 45 }, 2, 3);
     assert.equal(tile.flags[SYSTEM].terrain, 'forest');
     assert.deepEqual([tile.x, tile.y, tile.width, tile.height], [0, 0, 200, 300]);
-    assert.match(tile.texture.src, /tree-oak\.webp$/);
+    assert.match(tile.texture.src, /assets\/terrain\/forest\.svg$/);
     assert.equal(f.actor.system.terrain, 'forest');
     const custom = await createTerrainTile('water', { x: 300, y: 0 }, 1, 1, 'worlds/test/river.webp');
     assert.equal(custom.texture.src, 'worlds/test/river.webp');
     await assert.rejects(createTerrainTile('forest', { x: 0, y: 0 }, 0), /size/);
+    f.scene.dimensions = { sceneX: 30, sceneY: 40 };
+    const offset = await createTerrainTile('plain', { x: 150, y: 165 });
+    assert.deepEqual([offset.x, offset.y], [130, 140]);
     game.user = f.player;
     await assert.rejects(createTerrainTile('forest', { x: 0, y: 0 }), /Only the GM/);
+  },
+  'Tag Terrain updates selected tiles and refreshes the affected unit': async () => {
+    const f = fixture();
+    const tile = f.tile('plain', 0);
+    tile.setFlag = async (scope, key, value) => { tile.flags[scope][key] = value; };
+    canvas.tiles.controlled = [{ document: tile }];
+    const previous = globalThis.foundry;
+    globalThis.foundry = { applications: { api: { DialogV2: { prompt: async () => 'forest' } } } };
+    try {
+      await promptRegionTerrain('tiles');
+      assert.equal(tile.flags[SYSTEM].terrain, 'forest');
+      assert.equal(f.actor.system.terrain, 'forest');
+    } finally { globalThis.foundry = previous; }
+  },
+  'Terrain palette displays bundled pictures and creates the chosen tile at the view center': async () => {
+    const f = fixture();
+    canvas.stage = { pivot: { x: 235, y: 145 } };
+    const previous = globalThis.foundry;
+    globalThis.foundry = { applications: { api: { DialogV2: { prompt: async config => {
+      for (const image of Object.values(TERRAIN_IMAGES)) assert(config.content.includes(`src="${image}"`));
+      return { key: 'forest', width: 2, height: 1, image: '' };
+    } } } } };
+    try {
+      await promptTerrainTile();
+      const tile = f.scene.tiles.at(-1);
+      assert.deepEqual([tile.x, tile.y, tile.width, tile.height], [200, 100, 200, 100]);
+      assert.equal(tile.flags[SYSTEM].terrain, 'forest');
+      assert.equal(tile.texture.src, TERRAIN_IMAGES.forest);
+    } finally { globalThis.foundry = previous; }
   },
   'Long drags charge every crossed terrain square, not just the destination': () => {
     const f = fixture();
