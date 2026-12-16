@@ -3202,16 +3202,16 @@ tests['Creation workflow saves a resumable draft, follows the five steps and com
       shown.push({ content: options.content, buttons: options.buttons.map(button => button.action) });
       return responses.shift();
     } };
-    await openCreation(actor);
+    assert.equal(await openCreation(actor), 'cancelled', 'closing a step reports the wizard as cancelled');
     assert.deepEqual(shown[0].buttons, ['next'], 'the first step has no Back button');
     assert.equal(actor.flags['heroes-of-lite'].creationDraft.step, 1);
     assert.equal(actor.system.money, 0);
     shown.length = 0;
     responses = [draft.stats, { strength: '2', intellect: '', action: 'back' }, draft.stats, draft.nonCombat,
       { skill0: 'skill.shove', skill1: 'skill.draw-back' }, {}];
-    await openCreation(actor);
+    assert.equal(await openCreation(actor), 'requested', 'a player finish is sent to the GM, not cancelled');
     assert.deepEqual(shown[1].buttons, ['back', 'next'], 'Back sits beside Continue');
-    assert.match(shown[2].content, /Combat points/, 'Back returns to the previous step');
+    assert.match(shown[2].content, /is-current">Combat points/, 'Back returns to the previous step');
     assert.match(shown[3].content, /name="strength"[^>]*value="2"/, 'Back keeps the entries without validating them');
     assert.match(shown[3].content, /name="intellect"[^>]*value="0"/, 'blank entries keep their previous value');
     assert.match(shown[4].content, /Movement bonus[\s\S]*Level 1 skill/, 'the movement and Level 1 skills appear together');
@@ -3233,24 +3233,53 @@ tests['Character creation is offered only for owned, uncreated empty characters'
     assert.equal(canStartCreation(actor), true);
 
     let created;
-    globalThis.Hooks = { on: (name, handler) => { if (name === 'createActor') created = handler; } };
+    let preCreate;
+    globalThis.Hooks = { on: (name, handler) => {
+      if (name === 'createActor') created = handler;
+      if (name === 'preCreateActor') preCreate = handler;
+    } };
     let opened = 0;
     foundry.applications.api.DialogV2 = { wait: async () => { opened++; return null; } };
     registerCreationAutoOpen();
+    const options = { renderSheet: true };
+    preCreate(actor, { type: 'unit', system: {} }, options, game.user.id);
+    assert.equal(options.renderSheet, false, 'the new sheet waits so it cannot cover the wizard');
+    for (const data of [{ type: 'unit', items: [{}] }, { type: 'mapObject' }]) {
+      const kept = { renderSheet: true };
+      preCreate(actor, data, kept, game.user.id);
+      assert.equal(kept.renderSheet, true, 'other actors open their sheets normally');
+    }
+    let sheetRenders = 0;
+    let deletions = 0;
+    actor.sheet = { rendered: false, render() { sheetRenders++; } };
+    actor.delete = async () => { deletions++; game.actors.delete(actor.id); };
     const settle = () => new Promise(resolve => setTimeout(resolve, 10));
     for (const user of [player, gm]) {
       game.user = user;
+      game.actors = new Map([[actor.id, actor]]);
       created(actor, {}, user.id);
       await settle();
     }
     assert.equal(opened, 2, 'the wizard opens for the player or GM who creates a new unit');
+    assert.deepEqual([deletions, sheetRenders], [2, 0], 'closing the wizard early discards the unfinished unit');
+    created(actor, {}, game.user.id);
+    await settle();
+    assert.deepEqual([deletions, sheetRenders], [2, 0], 'an already-removed unit is not deleted twice or shown');
+
+    game.actors = new Map([[actor.id, actor]]);
+    foundry.applications.api.DialogV2 = { wait: async () => { opened++; throw new Error('dialog failure'); } };
+    created(actor, {}, game.user.id);
+    await settle();
+    assert.deepEqual([deletions, sheetRenders], [2, 1], 'an unexpected failure keeps the unit and shows its sheet');
+    opened = 0;
+    foundry.applications.api.DialogV2 = { wait: async () => { opened++; return null; } };
     created(actor, {}, 'someone-else');
     created({ ...actor, type: 'mapObject' }, {}, game.user.id);
     created({ ...actor, pack: 'world.units' }, {}, game.user.id);
     actor.system.money = 5;
     created(actor, {}, game.user.id);
     await settle();
-    assert.equal(opened, 2, 'other users, non-units, compendium entries and filled characters do not open it');
+    assert.equal(opened, 0, 'other users, non-units, compendium entries and filled characters do not open it');
 
     actor.system.money = 1;
     assert.equal(canStartCreation(actor), false);

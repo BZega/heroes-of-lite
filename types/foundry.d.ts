@@ -36,7 +36,7 @@ declare global {
     getFlag(scope: string, key: string): unknown;
     setFlag(scope: string, key: string, value: unknown): Promise<this>;
     unsetFlag(scope: string, key: string): Promise<this>;
-    sheet?: { render(force?: boolean): unknown } | null;
+    sheet?: { render(force?: boolean): unknown; rendered?: boolean } | null;
   }
 
   /** An embedded collection behaves like a Map with array helpers bolted on. */

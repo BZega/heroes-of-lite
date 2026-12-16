@@ -87,8 +87,9 @@ portrait, level, movement, size, proficiency and Gold; side-by-side panels for
 base and effective combat stats, derived sheet values and traits, non-combat
 stats and starting gear; and skill cards whose effects expand on demand, before
 the explicit confirmation. Earned refinement reminders appear beneath it.
-Closing the wizard before the review cancels it; it does not reopen later, so
-finish such characters through the normal sheet. Grants happen only on review.
+Closing the wizard before the review deletes the new, unfinished unit so no
+half-made characters are left behind; its sheet opens only after creation is
+finished or sent to the GM. Grants happen only on review.
 Characters already holding Gold, skills or items are never overwritten: finish
 those characters through the normal sheet instead.
 Finalization requires a connected active GM, who serializes requests and

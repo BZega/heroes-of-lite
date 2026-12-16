@@ -500,17 +500,38 @@ export function canStartCreation(actor: Actor): boolean {
 
 /** Run guided creation for the user who just made a new, empty Unit actor; imports and copies keep their data. */
 export function registerCreationAutoOpen(): void {
+  // Foundry opens a new actor's sheet over everything else; hold it until the wizard is done.
+  Hooks.on('preCreateActor', (_actor: Actor, data: Record<string, any>, options: Record<string, unknown>, userId: string) => {
+    if (userId !== game.user.id || data.type !== 'unit' || options.pack || data.items?.length || data.system?.money
+      || (data.system?.skills ?? []).some(Boolean) || data.flags?.[SYSTEM_ID]?.creationComplete) return;
+    options.renderSheet = false;
+  });
   Hooks.on('createActor', (actor: Actor & { pack?: string | null }, _options: unknown, userId: string) => {
     if (userId !== game.user.id || actor.type !== 'unit' || actor.pack || !canStartCreation(actor)) return;
-    void openCreation(actor).catch(error => {
+    const showSheet = (): void => { if (!actor.sheet?.rendered) void actor.sheet?.render(true); };
+    void openCreation(actor).then(async outcome => {
+      // A unit abandoned mid-wizard would otherwise linger as an unfinished character.
+      if (outcome === 'cancelled') {
+        if (game.actors.get(actor.id) && !actor.flags?.[SYSTEM_ID]?.['creationComplete']) {
+          await actor.delete();
+          ui.notifications.info(`${actor.name} was discarded because character creation was closed before it finished.`);
+        }
+        return;
+      }
+      showSheet();
+    }).catch(error => {
       console.error('HoL | Character creation failed:', error);
       ui.notifications.error(error instanceof Error ? error.message : 'Character creation failed.');
+      showSheet();
     });
   });
 }
 
-/** A saved draft never grants anything until the explicit review confirmation. */
-export async function openCreation(actor: Actor): Promise<void> {
+/**
+ * A saved draft never grants anything until the explicit review confirmation.
+ * @returns How the wizard ended: finished locally, sent to the GM, or closed before finishing.
+ */
+export async function openCreation(actor: Actor): Promise<'completed' | 'requested' | 'cancelled'> {
   if (!actor.isOwner) throw new Error('You do not control this character.');
   if (actor.flags?.[SYSTEM_ID]?.['creationComplete']) throw new Error('This character has already completed creation.');
   if (actor.items.size || actor.system.money || (actor.system.skills ?? []).some(Boolean)) {
@@ -526,16 +547,22 @@ export async function openCreation(actor: Actor): Promise<void> {
   while (true) {
     const step = draft.step;
     const titles = ['Identity', 'Combat points', 'Non-combat points', 'Skills', 'Review'];
-    let content = `<p>Step ${step + 1} of 5 &middot; ${titles.join(' &rarr; ')}</p>`;
+    const field = (label: string, control: string): string =>
+      `<label class="hol-creation-field"><span>${label}</span>${control}</label>`;
+    let content = `<ol class="hol-creation-progress">${titles.map((title, index) =>
+      `<li class="${index === step ? 'is-current' : index < step ? 'is-done' : ''}">${title}</li>`).join('')}</ol>`;
     if (step === 0) {
-      content += `<label>Starting level (GM-authorized)<input name="level" type="number" min="1" value="${draft.level}" ${game.user.isGM ? '' : 'readonly'}></label>`
-        + `<label>Movement ${select('movementType', { infantry: 'Infantry (Move 5)', cavalry: 'Cavalry (Move 7)', flier: 'Flier (Move 6)', armor: 'Armor (Move 4, Con +2)' }, draft.movementType)}</label>`
-        + `<label>Proficiency ${select('weaponProficiency', Object.fromEntries(Object.entries(WEAPON_GROUP_LABELS).filter(([key]) => STARTING_WEAPONS[key])), draft.weaponProficiency)}</label>`
-        + `<label>Size ${select('size', { small: 'Small (1)', medium: 'Medium (2)', large: 'Large (3)' }, draft.size)}</label>`;
+      content += '<div class="hol-creation-fields">'
+        + field('Starting level (GM-authorized)', `<input name="level" type="number" min="1" value="${draft.level}" ${game.user.isGM ? '' : 'readonly'}>`)
+        + field('Movement', select('movementType', { infantry: 'Infantry (Move 5)', cavalry: 'Cavalry (Move 7)', flier: 'Flier (Move 6)', armor: 'Armor (Move 4, Con +2)' }, draft.movementType))
+        + field('Proficiency', select('weaponProficiency', Object.fromEntries(Object.entries(WEAPON_GROUP_LABELS).filter(([key]) => STARTING_WEAPONS[key])), draft.weaponProficiency))
+        + field('Size', select('size', { small: 'Small (1)', medium: 'Medium (2)', large: 'Large (3)' }, draft.size))
+        + '</div>';
     } else if (step === 1 || step === 2) {
       content += allocationContent(draft, step === 1);
     } else if (step === 3) {
-      content += '<p>Choose your movement bonus and your Level 1 skill. Additional slots unlock every 5 levels. Select <strong>Update / Continue</strong> to refresh prerequisites after changing a choice.</p>';
+      content += '<p class="hol-creation-hint">Choose your movement bonus and your Level 1 skill. Additional slots unlock every 5 levels. Select <strong>Update / Continue</strong> to refresh prerequisites after changing a choice.</p>';
+      content += '<div class="hol-creation-fields">';
       const known: Item[] = [];
       const slots = draft.skills.map(id => id === 'personal.custom' ? CUSTOM_PERSONAL : catalog.find(item => sourceId(item) === id));
       for (let index = 0; index < skillCapForLevel(draft.level); index++) {
@@ -547,17 +574,20 @@ export async function openCreation(actor: Actor): Promise<void> {
         const options = Object.fromEntries(choices.map(item => [sourceId(item), `${item.name} (${item.system.type})`]));
         if ((game.user.isGM || creationPermissions(actor).personal)
           && !skillSlotError(CUSTOM_PERSONAL, index, slots, draft.level)) options['personal.custom'] = 'GM-approved personal skill (custom)';
-        content += `<label>${index === 0 ? 'Movement bonus' : `Level ${context.level} skill`}${select(`skill${index}`, options, draft.skills[index] ?? '')}</label>`;
+        content += field(index === 0 ? 'Movement bonus' : `Level ${context.level} skill`, select(`skill${index}`, options, draft.skills[index] ?? ''));
         if (draft.skills[index] === 'personal.custom' && options['personal.custom']) {
-          content += `<label>Personal skill name<input name="personalName" value="${escapeHTML(draft.personal?.name)}"></label><label>GM-approved background and effect<textarea name="personalEffect">${escapeHTML(draft.personal?.effect)}</textarea></label><p>Custom written effects are resolved manually unless implemented by supported system tags.</p>`;
+          content += field('Personal skill name', `<input name="personalName" value="${escapeHTML(draft.personal?.name)}">`)
+            + field('GM-approved background and effect', `<textarea name="personalEffect" rows="3">${escapeHTML(draft.personal?.effect)}</textarea>`)
+            + '<p class="hol-creation-effect">Custom written effects are resolved manually unless implemented by supported system tags.</p>';
           continue;
         }
         const selected = choices.find(item => sourceId(item) === draft.skills[index]);
         if (selected) {
-          content += `<p>${escapeHTML(selected.system.effect)}</p>`;
+          content += `<p class="hol-creation-effect">${escapeHTML(selected.system.effect)}</p>`;
           known.push(selected);
         } else if (index >= 1) break;
       }
+      content += '</div>';
     } else {
       content += creationSummary(actor, draft, catalog);
     }
@@ -566,7 +596,7 @@ export async function openCreation(actor: Actor): Promise<void> {
     const result = await foundry.applications.api.DialogV2.wait({
       window: { title: `Create Character - ${titles[step]}` }, content,
       classes: ['hol-creation'], rejectClose: false,
-      ...(step === 4 ? { position: { width: 720 } } : {}),
+      position: { width: step === 4 ? 720 : 460 },
       render: (_event: Event, dialog: { element: HTMLElement }) => {
         bindAllocationCounters(dialog.element, draft);
         bindSkillSlots(dialog.element);
@@ -579,7 +609,7 @@ export async function openCreation(actor: Actor): Promise<void> {
           callback: (_event: Event, button: HTMLButtonElement) => ({ ...formValues(button), action: 'next' }) }
       ]
     });
-    if (!result || typeof result !== 'object') return;
+    if (!result || typeof result !== 'object') return 'cancelled';
     const values = result as Record<string, string>;
     if (values.action === 'back') {
       saveStepSelections(draft, step, values);
@@ -615,7 +645,7 @@ export async function openCreation(actor: Actor): Promise<void> {
           const completed = await requestCreation(actor, draft);
           ui.notifications.info(completed ? 'Character created: starting Gold, Herb, weapon and skills granted.'
             : 'Character creation sent to the active GM. Watch the private request in chat for the result.');
-          return;
+          return completed ? 'completed' : 'requested';
         }
         draft.step++;
       } catch (error) {
