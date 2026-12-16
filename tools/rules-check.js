@@ -1561,6 +1561,8 @@ const tests = {
     const oldUsers = game.users;
     const oldDocument = globalThis.document;
     const oldCombat = game.combat;
+    const oldActors = game.actors;
+    game.actors = new Map([hero, enemy, rival, cured].map(actor => [actor.id, actor]));
     game.users = { activeGM: { isSelf: true } };
     game.combat = combat;
     globalThis.document = { createElement: () => ({ set textContent(value) { this.innerHTML = value; }, innerHTML: '' }) };
@@ -1571,7 +1573,18 @@ const tests = {
       await assignUnitType(combat, ['c1'], 'Army');
       await assert.rejects(advanceUnitPhase(combat), /Assign every unit/);
       await assignUnitType(combat, ['c2'], 'Bandits');
+      hero.system.activeSupport = cured.id;
+      cured.system.activeSupport = hero.id;
+      hero.system.supports = { [cured.id]: 'B' };
+      cured.system.supports = { [hero.id]: 'A' };
+      await assert.rejects(advanceUnitPhase(combat), /mutual support with matching ranks/);
+      assert.equal(phaseState(combat).index, -1);
+      assert.equal(phaseState(combat).blocked, undefined);
+      assert.equal(hero.system.resources.hp.value, 10, 'invalid supports do not begin phase effects');
+      cured.system.supports[hero.id] = 'B';
       await advanceUnitPhase(combat);
+      assert.deepEqual(combat.flags['heroes-of-lite'].supportChoices[hero.id], { partnerId: cured.id, rank: 'B' });
+      assert.equal(combat.flags['heroes-of-lite'].supportChoices[rival.id].partnerId, '');
       assert.equal(phaseState(combat).blocked, false);
       assert.equal(hero.system.resources.hp.value, 13);
       assert.equal(enemy.system.resources.hp.value, 15);
@@ -1608,6 +1621,7 @@ const tests = {
     } finally {
       game.users = oldUsers;
       game.combat = oldCombat;
+      game.actors = oldActors;
       globalThis.document = oldDocument;
     }
   },
@@ -3262,6 +3276,25 @@ tests['Players cannot change optional permissions, reset grant receipts or direc
     ]) assert.equal(await UnitActor.prototype._preUpdate.call(actor, changes, {}, game.user), false);
     actor.flags = { 'heroes-of-lite': { creationComplete: true } };
     assert.equal(await UnitActor.prototype._preUpdate.call(actor, { 'flags.heroes-of-lite.creationComplete': false }, {}, game.user), false);
+  });
+};
+
+tests['Actor document updates cannot change support selections or ranks during an encounter'] = async () => {
+  const { default: UnitActor } = await import('../modules/documents/holActor.ts');
+  await withCreationFixture(async ({ actor, warnings }) => {
+    actor.system.activeSupport = 'partner';
+    actor.system.supports = { partner: 'B' };
+    const previous = game.combat;
+    game.combat = { round: 1, combatants: [{ actor }], flags: {} };
+    try {
+      for (const user of [game.user, { id: 'gm', isGM: true }]) {
+        for (const changes of [{ 'system.activeSupport': '' }, { system: { activeSupport: 'someone-else' } },
+          { 'system.supports.partner': 'S' }, { system: { supports: { partner: 'A' } } }]) {
+          assert.equal(await UnitActor.prototype._preUpdate.call(actor, changes, {}, user), false);
+          assert.match(warnings.at(-1), /locked/);
+        }
+      }
+    } finally { game.combat = previous; }
   });
 };
 

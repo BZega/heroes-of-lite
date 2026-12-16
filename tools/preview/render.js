@@ -107,7 +107,7 @@ export const WINDOWS = [
     icon: 'khanda',
     template: 'character-sheet.html',
     classes: 'actor-sheet character-sheet battle-active',
-    context: actorContext,
+    context: { ...actorContext, supportsLocked: true },
     width: 1100,
     height: 760
   },
@@ -262,7 +262,7 @@ export const WINDOWS = [
     template: 'action-menu.html',
     dir: 'apps',
     classes: 'action-menu',
-    context: actionMenuContext,
+    context: { ...actionMenuContext, isGM: true, canResetMovement: true, movementOverride: false },
     width: 320,
     height: 640
   },

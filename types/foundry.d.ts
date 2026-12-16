@@ -114,7 +114,7 @@ declare global {
     readonly actor: Actor | null;
     readonly actorLink: boolean;
     readonly parent: Scene | null;
-    readonly object: { center: Point; checkCollision(destination: Point, options: { origin?: Point; type: 'move'; mode: 'any' }): boolean } | null;
+    readonly object: { center: Point; visible?: boolean; checkCollision(destination: Point, options: { origin?: Point; type: 'move'; mode: 'any' }): boolean } | null;
     texture: { src: string };
     move(waypoints: MovementWaypoint[], options?: Record<string, unknown>): Promise<boolean>;
   }
@@ -203,6 +203,7 @@ declare global {
   }
 
   class Combatant extends FoundryDocument {
+    readonly parent: Combat;
     readonly actor: Actor | null;
     readonly token: TokenDocument | null;
     readonly hidden: boolean;
@@ -271,6 +272,7 @@ declare global {
     scenes: WorldCollection<Scene>;
     packs: WorldCollection<CompendiumCollection> & { get(id: string): CompendiumCollection | undefined };
     combat: Combat | null;
+    combats?: WorldCollection<Combat>;
     users: { activeGM: GameUser | null; get(id: string): GameUser | undefined; contents: GameUser[] };
     user: GameUser;
     settings: GameSettings;
@@ -300,6 +302,12 @@ declare global {
   }
 
   interface Canvas {
+    interface?: { grid: {
+      addHighlightLayer(name: string): unknown;
+      destroyHighlightLayer(name: string): void;
+      highlightPosition(name: string, options: Point & { color: number; border: number; alpha: number }): void;
+    } };
+    visibility?: { testVisibility(point: Point, options: { tolerance: number; object: Token }): boolean };
     perception: { update(flags: { refreshVision?: boolean; initializeVision?: boolean }): void };
     grid: { size: number; distance: number } | null;
     tokens: { controlled: Token[]; placeables: Token[] } | null;

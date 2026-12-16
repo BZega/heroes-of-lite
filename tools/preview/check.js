@@ -96,6 +96,14 @@ async function run() {
       await page.goto(`http://127.0.0.1:${port}/tools/preview/out/${win.slug}.html`);
       await page.waitForSelector('html[data-ready="true"]');
 
+      if (win.classes.includes('character-sheet')) {
+        const controls = await page.locator('[data-action="setActiveSupport"], select[name^="system.supports."]').all();
+        if (!controls.length) failures.push(`${win.slug}: missing support controls`);
+        for (const control of controls) {
+          if (await control.isDisabled() !== !!win.context.supportsLocked) failures.push(`${win.slug}: incorrect encounter support lock`);
+        }
+      }
+
       if (win.classes.includes('commerce-app')) {
         if (!(await page.locator('.commerce-header h2').isVisible())) failures.push(`${win.slug}: missing service title`);
         if (win.context.showTabs && await page.locator('.commerce-tabs button').count() < 15) {
@@ -256,6 +264,10 @@ async function run() {
       }
 
       if (win.slug === 'action-menu') {
+        if (!await page.getByRole('button', { name: 'Force Reset Movement', exact: true }).isEnabled()
+          || !await page.getByRole('button', { name: 'GM Movement Override: OFF', exact: true }).isVisible()) {
+          failures.push('action-menu: GM movement controls are missing or inaccessible');
+        }
         const movement = await page.locator('.command-detail').innerText();
         if (!movement.includes('3 / 7 used') || !movement.includes('4 remaining')) {
           failures.push('action-menu: movement usage and remaining allowance are missing');

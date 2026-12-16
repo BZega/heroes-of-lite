@@ -406,9 +406,11 @@
                     <div class="tab" data-tab="supports">
                         <h3>Support Partners</h3>
                         <p class="hol-hint">
-                            One support may be active per map. The pairing must be mutual, and the
+                            Choose one active support before the map begins; it stays locked for the encounter.
+                            The pairing and rank must agree on both sheets, and the
                             bonus only applies while both units are within 2 tiles of each other.
                         </p>
+                        {{#if supportsLocked}}<p class="hol-hint">Support choices and ranks are locked until this encounter ends.</p>{{/if}}
                         {{#if isInfantry}}
                         <div class="form-group">
                             <label>Bonus Line Granted to Partner</label>
@@ -425,13 +427,14 @@
                             <div class="hol-slot support-entry{{#if this.isActive}} is-active-support{{/if}}">
                                 <div class="slot-body">
                                     <span class="item-name">{{this.name}}</span>
-                                    <select name="system.supports.{{this.id}}">
+                                    <select name="system.supports.{{this.id}}" {{#if ../supportsLocked}}disabled{{/if}}>
                                         <option value="C" {{#if (eq this.level "C")}}selected{{/if}}>C</option>
                                         <option value="B" {{#if (eq this.level "B")}}selected{{/if}}>B</option>
                                         <option value="A" {{#if (eq this.level "A")}}selected{{/if}}>A</option>
                                         <option value="S" {{#if (eq this.level "S")}}selected{{/if}}>S</option>
                                     </select>
                                     <button type="button"
+                                            {{#if ../supportsLocked}}disabled{{/if}}
                                             class="hol-status-chip{{#if this.isActive}} is-active{{/if}}"
                                             data-action="setActiveSupport"
                                             data-support-id="{{this.id}}"
@@ -440,7 +443,9 @@
                                         {{#if this.isActive}}Active{{else}}Set Active{{/if}}
                                     </button>
                                     {{#if this.isActive}}
+                                    {{#if this.rankConflict}}<span class="hol-tag">Ranks disagree - no support bonus</span>{{else}}
                                     <span class="hol-tag">{{this.bonusText}}</span>
+                                    {{/if}}
                                     {{/if}}
                                 </div>
                             </div>

@@ -8,6 +8,7 @@ import { combatArtCost } from '../combat/techniques.ts';
 import { readMapObject } from '../mapObjects/state.ts';
 import { readDeferredKOState, reviewForACause } from '../personalSkills.ts';
 import { divisionHealingBlocked } from '../combat/bosses.ts';
+import { supportUpdateError } from '../automation/supports.ts';
 
 export function pointUpdate(
   system: Record<string, any>, changes: Record<string, any>
@@ -62,6 +63,11 @@ export default class HeroesOfLiteActor extends Actor {
       if (current.resources.hp.value === 0 && next.wallIds !== current.wallIds) throw new Error('Repair the object before changing its linked walls.');
     }
     if (this.type === 'unit') {
+      const supportError = supportUpdateError(this, changes);
+      if (supportError) {
+        ui.notifications.error(supportError);
+        return false;
+      }
       const read = (path: string): unknown => Object.hasOwn(changes, path) ? changes[path]
         : path.split('.').reduce<unknown>((object, key) =>
           object && typeof object === 'object' ? (object as Record<string, unknown>)[key] : undefined, changes);

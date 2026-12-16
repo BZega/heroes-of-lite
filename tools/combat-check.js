@@ -11,6 +11,7 @@ import { triangleRelation } from '../modules/rules.ts';
 import { availableCombatStrategies, validateCombatStrategies } from '../modules/combat/strategies.ts';
 import { availableCombatTechniques, validateTechniqueSelections } from '../modules/combat/techniques.ts';
 import { reactToStrike } from '../modules/combat/reflexes.ts';
+import { applyBoardBenefits } from '../modules/combat/boardSkills.ts';
 
 const refineSeeds = JSON.parse(await readFile(new URL('../data/seed/refines.json', import.meta.url), 'utf8'));
 const refineTags = id => refineSeeds.find(refine => refine.id === `refine.${id}`).tags;
@@ -157,15 +158,94 @@ const tests = {
     assert.equal(step.value.deferredKO.defender, undefined);
   },
   'Reciprocal charges exactly five HP after initiating, never when defending': () => {
-    const reciprocal = profile({ group: 'curse', tagGroups: [refineTags('reciprocal')] });
+    const reciprocal = profile({ group: 'curse', tagGroups: [
+      ['status:poisoned', 'requires:hit'], refineTags('reciprocal'), ['status:broken', 'requires:hit']
+    ] });
     const unarmed = profile({ group: null, hp: 100 });
-    const result = resolveCombat(buildForecast({ attacker: reciprocal, defender: unarmed }),
-      { attacker: { hp: 30, maxHp: 30 }, defender: { hp: 100, maxHp: 100 } }, () => 10);
-    assert.equal(result.hp.attacker, 25);
-    assert.equal(result.postCombat.filter(entry => entry.target === 'attacker' && entry.type === 'damage').length, 1);
+    for (const [hp, roll] of [[100, 10], [100, 1], [1, 20]]) {
+      const defender = { ...unarmed, currentHP: hp };
+      const result = resolveCombat(buildForecast({ attacker: reciprocal, defender }),
+        { attacker: { hp: 30, maxHp: 30 }, defender: { hp, maxHp: 100 } }, () => roll);
+      assert.equal(result.hp.attacker, 25, `foe HP ${hp}, roll ${roll}`);
+      assert.equal(result.postCombat.filter(entry => entry.target === 'attacker' && entry.type === 'damage').length, 1);
+    }
     const reverse = resolveCombat(buildForecast({ attacker: unarmed, defender: reciprocal }),
       { attacker: { hp: 100, maxHp: 100 }, defender: { hp: 30, maxHp: 30 } }, () => 10);
     assert(!reverse.postCombat.some(entry => entry.type === 'damage'));
+  },
+  'Post-combat damage and Reciprocal spend markers without overflowing into the new bar': () => {
+    const attacker = profile({ currentHP: 3, tagGroups: [refineTags('reciprocal'), ['effect:postCombatDamage:5', 'status:poisoned']] });
+    const defender = profile({ group: null, currentHP: 3,
+      skillList: [skill('Grisly Wound', ['effect:postCombatDamage:5'])] });
+    attacker.markers = defender.markers = 2;
+    const result = resolveCombat(buildForecast({ attacker, defender }),
+      { attacker: { hp: 3, maxHp: 30 }, defender: { hp: 3, maxHp: 30 } }, () => 1);
+    assert.deepEqual(result.markersSpent, { attacker: 1, defender: 1 });
+    assert.deepEqual(result.hp, { attacker: 30, defender: 30 });
+    assert.deepEqual(result.defeated, { attacker: false, defender: false });
+    assert.deepEqual(result.postCombat, [], 'fresh HP bars do not retain pending damage or statuses');
+  },
+  'Grisly Wound triggers for defenders who cannot counter, including a defeated owner': () => {
+    const grisly = skill('Grisly Wound', skillSeeds.find(seed => seed.id === 'skill.grisly-wound').tags);
+    for (const options of [{ group: null }, { range: { min: 2, max: 2 } },
+      { status: { blocksCounter: true } }, { currentHP: 1 }]) {
+      const attacker = profile();
+      const defender = profile({ skillList: [grisly], ...options });
+      const result = resolveCombat(buildForecast({ attacker, defender }),
+        { attacker: { hp: 30, maxHp: 30 }, defender: { hp: defender.currentHP, maxHp: 30 } }, () => 10);
+      assert.equal(result.hp.attacker, 25);
+      assert.equal(result.postCombat.filter(entry => entry.target === 'attacker' && entry.amount === 5).length, 1);
+    }
+    const invalid = buildForecast({ attacker: profile({ group: null }), defender: profile({ skillList: [grisly] }) });
+    const result = resolveCombat(invalid, { attacker: { hp: 30, maxHp: 30 }, defender: { hp: 30, maxHp: 30 } }, () => 10);
+    assert.deepEqual(result.postCombat, []);
+  },
+  'Dazzling Staff forbids either holder from countering, overriding priority and range skills': () => {
+    const dazzling = skill('Dazzling Staff', skillSeeds.find(seed => seed.id === 'skill.dazzling-staff').tags);
+    for (const holder of ['attacker', 'defender']) {
+      const attacker = profile({ skills: ['opportunist'], skillList: holder === 'attacker' ? [dazzling] : [] });
+      const defender = profile({ skillList: [
+        skill('Vantage', ['priority:attackFirst']), skill('Distant Counter', ['enable:counterAtAnyRange']),
+        ...(holder === 'defender' ? [dazzling] : [])
+      ] });
+      const forecast = buildForecast({ attacker, defender });
+      assert.equal(forecast.attacker.canAct, true);
+      assert.equal(forecast.defender.canAct, false);
+      assert(forecast.order.every(entry => entry.side === 'attacker'));
+      assert.equal(forecast.attacker.power, 20, 'Opportunist sees the same counter restriction');
+    }
+  },
+  'Gamble noncriticals cannot inflict on-hit statuses, including against Monstrous': () => {
+    for (const monstrous of [false, true]) {
+      const attacker = profile({ tags: ['status:poisoned', 'requires:hit'] });
+      const defender = profile({ group: null, hp: 100, avoid: 10, skills: monstrous ? ['monstrous'] : [] });
+      const forecast = buildForecast({ attacker, defender, context: { attackerStrategies: ['gamble'] } });
+      const state = { attacker: { hp: 30, maxHp: 30 }, defender: { hp: 100, maxHp: 100 } };
+      const miss = resolveCombat(forecast, state, () => 10);
+      assert.equal(miss.log[0].hit, false);
+      assert.equal(miss.log[0].statusHit, false);
+      assert.deepEqual(miss.postCombat, []);
+      assert(resolveCombat(forecast, state, () => 20).postCombat.some(entry => entry.status === 'poisoned'));
+      if (monstrous) {
+        const lowStatus = resolveCombat(forecast, state, fixedRolls([20, 1]));
+        assert.equal(lowStatus.log[0].crit, true);
+        assert.deepEqual(lowStatus.postCombat, []);
+      }
+    }
+  },
+  'Shocked fixes Avoid after conditional and board bonuses but preserves critical-specific modifiers': () => {
+    const defender = profile({ avoid: 0, critAvoid: 15, status: { keys: ['shocked'] },
+      skillList: [skill('Conditional Avoid', ['role:defender', 'grant:avoid:9'])] });
+    const board = { stats: {}, hit: 0, avoid: 7, active: [], alliesWithin: () => 0 };
+    const prepared = applyBoardBenefits(defender, board);
+    assert.equal(prepared.derived.avoid, 0);
+    assert.equal(prepared.derived.critAvoid, 15);
+    const attacker = profile({ tags: ['mod:enemyCritAvoid:-5'] });
+    const forecast = buildForecast({ attacker, defender, context: { defenderBoard: board } });
+    assert.equal(forecast.attacker.avoid, 0);
+    assert.equal(forecast.attacker.critAvoidTarget, 10);
+    const result = resolveCombat(forecast, { attacker: { hp: 30, maxHp: 30 }, defender: { hp: 30, maxHp: 30 } }, () => 1);
+    assert.equal(result.log[0].hit, true);
   },
   'Siege uses only weapon power and never follows up': () => {
     const attacker = profile({ group: 'siege', atk: 100, spd: 30, range: { min: 3, max: 10 } });

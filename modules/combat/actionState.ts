@@ -100,6 +100,10 @@ export async function spendWholeAction(token: Token, requirePhase = false): Prom
 export function halfActionsUsed(token: Token, allowSpent = false): number {
   const combatant = availableWholeAction(token, true, true, allowSpent)!;
   const state = phaseState(game.combat)!;
+  return recordedHalfActions(combatant, state.round, state.types[state.index]!);
+}
+
+export function recordedHalfActions(combatant: Combatant, round: number, type: string): number {
   const value = combatant.flags?.[SYSTEM_ID]?.['halfActions'];
   if (value === undefined) return 0;
   if (!value || typeof value !== 'object') throw new Error('Invalid half action state; the GM must correct it.');
@@ -108,7 +112,7 @@ export function halfActionsUsed(token: Token, allowSpent = false): number {
     || !Number.isInteger(data.count) || Number(data.count) < 0 || Number(data.count) > 2) {
     throw new Error('Invalid half action state; the GM must correct it.');
   }
-  return data.round === state.round && data.type === state.types[state.index] ? Number(data.count) : 0;
+  return data.round === round && data.type === type ? Number(data.count) : 0;
 }
 
 export async function spendHalfAction(token: Token): Promise<void> {

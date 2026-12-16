@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
-import { movementCost, movementState, registerMovementAutomation, resolveAuthoritativeMovement } from '../modules/combat/movement.ts';
+import { gmMovementOverride, movementCost, movementState, reachableMovement, registerMovementAutomation,
+  resolveAuthoritativeMovement, resolveMovementReset, toggleMovementOverride } from '../modules/combat/movement.ts';
+import { registerRangeOverlay, tacticalRange } from '../modules/combat/rangeOverlay.ts';
 import { createTerrainTile, profileAtTargetCell, registerTerrainAutomation, syncSceneTerrain, syncTokenTerrain, terrainAtCell, terrainForToken } from '../modules/automation/terrain.ts';
 import { registerCombatAuthority } from '../modules/combat/authority.ts';
 import { statusEffectData } from '../modules/effects/statuses.ts';
@@ -10,7 +12,7 @@ import { buildUnitProfile, terrainEffectsFor, terrainMoveCost } from '../modules
 import { buildForecast } from '../modules/combat/engine.ts';
 import { evaluateSkills } from '../modules/combat/skillEffects.ts';
 import { advanceUnitPhase } from '../modules/combat/phases.ts';
-import { requestEquipment, requestRescue, requestMovementSkill, resolveAuthoritativeActionSkill, resolveAuthoritativeActivation, resolveAuthoritativeCombat, resolveAuthoritativeWait } from '../modules/combat/authority.ts';
+import { requestEquipment, requestRescue, requestMovementSkill, requestMovementReset, resolveAuthoritativeActionSkill, resolveAuthoritativeActivation, resolveAuthoritativeCombat, resolveAuthoritativeWait } from '../modules/combat/authority.ts';
 import { validateTransform } from '../modules/combat/actions.ts';
 import { guidanceAvailable, offerPostCombatMovement, pendingMovement, resolveMovementSkill, teleportDestinations } from '../modules/combat/skillMovement.ts';
 import { rescueTurnKey } from '../modules/combat/rescue.ts';
@@ -69,7 +71,8 @@ function fixture() {
     for (const callback of callbacks.get(name) ?? []) if (callback(...args) === false) return false;
     return true;
   };
-  globalThis.Hooks = { on(name, fn) { const list = callbacks.get(name) ?? []; list.push(fn); callbacks.set(name, list); return list.length; } };
+  globalThis.Hooks = { on(name, fn) { const list = callbacks.get(name) ?? []; list.push(fn); callbacks.set(name, list); return list.length; },
+    callAll: (name, ...args) => { call(name, ...args); } };
   const warnings = [];
   globalThis.ui = { notifications: { warn: text => warnings.push(text), error: text => warnings.push(text), info() {} } };
   const gm = { id: 'gm', isGM: true, isSelf: true, targets: new Set() };
@@ -279,6 +282,145 @@ async function withMapObjects(run) {
 }
 
 const tests = {
+  'Reachable tiles use weighted terrain, legal detours, walls and allied transit without allied endpoints': () => {
+    const f = fixture();
+    f.scene.dimensions = { sceneX: 0, sceneY: 0, sceneWidth: 2000, sceneHeight: 2000 };
+    f.tile('forest', 100);
+    const has = (points, x, y = 0) => points.some(point => point.x === x && point.y === y);
+    assert(!has(reachableMovement(f.token, f.doc, 2), 200));
+    assert(has(reachableMovement(f.token, f.doc, 3), 200));
+    f.tile('forest', 0, 100); f.tile('forest', 100, 100);
+    assert.equal(movementCost(f.doc, f.path([0], [100, 100])), 3);
+    assert(has(reachableMovement(f.token, f.doc, 3), 100, 100), 'diagonal ruler costs match actual movement');
+    f.scene.tiles.length = 0;
+    const ally = f.addUnit('ally', 100);
+    assert(!has(reachableMovement(f.token, f.doc, 2), 100));
+    assert(has(reachableMovement(f.token, f.doc, 2), 200));
+    f.phases.assignments[ally.entry.id] = 'Enemy';
+    assert(!has(reachableMovement(f.token, f.doc, 2), 200));
+    seedSkill(f.actor, 'pass');
+    assert(has(reachableMovement(f.token, f.doc, 2), 200));
+    f.doc.object.checkCollision = () => true;
+    assert.equal(reachableMovement(f.token, f.doc, 5).length, 1);
+    const obstruct = fixture(), foe = obstruct.addUnit('guard', 200, 100, 'Enemy');
+    seedSkill(foe.actor, 'obstruct');
+    assert(has(reachableMovement(obstruct.token, obstruct.doc, 3), 200));
+    assert(!has(reachableMovement(obstruct.token, obstruct.doc, 3), 300));
+    foe.actor.system.resources.hp.value = 7;
+    assert(has(reachableMovement(obstruct.token, obstruct.doc, 3), 300));
+  },
+  'Red range preserves minimum-range holes, includes outer reach and follows current position without shifting the blue origin': async () => {
+    const f = fixture(), weapon = arm(f.actor);
+    weapon.system.range = { min: 2, max: 3 };
+    const has = (points, x, y = 0) => points.some(point => point.x === x && point.y === y);
+    let range = tacticalRange(f.token);
+    assert(!has(range.currentAttack, 100));
+    assert(has(range.currentAttack, 200));
+    assert(has(range.currentAttack, 300));
+    assert(!has(range.currentAttack, 400));
+    assert(has(range.movement, 500));
+    assert(has(range.attack, 800));
+    assert(!has(range.attack, 900));
+    await f.move(f.path([0], [200]));
+    range = tacticalRange(f.token);
+    assert(has(range.movement, -500), 'blue remains anchored to the recorded start');
+    assert(!has(range.movement, 700));
+    assert(has(range.currentAttack, 0));
+    assert(!has(range.currentAttack, 300));
+    f.phases.index = 1;
+    assert.doesNotThrow(() => tacticalRange(f.token), 'inactive selected units can still preview ranges');
+  },
+  'Range preview does not reveal hidden occupants or traverse visibility-filtered squares': () => {
+    const f = fixture();
+    const hidden = f.addUnit('hidden', 100, 0, 'Enemy');
+    hidden.doc.hidden = true;
+    const has = (range, x) => range.movement.some(point => point.x === x && point.y === 0);
+    assert(!has(tacticalRange(f.token), 100));
+    game.user = f.player;
+    assert(has(tacticalRange(f.token), 100));
+    const range = tacticalRange(f.token, point => point.x <= 0);
+    assert(!range.movement.some(point => point.x > 0));
+    assert(!range.attack.some(point => point.x > 0));
+  },
+  'Reset restores the original position and budget, rejects stale/forged requests and never restores actions or HP': async () => {
+    const f = fixture();
+    f.doc.elevation = 10;
+    await f.move(f.path([0], [200]));
+    const key = movementState(f.token).turnKey;
+    assert.deepEqual(f.doc.flags[SYSTEM].movement.origin, { x: 0, y: 0, elevation: 10 });
+    await assert.rejects(resolveMovementReset(f.token, key, { x: 100, y: 0 }, f.player), /changed/);
+    await assert.rejects(resolveMovementReset(f.token, key, { x: 200, y: 0 }, f.player, true), /Only a GM/);
+    f.entry.flags[SYSTEM] = { halfActions: { count: 1, round: 1, type: 'Player' } };
+    await assert.rejects(resolveMovementReset(f.token, key, { x: 200, y: 0 }, f.player), /actions?/);
+    f.actor.system.resources.hp.value = 8;
+    f.doc.flags[SYSTEM].postCombatMovement = { expired: true };
+    await resolveMovementReset(f.token, key, { x: 200, y: 0 }, f.gm, true);
+    assert.deepEqual([f.doc.x, f.doc.y, movementState(f.token).used, f.actor.system.resources.hp.value], [0, 0, 0, 8]);
+    assert.equal(f.entry.flags[SYSTEM].halfActions.count, 1);
+    assert.equal(f.doc.flags[SYSTEM].postCombatMovement, null);
+    f.entry.flags = {};
+    await f.move(f.path([0], [100]));
+    f.addUnit('occupant', 0);
+    await assert.rejects(resolveMovementReset(f.token, key, { x: 100, y: 0 }, f.player), /occupied/);
+    f.phases.round = 2;
+    await assert.rejects(resolveMovementReset(f.token, key, { x: 100, y: 0 }, f.gm, true), /changed/);
+  },
+  'Player reset requests use the active GM and cannot choose an arbitrary reset destination': async () => {
+    const f = fixture();
+    await f.move(f.path([0], [200]));
+    game.user = f.player; f.gm.isSelf = false;
+    await requestMovementReset(f.token);
+    const message = f.messages.at(-1);
+    assert.equal(message.flags[SYSTEM].movementRequest.reset, true);
+    assert.equal(f.doc.x, 200);
+    game.user = f.gm; f.gm.isSelf = true;
+    f.call('createChatMessage', message, {}, f.player.id);
+    await message.completed;
+    assert.deepEqual([f.doc.x, movementState(f.token).used], [0, 0]);
+  },
+  'GM override is explicit and client-local, bypasses turn limits, and never exempts authoritative player movement': async () => {
+    const f = fixture();
+    assert.equal(gmMovementOverride(), false);
+    toggleMovementOverride();
+    try {
+      f.phases.index = 1;
+      assert.equal(await f.doc.move(f.path([0], [1400])), true);
+      assert.equal(movementState(f.token).used, 0);
+      game.user = f.player;
+      assert.equal(gmMovementOverride(), false);
+      assert.throws(() => toggleMovementOverride(), /Only a GM/);
+      assert.equal(await f.doc.move(f.path([1400], [1500])), false);
+      game.user = f.gm; f.phases.index = 0;
+      await resolveAuthoritativeMovement(f.token, f.path([1400], [1500]), movementState(f.token).turnKey, f.player);
+      assert.equal(movementState(f.token).used, 1);
+    } finally { game.user = f.gm; if (gmMovementOverride()) toggleMovementOverride(); }
+  },
+  'Native grid highlights refresh on movement and clear on deselection and canvas teardown': async () => {
+    const f = fixture();
+    arm(f.actor).system.range = { min: 2, max: 2 };
+    const layers = new Map();
+    canvas.interface = { grid: {
+      addHighlightLayer(name) { layers.set(name, []); },
+      destroyHighlightLayer(name) { layers.delete(name); },
+      highlightPosition(name, point) { layers.get(name).push(point); }
+    } };
+    registerRangeOverlay();
+    f.call('controlToken');
+    await new Promise(resolve => setTimeout(resolve, 80));
+    assert(layers.get('hol-movement').some(point => point.x === 100 && point.y === 0 && point.color === 0x3e8eff));
+    assert(!layers.get('hol-attack-current').some(point => point.x === 100 && point.y === 0));
+    assert(layers.get('hol-attack-current').some(point => point.x === 200 && point.y === 0 && point.color === 0xe64045));
+    await f.move(f.path([0], [100]));
+    await new Promise(resolve => setTimeout(resolve, 80));
+    assert(layers.get('hol-attack-current').some(point => point.x === 300 && point.y === 0));
+    canvas.tokens.controlled = [];
+    f.call('controlToken');
+    await new Promise(resolve => setTimeout(resolve, 80));
+    assert.equal(layers.size, 0);
+    f.call('controlToken'); f.call('canvasTearDown');
+    await new Promise(resolve => setTimeout(resolve, 80));
+    assert.equal(layers.size, 0);
+  },
   'Unconditional passive stat grants are profiled once for combat and non-combat consumers': () => {
     const f = fixture();
     for (const key of ['celerity', 'hp-3', 'attack-2', 'speed-2', 'dexterity-2', 'defense-2',
@@ -1177,9 +1319,15 @@ const tests = {
     const menu = Object.assign(Object.create(HolActionMenu.prototype), { token: f.token });
     let context = await menu._prepareContext();
     assert.deepEqual([context.movementUsed, context.movementTotal, context.movementRemaining], [0, 5, 5]);
+    assert.equal(context.canResetMovement, false);
     await f.move(f.path([0], [500]));
     context = await menu._prepareContext();
     assert.deepEqual([context.movementUsed, context.movementRemaining, context.movementExhausted], [5, 0, true]);
+    assert.equal(context.canResetMovement, true);
+    foundry.applications.api.DialogV2 = { confirm: async () => true };
+    menu.refresh = () => {};
+    await HolActionMenu.DEFAULT_OPTIONS.actions.resetMovement.call(menu);
+    assert.deepEqual([f.doc.x, movementState(f.token).used], [0, 0]);
     f.phases.round = 2;
     context = await menu._prepareContext();
     assert.deepEqual([context.movementUsed, context.movementRemaining, context.movementExhausted], [0, 5, false]);

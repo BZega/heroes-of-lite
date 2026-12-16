@@ -15,7 +15,7 @@ import { canEquipWeapon } from '../skills.ts';
 import { phaseRound, phaseState, unitPhase } from './phaseState.ts';
 import { applyStaffEffect, validateStaffEffect } from './staff.ts';
 import { boardCombatContext, boardSkillSnapshot, recordCombatHistory } from './boardSkills.ts';
-import { resolveAuthoritativeMovement } from './movement.ts';
+import { movementState, resolveAuthoritativeMovement, resolveMovementReset } from './movement.ts';
 import { rescueCombatContext, rescueTurnKey, resolveAuthoritativeRescue } from './rescue.ts';
 import type { RescueAction } from './rescue.ts';
 import { assertRescueAvailable, isCarried } from './rescueState.ts';
@@ -53,6 +53,8 @@ interface TokenRequest {
 interface MovementRequest extends TokenRequest {
   path: MovementWaypoint[];
   turnKey: string;
+  reset?: boolean;
+  force?: boolean;
 }
 
 interface RescueRequest extends TokenRequest {
@@ -111,7 +113,9 @@ function readMovementRequest(value: unknown): MovementRequest | null {
       || (point.elevation !== undefined && !Number.isFinite(point.elevation))) return null;
     path.push({ x: point.x, y: point.y, ...(point.elevation === undefined ? {} : { elevation: point.elevation }) });
   }
-  return { ...token, path, turnKey: data.turnKey };
+  if (data.reset !== undefined && typeof data.reset !== 'boolean'
+    || data.force !== undefined && typeof data.force !== 'boolean') return null;
+  return { ...token, path, turnKey: data.turnKey, reset: data.reset, force: data.force };
 }
 
 interface ActivationRequest extends TokenRequest {
@@ -508,7 +512,8 @@ async function processMovement(userId: string, request: MovementRequest): Promis
   if (!canvas?.scene || canvas.scene.id !== request.sceneId) throw new Error('The active GM must view the moving unit\'s scene.');
   const token = canvas.tokens?.placeables.find(entry => entry.id === request.attackerId);
   if (!token) throw new Error('The moving unit is no longer on the scene.');
-  await resolveAuthoritativeMovement(token, request.path, request.turnKey, user);
+  if (request.reset) await resolveMovementReset(token, request.turnKey, request.path[0]!, user, request.force);
+  else await resolveAuthoritativeMovement(token, request.path, request.turnKey, user);
 }
 
 async function processRescue(userId: string, request: RescueRequest): Promise<void> {
@@ -593,6 +598,22 @@ export async function requestMovement(token: Token, path: MovementWaypoint[], tu
     content: '<p>Movement requested; awaiting the active GM.</p>',
     whisper: [gm.id, game.user.id],
     flags: { [SYSTEM_ID]: { movementRequest: { sceneId: scene.id, attackerId: token.id, path, turnKey } } }
+  });
+}
+
+export async function requestMovementReset(token: Token, force = false): Promise<void> {
+  const gm = game.users.activeGM, scene = token.document.parent;
+  if (!gm || !scene) throw new Error('An active GM viewing this scene is required to reset movement.');
+  if (!token.actor?.isOwner) throw new Error('You do not control this unit.');
+  if (force && !game.user.isGM) throw new Error('Only a GM may force a movement reset.');
+  const state = movementState(token), from = { x: token.document.x, y: token.document.y };
+  if (gm.isSelf) return resolveMovementReset(token, state.turnKey, from, game.user, force);
+  await ChatMessage.create({
+    content: '<p>Movement reset requested; awaiting the active GM. Actions and other effects are not undone.</p>',
+    whisper: [gm.id, game.user.id],
+    flags: { [SYSTEM_ID]: { movementRequest: {
+      sceneId: scene.id, attackerId: token.id, path: [from, from], turnKey: state.turnKey, reset: true, force
+    } } }
   });
 }
 

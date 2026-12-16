@@ -96,8 +96,9 @@ export function onBeforeStrike(profile: ForecastSide, rng: () => number): {
   const total = value + profile.hit;
   const hitsAvoid = profile.automaticHit || total > profile.avoid;
   const crit = !!hitsAvoid && (profile.automaticCrit || profile.canCrit && total > profile.critAvoidTarget);
-  return { value, dice, total, hit: !!hitsAvoid && (!profile.mods.criticalOnly || crit), crit,
-    statusHit: profile.statusRollLower ? Math.min(...dice) + profile.hit > profile.avoid : !!hitsAvoid };
+  const hit = !!hitsAvoid && (!profile.mods.criticalOnly || crit);
+  return { value, dice, total, hit, crit,
+    statusHit: hit && (!profile.statusRollLower || Math.min(...dice) + profile.hit > profile.avoid) };
 }
 
 /** Apply existing strike and defensive modifiers before HP is reduced. */
@@ -128,20 +129,25 @@ function statusesFromTags(tags: Set<string>): StatusKey[] {
 
 /** Apply post-combat skill and weapon effects and calculate earned Charge. */
 export function onAfterCombat(
-  forecast: CombatForecast, hp: Record<CombatSide, number>, log: CombatLogEntry[]
+  forecast: CombatForecast, hp: Record<CombatSide, number>, log: CombatLogEntry[],
+  applyDamage: (target: CombatSide, amount: number) => void
 ): { postCombat: PostCombatEntry[]; chargeGained: Record<CombatSide, number> } {
   const postCombat: PostCombatEntry[] = [];
   for (const side of ['attacker', 'defender'] as CombatSide[]) {
     const foe: CombatSide = side === 'attacker' ? 'defender' : 'attacker';
     const profile = forecast[side];
-    if (!profile.canAct) continue;
-    if (log.some(entry => entry.combatEnded && !entry.markerSpent)
-      && !log.some(entry => entry.side === side && !entry.combatEnded)) continue;
+    if (!forecast.attacker.canAct || !log.some(entry => !entry.combatEnded || entry.markerSpent)) continue;
 
     if (profile.postCombatDamage && hp[foe] > 0) {
-      hp[foe] = Math.max(0, hp[foe] - profile.postCombatDamage);
+      applyDamage(foe, profile.postCombatDamage);
       postCombat.push({ side, target: foe, type: 'damage', amount: profile.postCombatDamage });
     }
+    if (side === 'attacker' && hp[side] > 0
+      && profile.tagGroups.some(tags => tags.has('target:self') && tags.has('damage:5') && tags.has('requires:initiator'))) {
+      applyDamage(side, 5);
+      postCombat.push({ side, target: side, type: 'damage', amount: 5 });
+    }
+    if (!profile.canAct) continue;
     const inflicted = new Set<StatusKey>();
     for (const tags of profile.tagGroups) {
       if (profile.weaponGroup === 'staff' || hp[foe] <= 0
@@ -151,11 +157,6 @@ export function onAfterCombat(
         if (inflicted.has(status)) continue;
         inflicted.add(status);
         postCombat.push({ side, target: foe, type: 'status', status });
-      }
-      if (side === 'attacker' && hp[side] > 0
-        && profile.tagGroups.some(tags => tags.has('target:self') && tags.has('damage:5') && tags.has('requires:initiator'))) {
-        hp[side] = Math.max(0, hp[side] - 5);
-        postCombat.push({ side, target: side, type: 'damage', amount: 5 });
       }
     }
   }

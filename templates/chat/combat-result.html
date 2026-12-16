@@ -60,6 +60,8 @@
         <span class="{{#if attacker.defeated}}defeated{{/if}}">{{attacker.name}}: {{attacker.hp}} HP</span>
         <span class="{{#if defender.defeated}}defeated{{/if}}">{{defender.name}}: {{defender.hp}} HP</span>
     </footer>
+    {{#if attacker.markersSpent}}<p>{{attacker.name}} spent an HP marker; HP refilled and statuses cleared.</p>{{/if}}
+    {{#if defender.markersSpent}}<p>{{defender.name}} spent an HP marker; HP refilled and statuses cleared.</p>{{/if}}
 
     {{#if defender.defeated}}<div class="hol-chat-ko">{{defender.name}} is knocked out!</div>{{/if}}
     {{#if attacker.defeated}}<div class="hol-chat-ko">{{attacker.name}} is knocked out!</div>{{/if}}

@@ -164,7 +164,8 @@ function buildSide(profile: UnitProfile, foeProfile: UnitProfile, { isInitiator,
 
   const hit = profile.derived.hit + mods.hit + personal.hit
     + (triangle === 'advantage' ? 2 : triangle === 'disadvantage' ? -2 : 0);
-  const avoid = foeProfile.derived.avoid + foeMods.avoid;
+  const shocked = foeProfile.status.keys?.includes('shocked');
+  const avoid = shocked ? 0 : foeProfile.derived.avoid + foeMods.avoid;
 
   // Triangle Adept converts the triangle into full Advantage / Disadvantage (p.33).
   const statusRollLower = foeProfile.skills.has('monstrous') && [...tags].some(tag => tag.startsWith('status:'));
@@ -174,7 +175,7 @@ function buildSide(profile: UnitProfile, foeProfile: UnitProfile, { isInitiator,
   });
 
   // A Killer refine or Wrath lowers the *opponent's* Critical Avoid.
-  const critAvoidTarget = foeProfile.derived.critAvoid + foeMods.avoid
+  const critAvoidTarget = (shocked ? 15 : foeProfile.derived.critAvoid + foeMods.avoid)
     + (numericTag(tags, 'mod:enemyCritAvoid:') ?? 0)
     + mods.enemyCritAvoid;
   const canCrit = !tags.has('limit:noCrit');
@@ -263,11 +264,13 @@ export function buildForecast({ attacker, defender, distance = 1, turn = 1, cont
     const benefits = initiator ? context.attackerPerformance : context.defenderPerformance;
     const foeBenefits = initiator ? context.defenderPerformance : context.attackerPerformance;
     const foe = initiator ? defender : attacker;
+    const selfMods = initiator ? attackerMods : defenderMods;
     const foeMods = initiator ? defenderMods : attackerMods;
     const foeBoard = initiator ? context.defenderBoard : context.attackerBoard;
     const foeStaffCounter = foe.equipped?.group === 'staff' && !foeMods.staffInitiate && !foe.skills.has('wrathful-staff');
     const foeRange = foeStaffCounter ? { min: 1, max: 1 } : foe.equipped?.range;
     const foeCanCounter = !!foe.equipped && !foe.status.blocksCounter && !foeBoard?.magicSealed
+      && !foeMods.disableCounterSelf && !selfMods.disableCounterFoe
       && !(foe.status.blocksMagic && foe.equipped.damageType === 'magical')
       && !!foeRange && (foeMods.counterAtAnyRange || distance >= foeRange.min && distance <= foeRange.max + foeMods.maxRange);
     return {
@@ -312,6 +315,7 @@ export function buildForecast({ attacker, defender, distance = 1, turn = 1, cont
   const defenderInRange = defenderMods.counterAtAnyRange
     || (distance >= d.range.min && distance <= d.range.max);
   d.canAct = d.armed
+    && !defenderMods.disableCounterSelf && !attackerMods.disableCounterFoe
     && d.weaponGroup !== 'siege'
     && !context.defenderBoard?.magicSealed
     && defenderInRange
@@ -470,6 +474,12 @@ export function* combatSteps(
   const deferredKO: Partial<Record<CombatSide, DeferredKOState>> = {};
   const forACauseReviewed: CombatSide[] = [];
   let unequipped: CombatSide | undefined;
+  const spendMarker = (side: CombatSide): boolean => {
+    if (hp[side] > 0 || markersSpent[side] || !(forecast.markers?.[side] ?? 0)) return false;
+    markersSpent[side] += 1;
+    hp[side] = maxHp[side];
+    return true;
+  };
 
   for (const [strike, entry] of forecast.order.entries()) {
     if (hp.attacker <= 0 && !deferred.has('attacker') || hp.defender <= 0 && !deferred.has('defender')) break;
@@ -544,11 +554,7 @@ export function* combatSteps(
         hp[side] = Math.max(0, hp[side] - reflected);
       }
       for (const candidate of ['attacker', 'defender'] as CombatSide[]) {
-        if (hp[candidate] <= 0 && (forecast.markers?.[candidate] ?? 0) > markersSpent[candidate]) {
-          markersSpent[candidate] += 1;
-          hp[candidate] = maxHp[candidate];
-          markerSpent ??= candidate;
-        }
+        if (spendMarker(candidate)) markerSpent ??= candidate;
       }
       if (!markerSpent) for (const candidate of ['attacker', 'defender'] as CombatSide[]) {
         if (hp[candidate] > 0 || deferred.has(candidate) || !forecast[candidate].forACause) continue;
@@ -583,7 +589,11 @@ export function* combatSteps(
     if (markerSpent) break;
   }
 
-  const { postCombat, chargeGained } = onAfterCombat(forecast, hp, log);
+  const { postCombat, chargeGained } = onAfterCombat(forecast, hp, log, (side, amount) => {
+    if (markersSpent[side]) return;
+    hp[side] = Math.max(0, hp[side] - amount);
+    spendMarker(side);
+  });
   for (const side of ['attacker', 'defender'] as CombatSide[]) {
     if (!markersSpent[side]) continue;
     hp[side] = maxHp[side];

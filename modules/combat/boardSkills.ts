@@ -87,9 +87,10 @@ export function applyBoardBenefits(profile: UnitProfile, benefits?: BoardSkillBe
   const totals = { ...profile.totals };
   for (const key of Object.keys(benefits.stats) as StatKey[]) totals[key] += benefits.stats[key] ?? 0;
   const power = profile.derived.power + (benefits.stats.atk ?? 0);
+  const shocked = profile.status.keys?.includes('shocked');
   return { ...profile, totals, derived: { ...profile.derived, power, tri: Math.floor(power / 5),
-    hit: profile.derived.hit + benefits.hit, avoid: profile.derived.avoid + benefits.avoid,
-    critAvoid: profile.derived.critAvoid + benefits.avoid } };
+    hit: profile.derived.hit + benefits.hit, avoid: shocked ? 0 : profile.derived.avoid + benefits.avoid,
+    critAvoid: shocked ? 15 : profile.derived.critAvoid + benefits.avoid } };
 }
 
 export function boardCombatContext(attacker: TokenDocument, defender: TokenDocument): CombatContext {

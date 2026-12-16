@@ -150,6 +150,8 @@ export function evaluateSkills(profile: UnitProfile, ctx: SkillContext): SkillMo
     disablePrioritySkills: false,
     disableFrequencySkills: false,
     counterAtAnyRange: false,
+    disableCounterSelf: false,
+    disableCounterFoe: false,
     staffInitiate: false,
     damageUsesLowerDefRes: false,
     damageVsRes: false,
@@ -225,6 +227,8 @@ export function evaluateSkills(profile: UnitProfile, ctx: SkillContext): SkillMo
         case 'disable:prioritySkills': result.disablePrioritySkills = fired = true; break;
         case 'disable:frequencySkills': result.disableFrequencySkills = fired = true; break;
         case 'enable:counterAtAnyRange': result.counterAtAnyRange = fired = true; break;
+        case 'disable:counter:self': result.disableCounterSelf = fired = true; break;
+        case 'disable:counter:foe': result.disableCounterFoe = fired = true; break;
         case 'enable:staffInitiate': result.staffInitiate = fired = true; break;
         case 'damage:useLower:def|res': result.damageUsesLowerDefRes = fired = true; break;
         case 'damage:vsRes': result.damageVsRes = fired = true; break;

@@ -11,6 +11,8 @@ import { isRescuePlacement } from './rescue.ts';
 import { isSkillPlacement } from './skillMovement.ts';
 import { blocksSpace } from '../mapObjects/state.ts';
 import { isLivingActor, isLivingProfile, hunterGraspActive } from '../personalSkills.ts';
+import { landingError } from './placement.ts';
+import type { UnitProfile } from '../../types/hol.ts';
 
 interface MovementBudget {
   encounterId: string;
@@ -18,6 +20,7 @@ interface MovementBudget {
   type: string;
   used: number;
   canterUsed: number;
+  origin?: MovementWaypoint;
 }
 
 interface ResolvedMovement {
@@ -27,6 +30,28 @@ interface ResolvedMovement {
 }
 
 const resolved = new WeakMap<TokenDocument, ResolvedMovement>();
+const resetting = new WeakSet<TokenDocument>();
+let overrideUser: string | null = null;
+
+export function gmMovementOverride(): boolean {
+  return game.user.isGM && overrideUser === game.user.id;
+}
+
+export function toggleMovementOverride(): void {
+  if (!game.user.isGM) throw new Error('Only a GM may override movement.');
+  overrideUser = gmMovementOverride() ? null : game.user.id;
+  ui.notifications.info(`GM movement override ${gmMovementOverride() ? 'enabled' : 'disabled'}.`);
+  Hooks.callAll('holMovementOverride');
+}
+
+export class MovementPathError extends Error {}
+
+interface MovementAnalysis {
+  profile: UnitProfile;
+  occupants: TokenDocument[];
+  profiles: Map<string, UnitProfile>;
+  terrain: Map<string, { key: string; cost: number }>;
+}
 
 function isEnemyUnit(a: TokenDocument, b: TokenDocument): boolean {
   const first = unitPhase(game.combat, a)?.slice(6).toLowerCase();
@@ -70,7 +95,9 @@ export function movementState(token: Token): {
     const data = previous as Partial<MovementBudget>;
     if (typeof data.encounterId !== 'string' || !Number.isInteger(data.round) || typeof data.type !== 'string'
       || !Number.isInteger(data.used) || Number(data.used) < 0
-      || !Number.isInteger(data.canterUsed) || Number(data.canterUsed) < 0) {
+      || !Number.isInteger(data.canterUsed) || Number(data.canterUsed) < 0
+      || data.origin !== undefined && (!data.origin || !Number.isFinite(data.origin.x) || !Number.isFinite(data.origin.y)
+        || data.origin.elevation !== undefined && !Number.isFinite(data.origin.elevation))) {
       throw new Error('Invalid movement budget; the GM must correct the token flag.');
     }
     if (data.encounterId === combat.id && data.round === round && data.type === type) budget = data as MovementBudget;
@@ -108,7 +135,7 @@ export function movementState(token: Token): {
 }
 
 /** Validate each crossed square and truncate movement at the first active Obstruct. */
-function analyzeMovement(token: TokenDocument, path: MovementWaypoint[], snapped = true): {
+function analyzeMovement(token: TokenDocument, path: MovementWaypoint[], snapped = true, preview?: MovementAnalysis): {
   cost: number; path: MovementWaypoint[]; stoppedByObstruct: boolean;
 } {
   if (path.length < 2 || path.length > 2048 || path.some(point => !Number.isFinite(point.x) || !Number.isFinite(point.y))) {
@@ -119,14 +146,15 @@ function analyzeMovement(token: TokenDocument, path: MovementWaypoint[], snapped
   if (size <= 0 || (scene?.grid.type !== undefined && scene.grid.type !== 1)) {
     throw new Error('Movement automation requires a square-grid scene.');
   }
-  const profile = buildUnitProfile(token.actor!, { weaponTags });
+  const profile = preview?.profile ?? buildUnitProfile(token.actor!, { weaponTags });
   const width = Math.max(1, Math.round(token.width));
   const height = Math.max(1, Math.round(token.height));
   const pass = profile.skills.has('pass');
-  const obstructionProfiles = new Map<string, ReturnType<typeof buildUnitProfile>>();
+  const obstructionProfiles = preview?.profiles ?? new Map<string, UnitProfile>();
+  const occupants = preview?.occupants ?? Array.from(scene?.tokens ?? []);
   const unitBlockError = (x: number, y: number, endpoint: boolean): string => {
     const position = { x: (x - Math.floor(width / 2)) * size, y: (y - Math.floor(height / 2)) * size };
-    for (const other of scene?.tokens ?? []) {
+    for (const other of occupants) {
       if (other.id === token.id || isCarriedForMovement(other)) continue;
       if (other.actor?.type === 'mapObject' && !blocksSpace(other)) continue;
       const overlap = position.x < other.x + other.width * size
@@ -144,10 +172,14 @@ function analyzeMovement(token: TokenDocument, path: MovementWaypoint[], snapped
     return '';
   };
   const terrainAt = (x: number, y: number): { key: string; cost: number } => {
+    const cell = `${x},${y}`, cached = preview?.terrain.get(cell);
+    if (cached) return cached;
     const key = terrainAtCell(scene, { x: x * size, y: y * size }, token);
     const result = terrainMoveCost(key, profile);
-    if (!result.passable) throw new Error(`${token.name} cannot cross ${TERRAIN[key]!.label}.`);
-    return { key, cost: result.cost };
+    if (!result.passable) throw new MovementPathError(`${token.name} cannot cross ${TERRAIN[key]!.label}.`);
+    const value = { key, cost: result.cost };
+    preview?.terrain.set(cell, value);
+    return value;
   };
   const checkFootprint = (x: number, y: number): void => {
     const left = x - Math.floor(width / 2);
@@ -160,7 +192,7 @@ function analyzeMovement(token: TokenDocument, path: MovementWaypoint[], snapped
       y: (toY - Math.floor(height / 2)) * size } as TokenDocument;
     const previous = { ...token, x: (fromX - Math.floor(width / 2)) * size,
       y: (fromY - Math.floor(height / 2)) * size } as TokenDocument;
-    for (const other of scene?.tokens ?? []) {
+    for (const other of occupants) {
       if (other.id === token.id || other.actor?.type !== 'unit' || isCarriedForMovement(other)
         || !isLivingActor(other.actor!) || !isEnemyUnit(token, other)) continue;
       let defender = obstructionProfiles.get(other.id);
@@ -206,14 +238,14 @@ function analyzeMovement(token: TokenDocument, path: MovementWaypoint[], snapped
         checkFootprint(x, y + dy);
         const sideA = unitBlockError(x + dx, y, false);
         const sideB = unitBlockError(x, y + dy, false);
-        if (sideA || sideB) throw new Error(sideA || sideB);
+        if (sideA || sideB) throw new MovementPathError(sideA || sideB);
       }
       const previousX = x, previousY = y;
       if (crossX) { x += dx; tx += stepX; }
       if (crossY) { y += dy; ty += stepY; }
-      const endpoint = i === path.length - 1 && x === endX && y === endY;
+      const endpoint = !preview && i === path.length - 1 && x === endX && y === endY;
       const blocked = unitBlockError(x, y, endpoint);
-      if (blocked) throw new Error(blocked);
+      if (blocked) throw new MovementPathError(blocked);
       const obstructed = obstructedStep(previousX, previousY, x, y);
       const entered: Array<{ x: number; y: number }> = [];
       const left = x - Math.floor(width / 2);
@@ -250,6 +282,63 @@ export function movementCost(token: TokenDocument, path: MovementWaypoint[], sna
   return analyzeMovement(token, path, snapped).cost;
 }
 
+/** Use the same step costs and Obstruct boundaries as actual movement. Allies may be crossed, but not occupied. */
+export function reachableMovement(token: Token, origin: Point, allowance: number, occupants?: TokenDocument[],
+  canPreview?: (point: Point) => boolean): Point[] {
+  const document = token.document, scene = document.parent;
+  if (!scene || scene.grid.type !== 1 || !Number.isFinite(allowance) || allowance < 0) {
+    throw new Error('Movement ranges require a square grid and a valid movement allowance.');
+  }
+  const size = scene.grid.size;
+  if (size <= 0 || !Number.isFinite(origin.x) || !Number.isFinite(origin.y)) throw new Error('Invalid movement range origin.');
+  const context: MovementAnalysis = {
+    profile: buildUnitProfile(token.actor!, { weaponTags }),
+    occupants: occupants ?? Array.from(scene.tokens), profiles: new Map(), terrain: new Map()
+  };
+  const key = (point: Point): string => `${point.x},${point.y}`;
+  const stateKey = (point: Point, stopped: boolean): string => `${key(point)}:${stopped}`;
+  const costs = new Map([[stateKey(origin, false), 0]]);
+  const pending = [{ point: origin, cost: 0, stopped: false }];
+  const reachable = new Map<string, Point>();
+  const bounds = scene.dimensions;
+  const inside = (point: Point): boolean => !bounds || point.x >= bounds.sceneX && point.y >= bounds.sceneY
+    && point.x + document.width * size <= bounds.sceneX + bounds.sceneWidth
+    && point.y + document.height * size <= bounds.sceneY + bounds.sceneHeight;
+  while (pending.length) {
+    pending.sort((a, b) => b.cost - a.cost);
+    const entry = pending.pop()!;
+    if (entry.cost !== costs.get(stateKey(entry.point, entry.stopped))) continue;
+    if (costs.size > 20000) throw new Error('The movement range is too large to preview.');
+    const occupied = context.occupants.some(other => other.id !== document.id && !isCarried(other) && blocksSpace(other)
+      && entry.point.x < other.x + other.width * size && entry.point.x + document.width * size > other.x
+      && entry.point.y < other.y + other.height * size && entry.point.y + document.height * size > other.y);
+    if (!occupied) reachable.set(key(entry.point), entry.point);
+    if (entry.stopped) continue;
+    for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1],
+      [1, 1], [1, -1], [-1, 1], [-1, -1]] as const) {
+      const point = { x: entry.point.x + dx * size, y: entry.point.y + dy * size };
+      if (!inside(point) || canPreview && !canPreview(point)) continue;
+      let step: ReturnType<typeof analyzeMovement>;
+      try { step = analyzeMovement(document, [entry.point, point], true, context); }
+      catch (error) {
+        if (error instanceof MovementPathError) continue;
+        throw error;
+      }
+      const cost = entry.cost + step.cost;
+      const nextKey = stateKey(point, step.stoppedByObstruct);
+      if (cost > allowance || cost >= (costs.get(nextKey) ?? Infinity)) continue;
+      const object = document.object;
+      if (!object) throw new Error('View the unit on the active scene to preview movement.');
+      if (object.checkCollision({ x: point.x + document.width * size / 2, y: point.y + document.height * size / 2 },
+        { origin: { x: entry.point.x + document.width * size / 2, y: entry.point.y + document.height * size / 2 },
+          type: 'move', mode: 'any' })) continue;
+      costs.set(nextKey, cost);
+      pending.push({ point, cost, stopped: step.stoppedByObstruct });
+    }
+  }
+  return [...reachable.values()];
+}
+
 function validateMovement(token: Token, path: MovementWaypoint[]): {
   cost: number; path: MovementWaypoint[]; stoppedByObstruct: boolean;
   budget: MovementBudget | null; turnKey: string;
@@ -267,8 +356,51 @@ function validateMovement(token: Token, path: MovementWaypoint[]): {
     throw new Error(`Not enough movement: this path costs ${cost}, with ${state.remaining} remaining (${state.used}/${state.total} used).`);
   }
   const budget = state.budget ? { ...state.budget,
+    ...(!state.budget.origin && !state.budget.used && !state.budget.canterUsed
+      ? { origin: { x: token.document.x, y: token.document.y, elevation: token.document.elevation } } : {}),
     [state.canter ? 'canterUsed' : 'used']: movement.stoppedByObstruct ? state.total : state.used + cost } : null;
   return { ...movement, budget, turnKey: state.turnKey };
+}
+
+export function movementResetReason(token: Token, force = false): string {
+  if (force && !game.user.isGM) return 'Only a GM may force a movement reset.';
+  const state = movementState(token);
+  if (!state.tracked || !state.budget?.origin) return 'No starting position is recorded for this turn.';
+  if (!force && !phaseState(game.combat)) return 'Ask the GM to reset movement in a legacy initiative encounter.';
+  if (!force && state.reason) return state.reason;
+  if (!force && (halfActionsUsed(token, true) > 0 || state.canter)) return 'Movement can only be reset before spending an action.';
+  return '';
+}
+
+export async function resolveMovementReset(
+  token: Token, turnKey: string, from: Point, requester: GameUser, force = false
+): Promise<void> {
+  return withTurnLock(async () => {
+    if (!game.users.activeGM?.isSelf) throw new Error('Only the active GM can reset movement.');
+    if (!token.actor?.testUserPermission(requester, 'OWNER')) throw new Error('You do not control this unit.');
+    if (force && !requester.isGM) throw new Error('Only a GM may force a movement reset.');
+    const state = movementState(token);
+    if (state.turnKey !== turnKey || token.document.x !== from.x || token.document.y !== from.y) {
+      throw new Error('The unit or turn changed. Reopen its movement controls.');
+    }
+    const reason = movementResetReason(token, force);
+    if (reason) throw new Error(reason);
+    assertRescueAvailable(token.document);
+    const origin = state.budget!.origin!;
+    const blocked = landingError(token.document, origin);
+    if (blocked) throw new Error(`Cannot reset movement: ${blocked}`);
+    resetting.add(token.document);
+    try {
+      await token.document.update({ x: origin.x, y: origin.y,
+        ...(origin.elevation === undefined ? {} : { elevation: origin.elevation }),
+        [`flags.${SYSTEM_ID}.postCombatMovement`]: null,
+        [`flags.${SYSTEM_ID}.movement`]: { ...state.budget, used: 0, canterUsed: 0 } });
+      if (token.document.x !== origin.x || token.document.y !== origin.y || movementState(token).used !== 0) {
+        throw new Error('Movement reset was cancelled or changed. The GM must check the unit.');
+      }
+      await queueTokenTerrain(token.document);
+    } finally { resetting.delete(token.document); }
+  });
 }
 
 export async function resolveAuthoritativeMovement(
@@ -309,6 +441,7 @@ export function registerMovementAutomation(): void {
       .filter((point, index, points) => !index || point.x !== points[index - 1]!.x || point.y !== points[index - 1]!.y);
     if (path.length < 2) return;
     try {
+      if (gmMovementOverride() && !resolved.has(document)) { assertRescueAvailable(document); return; }
       const token = tokenObject(document);
       const move = validateMovement(token, path);
       const approved = resolved.get(document);
@@ -333,9 +466,11 @@ export function registerMovementAutomation(): void {
     const destination = { x: Number(changes.x ?? document.x), y: Number(changes.y ?? document.y) };
     if (isRescuePlacement(document, destination) || isSkillPlacement(document, destination)) return;
     try {
+      if (resetting.has(document) && game.users.activeGM?.isSelf) return;
+      if (document.flags?.[SYSTEM_ID]?.postCombatMovement != null) changes[`flags.${SYSTEM_ID}.postCombatMovement`] = null;
+      if (gmMovementOverride() && !resolved.has(document)) { assertRescueAvailable(document); return; }
       const token = tokenObject(document);
       assertRescueAvailable(document);
-      if (document.flags?.[SYSTEM_ID]?.postCombatMovement != null) changes[`flags.${SYSTEM_ID}.postCombatMovement`] = null;
       const approved = resolved.get(document);
       if (approved && game.users.activeGM?.isSelf) {
         if ((changes.x ?? document.x) !== approved.destination.x || (changes.y ?? document.y) !== approved.destination.y) {

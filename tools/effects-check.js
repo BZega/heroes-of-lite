@@ -72,11 +72,22 @@ function supportPair({ aPick, bPick, ranks = { a: { b: 'B' }, b: { a: 'B' } } })
   const c = { id: 'c', name: 'C', type: 'unit', system: { movementType: 'flier', activeSupport: '', supports: {} } };
 
   const byId = new Map([['a', a], ['b', b], ['c', c]]);
-  globalThis.game = { actors: { get: id => byId.get(id) ?? null } };
+  globalThis.game = { actors: { get: id => byId.get(id) ?? null, contents: [a, b, c],
+    [Symbol.iterator]: () => byId.values() } };
   return { a, b, c };
 }
 
-const { activeSupportFor } = await import('../modules/automation/supports.ts');
+const {
+  activeSupportFor, supportLocked, supportUpdateError, lockEncounterSupports,
+  syncSupportPair, registerSupportAutomation
+} = await import('../modules/automation/supports.ts');
+
+function supportEncounter(actors) {
+  const combat = { id: 'map', round: 0, combatants: actors.map(actor => ({ actor })), flags: {},
+    async setFlag(scope, key, value) { (this.flags[scope] ??= {})[key] = structuredClone(value); } };
+  game.combat = combat;
+  return combat;
+}
 
 const tests = {
   /* ---------- definitions ---------- */
@@ -397,6 +408,136 @@ const tests = {
   'A nomination without a support rank grants nothing': () => {
     const { a } = supportPair({ aPick: 'b', bPick: 'a', ranks: {} });
     assert.equal(activeSupportFor(a), null);
+  },
+  'Both partners must agree on the same legal relationship rank': () => {
+    for (const otherRank of ['A', undefined, 'invalid']) {
+      const { a, b } = supportPair({ aPick: 'b', bPick: 'a', ranks: { a: { b: 'B' }, b: { a: otherRank } } });
+      assert.equal(activeSupportFor(a), null);
+      assert.equal(activeSupportFor(b), null);
+    }
+  },
+  'Support choices persist for the encounter, even after reloads or removing a combatant': async () => {
+    const { a, b } = supportPair({ aPick: 'b', bPick: 'a' });
+    const combat = supportEncounter([a, b]);
+    assert.equal(supportLocked(a), false);
+    await lockEncounterSupports(combat);
+    assert.equal(supportLocked(a), true, 'saving the map choice locks updates before phase initialization finishes');
+    combat.round = 1;
+    assert.equal(supportLocked(a), true);
+    combat.flags = JSON.parse(JSON.stringify(combat.flags));
+    for (const changes of [{ 'system.activeSupport': '' }, { system: { activeSupport: 'c' } },
+      { 'system.activeSupport': null }, { 'system.supports.b': 'A' }, { system: { supports: { b: 'A' } } },
+      { 'system.supports.-=b': null }, { system: { '-=supports': null } },
+      { 'system.-=activeSupport': null }]) {
+      assert.match(supportUpdateError(a, changes), /locked/);
+    }
+    assert.equal(supportUpdateError(a, { 'system.activeSupport': 'b', 'system.supports.b': 'B' }), null);
+    assert.equal(supportUpdateError(a, { 'system.resources.hp.value': 10 }), null);
+    a.system.activeSupport = 'c';
+    b.system.supports.a = 'S';
+    assert.equal(activeSupportFor(a).partner.id, 'b', 'the persisted map choice is authoritative');
+    assert.equal(activeSupportFor(a).rank, 'B');
+    assert.equal(activeSupportFor(b).rank, 'B');
+    combat.combatants = [];
+    assert.equal(supportLocked(a), true);
+    await lockEncounterSupports(combat);
+    assert.equal(activeSupportFor(a).partner.id, 'b');
+    game.combat = null;
+    assert.equal(supportLocked(a), false);
+    assert.equal(supportUpdateError(a, { 'system.activeSupport': '' }), null);
+  },
+  'Custom phases lock support choices at the first phase, not during encounter setup': async () => {
+    const { a, b } = supportPair({ aPick: 'b', bPick: 'a' });
+    const combat = supportEncounter([a, b]);
+    combat.round = 99;
+    combat.flags[SYSTEM_ID] = { phases: { types: ['Player'], assignments: {}, index: -1, round: 0 } };
+    assert.equal(supportLocked(a), false);
+    await lockEncounterSupports(combat);
+    combat.flags[SYSTEM_ID].phases.index = 0;
+    combat.flags[SYSTEM_ID].phases.round = 1;
+    assert.equal(supportLocked(a), true);
+    assert.match(supportUpdateError(b, { 'system.activeSupport': '' }), /locked/);
+  },
+  'Invalid support selections must be repaired or cleared before the map starts': async () => {
+    for (const options of [{ aPick: 'b', bPick: '' },
+      { aPick: 'b', bPick: 'a', ranks: { a: { b: 'B' }, b: { a: 'A' } } }]) {
+      const { a, b } = supportPair(options);
+      const combat = supportEncounter([a, b]);
+      await assert.rejects(lockEncounterSupports(combat), /mutual support with matching ranks/);
+      assert.equal(combat.flags[SYSTEM_ID]?.supportChoices, undefined);
+      assert.equal(supportLocked(a), false);
+    }
+  },
+  'Support locking includes unpaired units and their later arrival cannot overwrite a saved choice': async () => {
+    const { a, b, c } = supportPair({ aPick: 'b', bPick: 'a' });
+    const combat = supportEncounter([a, b, c]);
+    await lockEncounterSupports(combat);
+    combat.round = 1;
+    assert.match(supportUpdateError(c, { 'system.activeSupport': 'a' }), /locked/);
+    c.system.activeSupport = 'a';
+    await lockEncounterSupports(combat);
+    assert.equal(combat.flags[SYSTEM_ID].supportChoices.c.partnerId, '');
+    assert.equal(activeSupportFor(c), null);
+  },
+  'Range changes, mismatched ranks and broken nominations clear both partners stale effects': async () => {
+    const { a, b } = supportPair({ aPick: 'b', bPick: 'a' });
+    const scene = { grid: { size: 100 } };
+    for (const [actor, x] of [[a, 0], [b, 100]]) {
+      Object.setPrototypeOf(actor, FakeActor.prototype);
+      actor.effects = []; actor.nextId = 0;
+      const document = { x, y: 0, width: 1, height: 1, flags: {} };
+      document.object = { document, scene };
+      actor.getActiveTokens = () => [document];
+    }
+    await syncSupportPair(a);
+    assert.equal(a.effects.length, 1);
+    assert.equal(b.effects.length, 1);
+    b.getActiveTokens()[0].x = 300;
+    await syncSupportPair(b);
+    assert.equal(a.effects.length, 0);
+    assert.equal(b.effects.length, 0);
+    b.getActiveTokens()[0].x = 200;
+    await syncSupportPair(a);
+    assert.equal(a.effects.length, 1);
+    assert.equal(b.effects.length, 1);
+    b.system.supports.a = 'A';
+    await syncSupportPair(a);
+    assert.equal(a.effects.length, 0);
+    assert.equal(b.effects.length, 0);
+    b.system.supports.a = 'B';
+    await syncSupportPair(a);
+    a.system.activeSupport = '';
+    b.system.activeSupport = 'c';
+    await syncSupportPair(a);
+    assert.equal(a.effects.length, 0);
+    assert.equal(b.effects.length, 0, 'old effects are removed even without a reverse nomination');
+  },
+  'Native initiative starts save support choices and flattened updates refresh both partners': async () => {
+    const { a, b } = supportPair({ aPick: 'b', bPick: 'a' });
+    const combat = supportEncounter([a, b]);
+    const callbacks = new Map();
+    globalThis.Hooks = { on: (name, callback) => {
+      const entries = callbacks.get(name) ?? [];
+      entries.push(callback); callbacks.set(name, entries);
+    } };
+    game.users = { activeGM: { isSelf: true } };
+    registerSupportAutomation();
+    const changes = { round: 1 };
+    assert.notEqual(callbacks.get('preUpdateCombat')[0](combat, changes), false);
+    assert.equal(changes[`flags.${SYSTEM_ID}.supportChoices`].a.partnerId, 'b');
+    combat.flags[SYSTEM_ID] = { supportChoices: changes[`flags.${SYSTEM_ID}.supportChoices`] };
+    combat.round = 1;
+    assert.equal(supportLocked(a), true);
+    game.combat = null;
+    for (const actor of [a, b]) {
+      Object.setPrototypeOf(actor, FakeActor.prototype);
+      actor.effects = [{ id: 'stale', ...supportEffectData(actor === a ? b : a, 'B') }];
+    }
+    b.system.supports.a = 'A';
+    await callbacks.get('updateActor')[0](b, { 'system.supports.a': 'A' });
+    assert.equal(a.effects.length, 0);
+    assert.equal(b.effects.length, 0);
+    delete globalThis.Hooks;
   },
 
   'A unit cannot support itself': () => {

@@ -233,6 +233,8 @@ export interface SkillModifiers {
   disablePrioritySkills: boolean;
   disableFrequencySkills: boolean;
   counterAtAnyRange: boolean;
+  disableCounterSelf: boolean;
+  disableCounterFoe: boolean;
   staffInitiate: boolean;
   damageUsesLowerDefRes: boolean;
   damageVsRes: boolean;

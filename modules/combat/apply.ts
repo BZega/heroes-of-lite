@@ -137,6 +137,7 @@ async function postCombatCard(
       img: attackerToken.document?.texture?.src ?? attackerToken.actor?.img,
       weapon: forecast.attacker.weaponName,
       hp: result.hp.attacker,
+      markersSpent: result.markersSpent?.attacker ?? 0,
       maxHp: attackerToken.actor?.system?.totals?.hp ?? 0,
       defeated: result.defeated.attacker
     },
@@ -145,6 +146,7 @@ async function postCombatCard(
       img: defenderToken.document?.texture?.src ?? defenderToken.actor?.img,
       weapon: forecast.defender.weaponName,
       hp: result.hp.defender,
+      markersSpent: result.markersSpent?.defender ?? 0,
       defeated: result.defeated.defender
     },
     strikes: result.log.map(entry => ({

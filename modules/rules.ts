@@ -409,6 +409,9 @@ export function buildUnitProfile(
     luck: sumStat('luck')
   };
   const totals: StatBlock = divisionSnapshot ? { ...divisionTotals as StatBlock } : derivedTotals;
+  if (divisionSnapshot) {
+    for (const key of ['atk', 'spd', 'def', 'res'] as const) totals[key] += injuredMod;
+  }
 
   const movement = MOVEMENT_TYPES[movementType] ?? MOVEMENT_TYPES.infantry;
   const sizeNumber = SIZE_NUMBERS[sizeCategory] ?? 2;

@@ -11,12 +11,12 @@ import HolCombatForecast from './forecast.ts';
 import { tokenDistance } from './apply.ts';
 import { hasTransformationWeapon, useConsumable, validateTransform } from './actions.ts';
 import { promptStaffEffect } from './staff.ts';
-import { confirmTransform, requestCombat, requestActionSkill, requestConsumable, requestEquipment, requestWait, requestRescue, requestMovementSkill } from './authority.ts';
+import { confirmTransform, requestCombat, requestActionSkill, requestConsumable, requestEquipment, requestWait, requestRescue, requestMovementSkill, requestMovementReset } from './authority.ts';
 import { berserkTargets } from './berserk.ts';
 import { skillKey, supportedActionSkills } from './actionSkills.ts';
 import { phaseState } from './phaseState.ts';
 import { availableWholeAction } from './actionState.ts';
-import { movementState } from './movement.ts';
+import { gmMovementOverride, movementResetReason, movementState, toggleMovementOverride } from './movement.ts';
 import { carriedUnit } from './rescueState.ts';
 import { rescueDropSpaces, rescueTurnKey, validateRescueAction } from './rescue.ts';
 import { guidanceAvailable, pendingMovement, TELEPORT_MOVEMENTS, teleportDestinations } from './skillMovement.ts';
@@ -97,6 +97,8 @@ export default class HolActionMenu extends foundry.applications.api.HandlebarsAp
       wait: HolActionMenu._onWait,
       openSheet: HolActionMenu._onOpenSheet,
       folder: HolActionMenu._onFolder,
+      resetMovement: HolActionMenu._onResetMovement,
+      toggleMovementOverride: HolActionMenu._onMovementOverride,
       terrain: HolActionMenu._onTerrain,
       equip: HolActionMenu._onEquip,
       trade: HolActionMenu._onExtraAction,
@@ -326,6 +328,9 @@ export default class HolActionMenu extends foundry.applications.api.HandlebarsAp
       movementTotal: movement.total,
       movementRemaining: movement.remaining,
       movementTracked: movement.tracked,
+      canResetMovement: !movementResetReason(this.token, game.user.isGM),
+      resetMovementReason: movementResetReason(this.token, game.user.isGM),
+      movementOverride: gmMovementOverride(),
       movementReason: movement.reason,
       movementExhausted: movement.tracked && movement.remaining === 0,
       canterMovement: movement.canter,
@@ -650,6 +655,20 @@ export default class HolActionMenu extends foundry.applications.api.HandlebarsAp
 
   static _onOpenSheet(this: HolActionMenu): void {
     this.token.actor?.sheet?.render(true);
+  }
+
+  static async _onResetMovement(this: HolActionMenu): Promise<void> {
+    const confirmed = await foundry.applications.api.DialogV2.confirm({
+      window: { title: game.user.isGM ? 'Force Reset Movement' : 'Reset Movement' },
+      content: '<p>Return to the recorded starting position and restore movement? Attacks, actions, HP, items and revealed information are not undone.</p>'
+    });
+    if (confirmed) await requestMovementReset(this.token, game.user.isGM);
+    this.refresh();
+  }
+
+  static _onMovementOverride(this: HolActionMenu): void {
+    toggleMovementOverride();
+    this.refresh();
   }
 
   static _onFolder(this: HolActionMenu, _event: Event, element: HTMLElement): void {

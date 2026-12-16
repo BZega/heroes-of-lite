@@ -186,11 +186,14 @@ which occupied square is attacked, using its range, terrain and barrier.
 The final barrier break staggers the boss through the attacker's next phase;
 repair becomes available afterward and costs one Charge per chosen barrier.
 Lethal marker loss ends the exchange and refills the newly unlocked maximum HP.
+Lethal post-combat damage also consumes a marker, without damage or statuses
+overflowing into the new HP bar.
 
 **Divide** creates a skill-less copy with matching prepared stats, traits,
 movement and carried weapons, in the source's encounter phase. It splits current
 HP, rounds down, and blocks group healing while any copy remains on a map.
 An interrupted creation exposes **Resume Divide** to the GM without paying twice.
+New Injured effects still reduce a copy's Attack, Speed, Defense and Resistance.
 Remove defeated copies from the map to release that healing restriction.
 
 **Place Siege Emplacement** takes a siege Item UUID, a clear adjacent location,
@@ -200,6 +203,36 @@ finite ammunition is spent once per exchange. Berserk attacks go to the active
 GM for selection of any legal target, friend or foe, including the actual range
 of a selected siege emplacement. Other actions cannot replace an available
 ordinary equipped-weapon attack.
+
+Tactical ranges and movement correction
+
+Selecting exactly one owned unit draws a **blue movement envelope** from its
+recorded starting position and **red weapon reach** outside that envelope.
+Brighter red marks minimum-to-maximum attack range from the unit's current
+position, including minimum-range holes. The blue envelope stays anchored as
+the unit moves; Canter instead previews its remaining allowance. Terrain costs,
+blocking units, Pass, Obstruct, large footprints and native walls feed the same
+path rules as actual movement. Player previews are restricted to currently
+visible spaces and do not expose hidden occupants. These are equipped-weapon
+range previews, not hit forecasts, siege previews or optional Combat Art reach.
+Square-grid scenes are required.
+
+Under **Movement** in the unit controls (also embedded on both sheet modes),
+**Reset Movement** returns a player to the recorded start and restores movement
+only before an action is spent. The active GM rechecks ownership, turn and
+position; occupied or impassable starting cells cannot be restored. The GM's
+**Force Reset Movement** bypasses action/turn restrictions, but never undoes
+attacks, actions, HP, consumed items or revealed information. Old movement records
+without a starting position cannot be reset; the next fresh turn records one.
+Legacy initiative encounters require the GM to perform resets.
+
+**GM Movement Override: ON/OFF** is an explicit, per-client toggle, off by default.
+While on, that GM may drag units outside their activated turn or beyond movement
+limits without spending movement. It does not exempt player movement requests,
+activate units, restore actions or separate carried passengers. Turn it off to
+resume normal movement enforcement. Macros may use
+`game.heroesOfLite.toggleMovementOverride()` and
+`game.heroesOfLite.resetMovement(token, force)` (force is GM-only).
 
 The GM-only **Optional Rules** dialog also controls starting purchases and
 additional starting weapons. Enabled options reveal the corresponding player
@@ -622,6 +655,22 @@ without changing the sheet.
 
 What it does for you vs. what you still do
 Automated: hit rolls vs Avoid (ties to defender), advantage/disadvantage thresholds, crits vs Critical Avoid, follow-ups at 4+ Speed, Vantage/Desperation ordering, weapon triangle Hit and Tri, effective-damage tripling (and the Shield skills that negate it), post-combat damage, status infliction from refines, Charge gain, terrain Avoid/Def, and support bonuses when partners are within 2 tiles.
+
+**Supports:** choose a mutual partner before starting the map and set the same
+relationship rank on both sheets. Starting the first custom phase or native
+initiative encounter saves those choices for the entire encounter, including
+choosing no partner. Sheet controls and Actor updates cannot change partners or
+ranks mid-encounter; removing and readding a combatant does not reset the choice.
+Configure late arrivals' supports before adding them to a running encounter.
+Bonuses still switch on and off at two tiles. Mismatched ranks grant no bonuses,
+and invalid active pairs must be corrected or cleared before starting the map.
+Ending/deleting the encounter allows choices for the next map.
+
+Dazzling Staff prevents counters on either side, including Vantage and Distant
+Counter. Gamble's noncritical misses cannot trigger on-hit statuses. Shocked
+keeps Avoid at zero despite conditional or positional bonuses. Grisly Wound
+does not require its owner to counterattack, and Reciprocal costs exactly 5 HP
+once after initiating a combat, including a miss or killing blow.
 
 Transformed weapon refines scale Speed, Defense, Resistance, Hit, Avoid, Movement,
 and Max Range with the current Gauge, including rounding up half-Gauge bonuses.

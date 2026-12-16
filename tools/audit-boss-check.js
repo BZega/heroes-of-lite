@@ -227,6 +227,44 @@ const tests = {
     scene.tokens.splice(scene.tokens.indexOf(copy), 1);
     assert.equal(divisionHealingBlocked(actor), false);
   },
+  'Divide copies apply subsequently acquired Injured penalties without inheriting source statuses': async () => {
+    for (const initiallyInjured of [false, true]) {
+      const actor = new TestActor('original');
+      grant(actor, 'gm.divide');
+      if (initiallyInjured) actor.effects.push({ id: 'source-injury', ...statusEffectData('injured') });
+      const { scene, tokens: [source], gm } = encounter([actor]);
+      const initial = buildUnitProfile(actor);
+      await resolveBossAction(source, 'divide', JSON.stringify({ x: 100, y: 0 }), gm);
+      const copy = scene.tokens.find(token => token.id !== source.id).actor;
+      assert.deepEqual(buildUnitProfile(copy).totals, initial.totals);
+      copy.effects.push({ id: 'new-injury', ...statusEffectData('injured') });
+      const injured = buildUnitProfile(copy);
+      for (const key of ['atk', 'spd', 'def', 'res']) assert.equal(injured.totals[key], initial.totals[key] - 3);
+      for (const key of ['hp', 'dex', 'luck']) assert.equal(injured.totals[key], initial.totals[key]);
+      copy.effects = [];
+      assert.deepEqual(buildUnitProfile(copy).totals, initial.totals);
+    }
+  },
+  'Lethal post-combat damage persists marker loss, new gated maximum HP and status removal': async () => {
+    const hero = new TestActor('hero');
+    grant(hero, 'grisly-wound');
+    const foe = new TestActor('boss', { system: { resources: { hp: { value: 3 } } } });
+    grant(foe, 'hp-3');
+    boss(foe, { barriers: false, markers: 1, skillThresholds: { 'hp-3': 0 } });
+    foe.effects.push({ id: 'poison', ...statusEffectData('poisoned') });
+    const { tokens: [attackerToken, defenderToken] } = encounter([hero, foe]);
+    const attacker = buildUnitProfile(hero), defender = buildUnitProfile(foe);
+    const forecast = buildForecast({ attacker, defender });
+    const result = resolveCombat(forecast,
+      { attacker: { hp: 30, maxHp: 30 }, defender: { hp: 3, maxHp: 30 } }, () => 1);
+    assert.equal(result.markersSpent.defender, 1);
+    assert.equal(result.log.every(entry => !entry.hit), true, 'the lethal damage is post-combat only');
+    await applyCombatResult({ attackerToken, defenderToken, forecast, profiles: { attacker, defender }, result });
+    assert.equal(readBossState(foe).markers, 0);
+    assert.equal(foe.system.resources.hp.value, 33);
+    assert.equal(result.hp.defender, 33);
+    assert.equal(foe.effects.length, 0);
+  },
   'For a Cause sheds old statuses even when its zero-HP counterattack heals before writeback': async () => {
     const hero = new TestActor('hero', { system: { stats: { atk: 20 } } });
     const foe = new TestActor('cause', { system: { stats: { atk: 20 }, resources: { hp: { value: 10 } } } });

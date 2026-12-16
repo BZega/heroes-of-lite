@@ -23,6 +23,7 @@ import { SCHEMA_VERSION, migrateIfNeeded } from './modules/migration.ts';
 import { statusEffectConfig } from './modules/effects/statuses.ts';
 import { registerTerrainAutomation } from './modules/automation/terrain.ts';
 import { registerMovementAutomation } from './modules/combat/movement.ts';
+import { registerRangeOverlay } from './modules/combat/rangeOverlay.ts';
 import { registerRescueAutomation } from './modules/combat/rescue.ts';
 import { registerSupportAutomation } from './modules/automation/supports.ts';
 import { registerCombatAuthority } from './modules/combat/authority.ts';
@@ -145,6 +146,7 @@ Hooks.once('init', function () {
   registerRefineRewardPrompts();
   registerPhaseTracker();
   registerMovementAutomation();
+  registerRangeOverlay();
   registerRescueAutomation();
 });
 

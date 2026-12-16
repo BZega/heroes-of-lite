@@ -15,6 +15,8 @@ import { phaseState } from '../combat/phaseState.ts';
 import { isCarried } from '../combat/rescueState.ts';
 import { divineRoll, manageDivineDice } from '../optionalRules.ts';
 import { withTurnLock } from '../combat/turnLock.ts';
+import { requestMovementReset } from '../combat/authority.ts';
+import { toggleMovementOverride } from '../combat/movement.ts';
 import CommerceApp from '../sheets/commerceApp.ts';
 import { createMapObject, promptMapObject } from '../mapObjects/objects.ts';
 import { promptObjectInteraction } from '../mapObjects/interactions.ts';
@@ -92,6 +94,8 @@ export function registerApi(): void {
     interact: promptObjectInteraction,
     syncTerrain: syncSceneTerrain,
     movementReport: reportMovement,
+    resetMovement: requestMovementReset,
+    toggleMovementOverride,
     runPhaseStart,
     configureUnitTypes,
     assignUnitType,

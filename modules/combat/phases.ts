@@ -10,6 +10,7 @@ import { isCarried } from './rescueState.ts';
 import { expireDeferredKO, expireKnockouts } from '../optionalRules.ts';
 import { expireBossStagger } from './bosses.ts';
 import { advanceUtilityPhase } from '../mapObjects/utilityItems.ts';
+import { lockEncounterSupports } from '../automation/supports.ts';
 
 function requireGM(combat: Combat | null): asserts combat is Combat {
   if (!game.users.activeGM?.isSelf) throw new Error('Only the active GM can manage phases.');
@@ -123,6 +124,7 @@ async function advanceUnitPhaseLocked(combat: Combat): Promise<void> {
       hidden: !!previous?.hidden || isHidden(actor) || isHidden(source) });
   };
 
+  if (state.index < 0) await lockEncounterSupports(combat);
   await combat.setFlag(SYSTEM_ID, 'phases', { ...next, blocked: true });
   if (state.index < 0) await resetMapCharge(combat);
   await expireKnockouts(combat, type, round);

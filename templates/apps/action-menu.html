@@ -34,6 +34,10 @@
         {{#unless movementTracked}}<small>Free movement outside combat</small>{{/unless}}
         {{#if movementReason}}<small>{{movementReason}}</small>{{/if}}
         <small>{{terrain}} &middot; {{terrainCost}} per tile</small>
+        <small>Blue: starting-position movement. Red: weapon reach; brighter red: current position.</small>
+        <button type="button" data-action="resetMovement" {{#unless canResetMovement}}disabled{{/unless}} title="{{resetMovementReason}}">{{#if isGM}}Force Reset Movement{{else}}Reset Movement{{/if}}</button>
+        {{#if isGM}}<button type="button" data-action="toggleMovementOverride" aria-pressed="{{#if movementOverride}}true{{else}}false{{/if}}">GM Movement Override: {{#if movementOverride}}ON{{else}}OFF{{/if}}</button>
+        {{#if movementOverride}}<small>GM dragging ignores turn and movement limits without spending movement. Player requests still use normal rules.</small>{{/if}}{{/if}}
     </section>
     {{/if}}
     {{#if (eq folder 'skills')}}

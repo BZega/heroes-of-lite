@@ -24,6 +24,7 @@ import { pendingRefineRewards } from '../commerce.ts';
 import { promptNonCombatCheck, promptUnitCheck } from '../checks.ts';
 import { configureBoss } from '../combat/bosses.ts';
 import { openSell } from '../inventoryTransactions.ts';
+import { supportLocked } from '../automation/supports.ts';
 
 export default class HolActorSheet extends foundry.applications.api.HandlebarsApplicationMixin(foundry.applications.sheets.ActorSheetV2) {
     private _inventoryCleaned = false;
@@ -295,6 +296,7 @@ export default class HolActorSheet extends foundry.applications.api.HandlebarsAp
         context['isInfantry'] = system.movementType === 'infantry';
 
         const activeSupportId: string = system.activeSupport || '';
+        context['supportsLocked'] = supportLocked(actor);
         context['supportList'] = Object.entries(supports).map(([actorId, level]) => {
             const partner = game.actors?.get(actorId) ?? null;
             const bonus = partner ? supportBonusFrom(partner, level) : null;
@@ -304,6 +306,7 @@ export default class HolActorSheet extends foundry.applications.api.HandlebarsAp
                 name: partner?.name ?? actorId,
                 isActive: actorId === activeSupportId,
                 mutual: partner?.system?.activeSupport === actor.id,
+                rankConflict: !!partner && partner.system?.supports?.[actor.id] !== level,
                 bonusText: bonus
                     ? Object.entries(bonus).map(([key, value]) => `${key.toUpperCase()} +${value}`).join(', ')
                     : 'No bonus line set'
@@ -337,6 +340,7 @@ export default class HolActorSheet extends foundry.applications.api.HandlebarsAp
                 { name: 'updateItem', id: Hooks.on('updateItem', refresh) },
                 { name: 'updateActor', id: Hooks.on('updateActor', refresh) },
                 { name: 'updateCombat', id: Hooks.on('updateCombat', refresh) },
+                { name: 'deleteCombat', id: Hooks.on('deleteCombat', refresh) },
                 { name: 'updateCombatant', id: Hooks.on('updateCombatant', (combatant: Combatant) => {
                     if (combatant.actor?.uuid === this.document.uuid) refresh();
                 }) }
@@ -770,7 +774,7 @@ export default class HolActorSheet extends foundry.applications.api.HandlebarsAp
 
     async _addSupport(supportActor: Actor): Promise<void> {
         const actor = this.document as Actor;
-        const supports: Record<string, SupportRank> = actor.system.supports || {};
+        const supports: Record<string, SupportRank> = { ...actor.system.supports };
 
         if (!supports[supportActor.id]) {
             supports[supportActor.id] = 'C';
