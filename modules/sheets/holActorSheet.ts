@@ -15,7 +15,7 @@ import { rescueState } from '../combat/rescueState.ts';
 import type { StatBlock, StatKey, StatusKey, SupportRank } from '../../types/hol.ts';
 import HolActionMenu from '../combat/actionMenu.ts';
 import { SYSTEM_ID, appTemplate } from '../constants.ts';
-import { canStartCreation, creationPermissions, openCreation } from '../creation.ts';
+import { creationPermissions } from '../creation.ts';
 import SkillPicker from './skillPicker.ts';
 import { manageDivineDice } from '../optionalRules.ts';
 import { openStartingShop } from './startingShop.ts';
@@ -63,7 +63,6 @@ export default class HolActorSheet extends foundry.applications.api.HandlebarsAp
             openEmbeddedItem: this._onOpenEmbeddedItem,
             toggleStatus: this._onToggleStatus,
             setActiveSupport: this._onSetActiveSupport,
-            createCharacter: this._onCreateCharacter,
             learnSkills: this._onLearnSkills,
             personalSkill: this._onPersonalSkill,
             startingShop: this._onStartingShop,
@@ -121,7 +120,6 @@ export default class HolActorSheet extends foundry.applications.api.HandlebarsAp
         context['type'] = actor.type;
         context['isGM'] = game.user.isGM;
         context['creationComplete'] = !!actor.flags?.[SYSTEM_ID]?.['creationComplete'];
-        context['canStartCreation'] = canStartCreation(actor);
         context['canLearnSkills'] = actor.isOwner && !!actor.system.weaponProficiency && !!actor.system.movementType && !!actor.system.size;
         const assignedSkills = (actor.system.skills ?? []).map((id: string | null) => id ? actor.items.get(id) : null);
         const personalSlot = personalSkillSlot(assignedSkills);
@@ -639,15 +637,6 @@ export default class HolActorSheet extends foundry.applications.api.HandlebarsAp
             ignoreSkillId, isGM: game.user.isGM,
             allowPersonal: creationPermissions(actor).personal === true
         });
-    }
-
-    static async _onCreateCharacter(this: HolActorSheet): Promise<void> {
-        try { await openCreation(this.document as Actor); }
-        catch (error) {
-            console.error('HoL | Character creation failed:', error);
-            ui.notifications.error(error instanceof Error ? error.message : 'Character creation failed.');
-        }
-
     }
 
     static async _onShop(this: HolActorSheet): Promise<void> {

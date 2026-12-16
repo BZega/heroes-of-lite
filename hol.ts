@@ -33,7 +33,7 @@ import { registerCombatAuthority } from './modules/combat/authority.ts';
 import { registerPhaseTracker } from './modules/combat/tracker.ts';
 import { registerPhaseAutomation } from './modules/combat/phases.ts';
 import { registerOptionalAutomation, registerOptionalSettings } from './modules/optionalRules.ts';
-import { registerCreationAuthority } from './modules/creation.ts';
+import { registerCreationAuthority, registerCreationAutoOpen } from './modules/creation.ts';
 import { registerPostCombatMovementPrompts } from './modules/combat/movementPrompt.ts';
 import { registerReflexPrompts } from './modules/combat/reflexPrompt.ts';
 import { registerCommerce } from './modules/commerce.ts';
@@ -147,6 +147,7 @@ Hooks.once('init', function () {
   registerPostCombatMovementPrompts();
   registerReflexPrompts();
   registerCreationAuthority();
+  registerCreationAutoOpen();
   registerCommerce();
   registerInventoryTransactions();
   registerUtilityItems();

@@ -66,19 +66,29 @@ automation metadata is collapsed and never presented as a learning requirement.
 Seed data and item IDs are unchanged. Existing custom/world copies retain their
 own data; re-import stale copies from refreshed compendiums if necessary.
 
-On an empty character, click **Character Creation**. The five-step, resumable
+Creating a new Unit actor (**Create Actor**) opens character creation
+automatically for whoever created it, players and GMs alike; the sheet has no
+creation button. Actors imported from compendiums, duplicates and characters
+that already hold Gold, skills or items are skipped. The five-step
 workflow covers proficiency/movement/size, combat points, non-combat points,
 skills, and review. Completing it once grants **1,000 Gold, one Herb and the
 canonical basic proficiency weapon**, equips that weapon and assigns the
 movement bonus plus qualifying starting skills. It enforces 12 combat points
 (+3 per additional level), 6 non-combat points, stat caps and distinct skills.
-Both allocation steps show live remaining/overspent counters. Higher-level
+Both allocation steps show a live remaining counter with − / + buttons beside
+each stat; entries are capped so points can never be overspent. **Back** sits
+beside **Continue** and returns to the previous step, keeping the current
+entries. The skill step shows the movement bonus and Level 1 skill together,
+and a skill picked in one slot cannot be picked again. Higher-level
 combat allocations must be reachable through normal level-by-level growth,
 including every earlier cap band; joining at a higher level grants no respec
-advantage. The review shows identity, base/effective and derived stats, traits,
-every skill's effect, exact starting gear, Gold and earned refinement reminders
-before the explicit confirmation.
-Closing a step preserves the last completed step; grants happen only on review.
+advantage. The review is a compact mock character sheet: a header with
+portrait, level, movement, size, proficiency and Gold; side-by-side panels for
+base and effective combat stats, derived sheet values and traits, non-combat
+stats and starting gear; and skill cards whose effects expand on demand, before
+the explicit confirmation. Earned refinement reminders appear beneath it.
+Closing the wizard before the review cancels it; it does not reopen later, so
+finish such characters through the normal sheet. Grants happen only on review.
 Characters already holding Gold, skills or items are never overwritten: finish
 those characters through the normal sheet instead.
 Finalization requires a connected active GM, who serializes requests and

@@ -281,7 +281,13 @@ export function allocationContent(draft: CreationDraft, combat: boolean): string
     const min = combat ? STAT_FLOOR[combatKey] : 0;
     const max = combat ? (key === 'hp' ? caps.hp : caps.stat) : 3;
     const value = combat ? draft.stats[combatKey] : draft.nonCombat[nonKey];
-    return `<label>${escapeHTML(combat ? STAT_LABELS[combatKey] : key)} <input type="number" step="1" required name="${key}" min="${min}" max="${max}" value="${value}"></label>`;
+    const label = escapeHTML(combat ? STAT_LABELS[combatKey] : key.charAt(0).toUpperCase() + key.slice(1));
+    return `<div class="hol-creation-stat"><span class="hol-creation-stat-label">${label}</span>`
+      + `<span class="hol-creation-stepper">`
+      + `<button type="button" data-adjust="-1" aria-label="Decrease ${label}">&minus;</button>`
+      + `<input type="number" step="1" required name="${key}" min="${min}" max="${max}" value="${value}" aria-label="${label}">`
+      + `<button type="button" data-adjust="1" aria-label="Increase ${label}">+</button></span>`
+      + `<small>${min}&ndash;${max}</small></div>`;
   }).join('');
   const spent = combat
     ? (Object.keys(STAT_FLOOR) as StatKey[]).reduce((sum, key) => sum + draft.stats[key] - STAT_FLOOR[key], 0)
@@ -292,24 +298,43 @@ export function allocationContent(draft: CreationDraft, combat: boolean): string
     + `<div class="hol-creation-grid">${fields}</div></section>`;
 }
 
-/** Attach only to this dialog's DOM; listeners disappear when the step closes. */
+/**
+ * Attach only to this dialog's DOM; listeners disappear when the step closes.
+ * Values are clamped so the remaining budget never goes negative.
+ */
 export function bindAllocationCounters(element: HTMLElement, draft: CreationDraft): void {
   const section = element.querySelector<HTMLElement>('.hol-creation-allocation');
   const counter = section?.querySelector<HTMLOutputElement>('[data-budget]');
   if (!section || !counter) return;
   const combat = section.dataset['combat'] === 'true';
+  const total = combat ? combatPointBudget(draft.level) : 6;
   const inputs = Array.from(section.querySelectorAll<HTMLInputElement>('input[type="number"]'));
+  const bounds = (input: HTMLInputElement): { min: number; max: number } => ({ min: Number(input.min), max: Number(input.max) });
+  const spentBy = (input: HTMLInputElement): number => {
+    const value = input.valueAsNumber;
+    return Number.isSafeInteger(value) ? Math.max(0, value - bounds(input).min) : 0;
+  };
+  /** The highest value this stat can take without overspending the shared budget. */
+  const ceiling = (input: HTMLInputElement): number => {
+    const others = inputs.reduce((sum, other) => sum + (other === input ? 0 : spentBy(other)), 0);
+    return Math.max(bounds(input).min, Math.min(bounds(input).max, bounds(input).min + total - others));
+  };
   const update = (): void => {
-    const total = combat ? combatPointBudget(draft.level) : 6;
     let remaining = total;
     let valid = true;
     const proposed = foundry.utils.deepClone(draft);
     for (const input of inputs) {
       const value = input.valueAsNumber;
       if (!Number.isSafeInteger(value) || !input.checkValidity()) valid = false;
-      remaining -= value - (combat ? STAT_FLOOR[input.name as StatKey] : 0);
+      remaining -= value - bounds(input).min;
       if (combat) proposed.stats[input.name as StatKey] = value;
       else proposed.nonCombat[input.name as typeof NON_COMBAT_KEYS[number]] = value;
+    }
+    for (const input of inputs) {
+      const value = input.valueAsNumber;
+      const stepper = input.parentElement!;
+      stepper.querySelector<HTMLButtonElement>('[data-adjust="-1"]')!.disabled = Number.isSafeInteger(value) && value <= bounds(input).min;
+      stepper.querySelector<HTMLButtonElement>('[data-adjust="1"]')!.disabled = Number.isSafeInteger(value) && value >= ceiling(input);
     }
     let text = Number.isFinite(remaining)
       ? remaining < 0 ? `${-remaining} overspent / ${total}` : `${remaining} remaining / ${total}`
@@ -325,15 +350,53 @@ export function bindAllocationCounters(element: HTMLElement, draft: CreationDraf
     counter.textContent = text;
     counter.dataset['state'] = !valid || remaining < 0 ? 'invalid' : remaining === 0 ? 'complete' : 'remaining';
   };
-  section.addEventListener('input', update);
+  section.addEventListener('input', event => {
+    const input = event.target;
+    if (input instanceof HTMLInputElement && Number.isSafeInteger(input.valueAsNumber) && input.valueAsNumber > ceiling(input)) {
+      input.value = String(ceiling(input));
+    }
+    update();
+  });
+  section.addEventListener('change', event => {
+    const input = event.target;
+    if (input instanceof HTMLInputElement && Number.isSafeInteger(input.valueAsNumber) && input.valueAsNumber < bounds(input).min) {
+      input.value = String(bounds(input).min);
+      update();
+    }
+  });
+  section.addEventListener('click', event => {
+    const button = (event.target as HTMLElement).closest<HTMLButtonElement>('[data-adjust]');
+    const input = button?.parentElement?.querySelector<HTMLInputElement>('input[type="number"]');
+    if (!button || !input) return;
+    event.preventDefault();
+    const current = Number.isSafeInteger(input.valueAsNumber) ? input.valueAsNumber : bounds(input).min;
+    input.value = String(Math.max(bounds(input).min, Math.min(ceiling(input), current + Number(button.dataset['adjust']))));
+    update();
+  });
+  update();
+}
+
+/** A skill chosen in one creation slot cannot be picked again in another. */
+export function bindSkillSlots(element: HTMLElement): void {
+  const selects = Array.from(element.querySelectorAll<HTMLSelectElement>('select[name^="skill"]'));
+  if (!selects.length) return;
+  const update = (): void => {
+    for (const select of selects) {
+      const taken = new Set(selects.filter(other => other !== select && other.value).map(other => other.value));
+      for (const option of Array.from(select.options)) option.disabled = !!option.value && taken.has(option.value);
+    }
+  };
+  for (const select of selects) select.addEventListener('change', update);
   update();
 }
 
 export function creationSummary(actor: Actor, draft: CreationDraft, catalog: Item[]): string {
   const proposed = actor.clone(foundry.utils.expandObject(creationUpdates(draft, catalog)), { keepId: true });
   const profile = buildUnitProfile(proposed, { weaponTags });
-  const table = (heading: string, values: Record<string, unknown>): string => `<h3>${heading}</h3><dl class="hol-creation-grid">`
+  const facts = (values: Record<string, unknown>): string => '<dl class="hol-preview-facts">'
     + Object.entries(values).map(([label, value]) => `<div><dt>${escapeHTML(label)}</dt><dd>${escapeHTML(value)}</dd></div>`).join('') + '</dl>';
+  const panel = (heading: string, body: string, extra = ''): string =>
+    `<section class="hol-preview-panel ${extra}"><h3>${heading}</h3>${body}</section>`;
   const equipped = proposed.items.get(proposed.system.inventory.equipped)!;
   const herb = proposed.items.get(proposed.system.inventory.items[0])!;
   const permissions = creationPermissions(actor);
@@ -342,46 +405,71 @@ export function creationSummary(actor: Actor, draft: CreationDraft, catalog: Ite
     permissions.purchases && 'Starting consumable purchases', permissions.weapons && 'Additional starting weapons'
   ].filter(Boolean);
   const refines = weaponRefineNames(equipped);
-  let content = `<section class="hol-creation-summary"><h2>${escapeHTML(actor.name)}</h2>`
-    + table('Identity', { Level: draft.level, Movement: draft.movementType, Size: draft.size,
-      Proficiency: WEAPON_GROUP_LABELS[draft.weaponProficiency], Race: actor.system.race || 'Not specified' })
-    + table(`Base combat stats (${combatPointBudget(draft.level)} spent; 0 remaining)`,
-      Object.fromEntries((Object.keys(STAT_FLOOR) as StatKey[]).map(key => [STAT_LABELS[key], draft.stats[key]])))
-    + table('Non-combat stats (6 spent; 0 remaining)', { ...profile.nonCombatStats })
-    + table('Effective combat stats', Object.fromEntries((Object.keys(STAT_FLOOR) as StatKey[]).map(key => [STAT_LABELS[key], profile.totals[key]])))
-    + table('Equipped sheet values', {
-      'Max HP': profile.totals.hp, Power: profile.derived.power, Tri: profile.derived.tri,
-      Hit: profile.derived.hit, Avoid: profile.derived.avoid, 'Critical avoid': profile.derived.critAvoid,
-      Move: profile.derived.move, Size: profile.derived.size, Con: profile.derived.con, Aid: profile.derived.aid,
-      Charge: profile.derived.charge, 'Transformation gauge': profile.derived.gauge, Traits: profile.traits.join(', ') || 'None'
-    })
-    + '<h3>Skills</h3><ol>'
-    + draft.skills.map((id, index) => {
-      const item = id === 'personal.custom' ? null : catalog.find(item => sourceId(item) === id);
-      const label = index === 0 ? 'Movement bonus' : `Level ${index === 1 ? 1 : (index - 1) * 5}`;
-      return `<li><strong>${label}: ${escapeHTML(item?.name ?? draft.personal?.name)}</strong>`
-        + `<p>${escapeHTML(item?.system.effect ?? draft.personal?.effect)}</p>`
-        + (item ? `<p>${escapeHTML(item.system.type)}; Charge ${Number(item.system.requiredCharge) || 0}; prerequisites: ${escapeHTML((item.system.prerequisite ?? []).join(', ') || 'None')}</p>`
-          : '<p>GM-approved personal; written effects require manual adjudication.</p>') + '</li>';
-    }).join('') + '</ol>'
-    + (draft.skills.includes('skill.perform') ? `<p>Perform drawbacks: maximum HP -3; ${escapeHTML(readPerformStats(draft.performStats).join(', '))} -2 each, while assigned.</p>` : '')
-    + table('One-time starting grants', {
-      Gold: '1,000', 'Free weapon (equipped)': equipped.name, Might: equipped.system.might,
-      Range: `${profile.equipped?.range.min}-${profile.equipped?.range.max}`, 'Damage type': equipped.system.damageType,
-      'Innate / weapon Attributes': refines.join(', ') || 'None', Consumable: `1 ${herb.name}`
-    })
-    + `<p>${escapeHTML(herb.system.effect ?? herb.system.description ?? '')}</p>`
-    + `<p>Enabled GM permissions: ${escapeHTML(enabled.join('; ') || 'None')}.</p>`
-    + '<p>Conditional skill effects apply during combat. Starting grants are recorded once; existing inventory or Gold prevents finalization. An active GM must be connected.</p>';
+  const capitalize = (value: string): string => value.charAt(0).toUpperCase() + value.slice(1);
+  const chips = [`Level ${draft.level}`, capitalize(draft.movementType), capitalize(draft.size),
+    WEAPON_GROUP_LABELS[draft.weaponProficiency], actor.system.race || 'Race not specified'];
+
+  const statRows = (Object.keys(STAT_FLOOR) as StatKey[]).map(key => `<tr><th scope="row">${escapeHTML(STAT_LABELS[key])}</th>`
+    + `<td>${escapeHTML(draft.stats[key])}</td><td><strong>${escapeHTML(profile.totals[key])}</strong></td></tr>`).join('');
+  const combatStats = `<table class="hol-preview-stats"><caption>${combatPointBudget(draft.level)} combat points spent</caption>`
+    + `<thead><tr><th scope="col">Stat</th><th scope="col">Base</th><th scope="col">Effective</th></tr></thead><tbody>${statRows}</tbody></table>`;
+
+  const skills = draft.skills.map((id, index) => {
+    const item = id === 'personal.custom' ? null : catalog.find(item => sourceId(item) === id);
+    const label = index === 0 ? 'Movement bonus' : `Level ${index === 1 ? 1 : (index - 1) * 5}`;
+    const meta = item
+      ? `${capitalize(String(item.system.type))} &middot; Charge ${Number(item.system.requiredCharge) || 0}`
+      : 'GM-approved personal &middot; manual adjudication';
+    const prerequisites = item && (item.system.prerequisite ?? []).length
+      ? `<p class="hol-preview-muted">Prerequisites: ${escapeHTML(item.system.prerequisite.join(', '))}</p>` : '';
+    return `<li class="hol-preview-skill"><span class="hol-preview-badge">${label}</span>`
+      + `<strong>${escapeHTML(item?.name ?? draft.personal?.name)}</strong><span class="hol-preview-muted">${meta}</span>`
+      + `<details><summary>Effect</summary><p class="hol-preview-effect">${escapeHTML(item?.system.effect ?? draft.personal?.effect)}</p>${prerequisites}</details></li>`;
+  }).join('');
+
+  const gear = `<div class="hol-preview-item"><strong>${escapeHTML(equipped.name)}</strong> <span class="hol-preview-badge">Equipped</span>`
+    + facts({ Might: equipped.system.might, Range: `${profile.equipped?.range.min}-${profile.equipped?.range.max}`,
+      Type: capitalize(String(equipped.system.damageType)) })
+    + (refines.length ? `<p class="hol-preview-muted">Attributes: ${escapeHTML(refines.join(', '))}</p>` : '') + '</div>'
+    + `<div class="hol-preview-item"><strong>1 ${escapeHTML(herb.name)}</strong>`
+    + `<p class="hol-preview-muted">${escapeHTML(herb.system.effect ?? herb.system.description ?? '')}</p></div>`;
+
+  const notes: string[] = [];
+  if (draft.skills.includes('skill.perform')) {
+    notes.push(`Perform drawbacks: maximum HP -3; ${escapeHTML(readPerformStats(draft.performStats).join(', '))} -2 each, while assigned.`);
+  }
   const milestones: [number, string][] = [
     [7, 'Basic Attribute'], [17, 'Any Attribute on a weapon with a Basic Attribute; otherwise Basic'],
     [27, 'Any Attribute on any weapon']
   ];
   const earned = milestones.filter(([level]) => level <= draft.level);
-  if (earned.length) content += '<h3>Earned weapon Attributes (choose manually after creation)</h3><ul>'
-    + earned.map(([level, description]) => `<li>Level ${level}: ${description}</li>`).join('')
-    + '</ul><p>At most two added Attributes per weapon, no duplicates, and at most one Advanced.</p>';
-  return content + '<p>Review all choices above, then select Finish Creation to confirm.</p></section>';
+  if (earned.length) {
+    notes.push(`Earned weapon Attributes (choose after creation; at most two added per weapon, no duplicates, one Advanced): ${
+      earned.map(([level, description]) => `Level ${level}: ${description}`).join('; ')}.`);
+  }
+  if (enabled.length) notes.push(`Enabled GM permissions: ${escapeHTML(enabled.join('; '))}.`);
+
+  return `<section class="hol-creation-summary hol-creation-preview">`
+    + `<header class="hol-preview-header"><img class="hol-preview-portrait" src="${escapeHTML(actor.img)}" alt="">`
+    + `<div class="hol-preview-identity"><h2>${escapeHTML(actor.name)}</h2>`
+    + `<div class="hol-preview-chips">${chips.map(chip => `<span>${escapeHTML(chip)}</span>`).join('')}</div></div>`
+    + `<div class="hol-preview-gold"><strong>1,000</strong><span>Gold</span></div></header>`
+    + '<div class="hol-preview-columns">'
+    + panel('Combat', combatStats)
+    + panel('Sheet values', facts({
+      'Max HP': profile.totals.hp, Power: profile.derived.power, Tri: profile.derived.tri, Hit: profile.derived.hit,
+      Avoid: profile.derived.avoid, 'Critical avoid': profile.derived.critAvoid, Move: profile.derived.move,
+      Size: profile.derived.size, Con: profile.derived.con, Aid: profile.derived.aid, Charge: profile.derived.charge,
+      Gauge: profile.derived.gauge
+    }) + `<p class="hol-preview-muted">Traits: ${escapeHTML(profile.traits.join(', ') || 'None')}</p>`)
+    + panel('Non-combat stats (6 spent)', facts({ ...Object.fromEntries(Object.entries(profile.nonCombatStats)
+      .map(([key, value]) => [capitalize(key), value])) }))
+    + panel('Starting gear', gear)
+    + '</div>'
+    + panel('Skills', `<ol class="hol-preview-skills">${skills}</ol>`, 'is-wide')
+    + (notes.length ? `<ul class="hol-preview-notes">${notes.map(note => `<li>${note}</li>`).join('')}</ul>` : '')
+    + '<p class="hol-preview-footer">Starting grants are recorded once and require a connected GM. Select <strong>Finish Creation</strong> to confirm, or <strong>Back</strong> to change anything.</p>'
+    + '</section>';
 }
 
 function select(name: string, values: Record<string, string>, selected: string): string {
@@ -389,9 +477,36 @@ function select(name: string, values: Record<string, string>, selected: string):
     `<option value="${escapeHTML(key)}" ${key === selected ? 'selected' : ''}>${escapeHTML(label)}</option>`).join('')}</select>`;
 }
 
+/** Going back keeps this step's entries without validating them; Continue still validates. */
+function saveStepSelections(draft: CreationDraft, step: number, values: Record<string, string>): void {
+  const whole = (value: string | undefined): number | null => {
+    const number = Number(value);
+    return value !== undefined && value !== '' && Number.isSafeInteger(number) ? number : null;
+  };
+  if (step === 1) {
+    for (const key of Object.keys(STAT_FLOOR) as StatKey[]) draft.stats[key] = whole(values[key]) ?? draft.stats[key];
+  } else if (step === 2) {
+    for (const key of NON_COMBAT_KEYS) draft.nonCombat[key] = whole(values[key]) ?? draft.nonCombat[key];
+  } else if (step === 3) {
+    draft.skills = Array.from({ length: skillCapForLevel(draft.level) }, (_, index) => values[`skill${index}`] ?? '');
+    if (values.personalName !== undefined) draft.personal = { name: values.personalName, effect: values.personalEffect ?? '' };
+  }
+}
+
 export function canStartCreation(actor: Actor): boolean {
   return actor.isOwner && !actor.flags?.[SYSTEM_ID]?.['creationComplete']
     && !actor.items.size && !actor.system.money && !(actor.system.skills ?? []).some(Boolean);
+}
+
+/** Run guided creation for the user who just made a new, empty Unit actor; imports and copies keep their data. */
+export function registerCreationAutoOpen(): void {
+  Hooks.on('createActor', (actor: Actor & { pack?: string | null }, _options: unknown, userId: string) => {
+    if (userId !== game.user.id || actor.type !== 'unit' || actor.pack || !canStartCreation(actor)) return;
+    void openCreation(actor).catch(error => {
+      console.error('HoL | Character creation failed:', error);
+      ui.notifications.error(error instanceof Error ? error.message : 'Character creation failed.');
+    });
+  });
 }
 
 /** A saved draft never grants anything until the explicit review confirmation. */
@@ -420,7 +535,7 @@ export async function openCreation(actor: Actor): Promise<void> {
     } else if (step === 1 || step === 2) {
       content += allocationContent(draft, step === 1);
     } else if (step === 3) {
-      content += '<p>Choose your movement bonus first, then your Level 1 skill. Additional slots unlock every 5 levels. Select one skill at a time; each choice refreshes prerequisites for the next.</p>';
+      content += '<p>Choose your movement bonus and your Level 1 skill. Additional slots unlock every 5 levels. Select <strong>Update / Continue</strong> to refresh prerequisites after changing a choice.</p>';
       const known: Item[] = [];
       const slots = draft.skills.map(id => id === 'personal.custom' ? CUSTOM_PERSONAL : catalog.find(item => sourceId(item) === id));
       for (let index = 0; index < skillCapForLevel(draft.level); index++) {
@@ -438,25 +553,38 @@ export async function openCreation(actor: Actor): Promise<void> {
           continue;
         }
         const selected = choices.find(item => sourceId(item) === draft.skills[index]);
-        if (!selected) break;
-        content += `<p>${escapeHTML(selected.system.effect)}</p>`;
-        known.push(selected);
+        if (selected) {
+          content += `<p>${escapeHTML(selected.system.effect)}</p>`;
+          known.push(selected);
+        } else if (index >= 1) break;
       }
     } else {
       content += creationSummary(actor, draft, catalog);
     }
-    content += '<label><input type="checkbox" name="back"> Go back one step</label>';
-    const result = await foundry.applications.api.DialogV2.prompt({
+    const formValues = (button: HTMLButtonElement): Record<string, string> =>
+      Object.fromEntries(new FormData(button.form!).entries()) as Record<string, string>;
+    const result = await foundry.applications.api.DialogV2.wait({
       window: { title: `Create Character - ${titles[step]}` }, content,
       classes: ['hol-creation'], rejectClose: false,
-      render: (_event: Event, dialog: { element: HTMLElement }) => bindAllocationCounters(dialog.element, draft),
-      ok: { label: step === 4 ? 'Finish Creation' : step === 3 ? 'Update / Continue' : 'Continue',
-        callback: (_event: Event, button: HTMLButtonElement) => Object.fromEntries(new FormData(button.form!).entries()) }
+      ...(step === 4 ? { position: { width: 720 } } : {}),
+      render: (_event: Event, dialog: { element: HTMLElement }) => {
+        bindAllocationCounters(dialog.element, draft);
+        bindSkillSlots(dialog.element);
+      },
+      buttons: [
+        ...(step > 0 ? [{ action: 'back', label: 'Back', icon: 'fas fa-arrow-left',
+          callback: (_event: Event, button: HTMLButtonElement) => ({ ...formValues(button), action: 'back' }) }] : []),
+        { action: 'next', label: step === 4 ? 'Finish Creation' : step === 3 ? 'Update / Continue' : 'Continue',
+          icon: step === 4 ? 'fas fa-check' : 'fas fa-arrow-right', default: true,
+          callback: (_event: Event, button: HTMLButtonElement) => ({ ...formValues(button), action: 'next' }) }
+      ]
     });
     if (!result || typeof result !== 'object') return;
     const values = result as Record<string, string>;
-    if (values.back) draft.step = Math.max(0, step - 1);
-    else {
+    if (values.action === 'back') {
+      saveStepSelections(draft, step, values);
+      draft.step = Math.max(0, step - 1);
+    } else {
       try {
         if (step === 0) {
           const movementChanged = draft.movementType !== values.movementType;

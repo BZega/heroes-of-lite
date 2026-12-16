@@ -455,12 +455,31 @@ async function run() {
       await creationPage.locator('[name="spd"]').fill('5');
       await expectCounter('0 remaining / 12', 'complete');
       await creationPage.locator('[name="dex"]').fill('4');
-      await expectCounter('1 overspent / 12', 'invalid');
-      await creationPage.locator('[name="dex"]').fill('3');
+      await expectCounter('0 remaining / 12', 'complete');
+      if (await creationPage.locator('[name="dex"]').inputValue() !== '3') failures.push('creation counter: typed values can overspend');
+      if (!(await creationPage.getByRole('button', { name: 'Increase Def' }).isDisabled())) {
+        failures.push('creation counter: + stays enabled with no points remaining');
+      }
+      await creationPage.getByRole('button', { name: 'Decrease Atk' }).click();
+      await expectCounter('1 remaining / 12', 'remaining');
+      if (await creationPage.locator('[name="atk"]').inputValue() !== '7') failures.push('creation counter: - does not lower the stat');
+      await creationPage.getByRole('button', { name: 'Increase Spd' }).click();
+      await creationPage.getByRole('button', { name: 'Increase Spd' }).click({ force: true });
+      await expectCounter('0 remaining / 12', 'complete');
+      if (await creationPage.locator('[name="spd"]').inputValue() !== '6') failures.push('creation counter: + overspends the budget');
+      if (!(await creationPage.getByRole('button', { name: 'Increase Spd' }).isDisabled())) {
+        failures.push('creation counter: + is enabled at zero remaining');
+      }
+      await creationPage.getByRole('button', { name: 'Decrease Spd' }).click();
+      await creationPage.getByRole('button', { name: 'Increase Atk' }).click();
+      if (!(await creationPage.getByRole('button', { name: 'Decrease Luck' }).isDisabled())) {
+        failures.push('creation counter: - is enabled at the stat minimum');
+      }
       await creationPage.locator('[name="luck"]').fill('');
       await expectCounter('Enter whole numbers', 'invalid');
       await creationPage.locator('[name="luck"]').fill('3.5');
       await expectCounter('bounds', 'invalid');
+      await creationPage.locator('[name="luck"]').fill('3');
       await creationPage.evaluate(() => {
         const { draft, allocationContent, bindAllocationCounters } = globalThis.creationCounterTest;
         draft.level = 2;
@@ -483,7 +502,15 @@ async function run() {
       await creationPage.locator('[name="intellect"]').fill('3');
       await expectCounter('0 remaining / 6', 'complete');
       await creationPage.locator('[name="perception"]').fill('1');
-      await expectCounter('1 overspent / 6', 'invalid');
+      await expectCounter('0 remaining / 6', 'complete');
+      if (await creationPage.locator('[name="perception"]').inputValue() !== '0') failures.push('creation counter: non-combat points can overspend');
+      if (!(await creationPage.getByRole('button', { name: 'Increase Charisma' }).isDisabled())) {
+        failures.push('creation counter: non-combat + stays enabled with no points remaining');
+      }
+      await creationPage.getByRole('button', { name: 'Decrease Strength' }).click();
+      await creationPage.getByRole('button', { name: 'Increase Charisma' }).click();
+      await expectCounter('0 remaining / 6', 'complete');
+      if (await creationPage.locator('[name="charisma"]').inputValue() !== '1') failures.push('creation counter: non-combat + does not raise the stat');
       await creationPage.screenshot({ path: path.join(shotDir, 'creation-live-counter.png') });
     } finally {
       await creationPage.close();
