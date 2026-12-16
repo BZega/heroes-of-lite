@@ -9,10 +9,10 @@
             <div class="header-details">
                 <div class="inline-field">
                     <label>Level</label>
-                    <div class="hol-stepper">
-                        <button type="button" class="hol-icon-button" data-action="adjustField" data-field="system.level" data-delta="-1" data-min="1" title="Level down">&minus;</button>
-                        <input type="number" name="system.level" value="{{system.level}}" min="1" />
-                        <button type="button" class="hol-icon-button" data-action="adjustField" data-field="system.level" data-delta="1" data-min="1" title="Level up">&plus;</button>
+                    <div class="hol-step">
+                        <button type="button" data-action="adjustField" data-field="system.level" data-delta="-1" data-min="1" {{#unless canLevelDown}}disabled{{/unless}} aria-label="Level down" title="Level down">&minus;</button>
+                        <input type="number" name="system.level" value="{{system.level}}" min="1" step="1" aria-label="Level" />
+                        <button type="button" data-action="adjustField" data-field="system.level" data-delta="1" data-min="1" aria-label="Level up" title="Level up">+</button>
                     </div>
                 </div>
                 <div class="inline-field">
@@ -37,8 +37,7 @@
     <div class="normal-mode-wrapper">
         <nav class="sheet-tabs tabs">
             <a class="item" data-tab="character-info">Character Info</a>
-            <a class="item" data-tab="combat-stats">Combat Stats</a>
-            <a class="item" data-tab="non-combat-stats">Non-Combat Stats</a>
+            <a class="item" data-tab="stats">Stats</a>
             <a class="item" data-tab="inventory">Inventory</a>
             <a class="item" data-tab="actions">Actions</a>
             <a class="item" data-tab="skills">Skills</a>
@@ -52,9 +51,11 @@
                     <div class="hol-panel hp-display">
                         <label>Hit Points</label>
                         <div class="hp-values">
-                            <button type="button" class="hol-icon-button" data-action="adjustField" data-field="system.resources.hp.value" data-delta="-1" data-min="0" data-max="{{combatStatTotals.hp}}" title="Take damage">&minus;</button>
-                            <input type="number" name="system.resources.hp.value" value="{{currentHP}}" min="0" max="{{combatStatTotals.hp}}" />
-                            <button type="button" class="hol-icon-button" data-action="adjustField" data-field="system.resources.hp.value" data-delta="1" data-min="0" data-max="{{combatStatTotals.hp}}" title="Heal">&plus;</button>
+                            <div class="hol-step">
+                                <button type="button" data-action="adjustField" data-field="system.resources.hp.value" data-delta="-1" data-min="0" data-max="{{combatStatTotals.hp}}" {{#unless canTakeDamage}}disabled{{/unless}} aria-label="Take damage" title="Take damage">&minus;</button>
+                                <input type="number" name="system.resources.hp.value" value="{{currentHP}}" min="0" max="{{combatStatTotals.hp}}" step="1" aria-label="Current HP" />
+                                <button type="button" data-action="adjustField" data-field="system.resources.hp.value" data-delta="1" data-min="0" data-max="{{combatStatTotals.hp}}" {{#unless canHeal}}disabled{{/unless}} aria-label="Heal" title="Heal">+</button>
+                            </div>
                             <span class="hp-separator">/</span>
                             <span class="max-hp">{{combatStatTotals.hp}}</span>
                         </div>
@@ -73,10 +74,17 @@
                             <label>Aid</label>
                             <span>{{derived.aid}}</span>
                         </div>
-                        <div class="derived-stat">
-                            <label>Gauge</label>
-                            <span>{{derived.gauge}}</span>
+                        <div class="derived-stat charge-stat" title="Gained and spent automatically during combat">
+                            <label>Charge</label>
+                            <span>{{derived.charge}}</span>
                         </div>
+                        {{#if showGauge}}
+                        <div class="derived-stat gauge-stat" title="Decreases by 1 each transformed turn to a minimum of 1; resets after a turn untransformed">
+                            <label>Gauge</label>
+                            <span>{{#if isTransformed}}{{derived.gauge}}{{else}}Untransformed{{/if}}</span>
+                            <button type="button" class="hol-button subtle" data-action="transform" {{#unless canTransform}}disabled{{/unless}} title="{{transformReason}}">{{#if isTransformed}}Untransform{{else}}Transform{{/if}}</button>
+                        </div>
+                        {{/if}}
                     </div>
 
                     <div class="hol-panel combat-preview">
@@ -183,29 +191,6 @@
                                     {{/each}}
                                 </div>
                             </div>
-                            <div class="form-group terrain-field">
-                                <label>Terrain</label>
-                                <select name="system.terrain">
-                                    {{selectOptions terrainOptions selected=system.terrain}}
-                                </select>
-                            </div>
-                            {{#if showGauge}}
-                            <div class="form-group">
-                                <label>Gauge <span class="derived-tag" title="Decreases by 1 each transformed turn to a minimum of 1; resets after a turn untransformed">shifter</span></label>
-                                <div class="hol-stepper">
-                                    <span>{{#if isTransformed}}{{derived.gauge}}{{else}}Untransformed{{/if}}</span>
-                                    <button type="button" data-action="transform" {{#unless canTransform}}disabled{{/unless}} title="{{transformReason}}">{{#if isTransformed}}Untransform{{else}}Transform{{/if}}</button>
-                                </div>
-                            </div>
-                            {{/if}}
-                            <div class="form-group">
-                                <label>Charge</label>
-                                <div class="charge-counter">
-                                    <button type="button" class="hol-icon-button" data-action="decrementCharge" title="Spend charge">&minus;</button>
-                                    <span class="charge-value">{{system.charge}}</span>
-                                    <button type="button" class="hol-icon-button" data-action="incrementCharge" title="Gain charge">&plus;</button>
-                                </div>
-                            </div>
                         </div>
 
                         <h3>Traits</h3>
@@ -218,99 +203,81 @@
                         </div>
                     </div>
 
-                    <div class="tab" data-tab="combat-stats">
+                    <div class="tab" data-tab="stats">
+                      <div class="hol-stats-columns">
+                       <section class="hol-stats-column" aria-label="Combat stats">
                         <div class="section-header">
                             <h3>Combat Stats</h3>
-                            <div class="unallocated {{#if overCapStats}}over-cap{{/if}}">
-                                <label>Unspent</label>
-                                <span>{{unallocatedCombatPoints}}</span>
-                            </div>
+                            <output class="hol-points-budget" data-state="{{combatBudget.state}}">{{combatBudget.text}}</output>
                         </div>
-                        <div class="stat-table">
-                            <div class="stat-header">
-                                <span>Stat</span>
-                                <span>Total</span>
-                                <span>Temp</span>
-                                <span>Bonus</span>
-                                <span>Base</span>
-                            </div>
+                        <div class="hol-stat-list">
                             {{#each combatStatRows}}
-                            <div class="stat-row {{#if this.overCap}}over-cap{{/if}}">
-                                <label>{{this.label}}</label>
-                                <span class="total">{{this.total}}</span>
-                                <div class="stat-adjustment"><span title="Total temporary adjustment">{{this.temp}}</span>
-                                  {{#if ../isGM}}<input type="number" name="system.temp.{{this.key}}" value="{{this.manualTemp}}" aria-label="Manual {{this.label}} temporary adjustment" title="Manual GM adjustment">{{/if}}
+                            <div class="hol-stat-card{{#if this.overCap}} over-cap{{/if}}" data-stat="{{this.key}}">
+                                <div class="hol-stat-name">
+                                    <strong>{{this.label}}</strong>
+                                    <small>{{this.min}}&ndash;{{this.max}}{{#if this.overCap}} &middot; over cap{{/if}}{{#if this.modifiers}} &middot; <span class="hol-stat-mods">{{this.modifiers}}</span>{{/if}}</small>
                                 </div>
-                                <div class="stat-adjustment"><span title="Total bonus adjustment">{{this.bonus}}</span>
-                                  {{#if ../isGM}}<input type="number" name="system.bonuses.{{this.key}}" value="{{this.manualBonus}}" aria-label="Manual {{this.label}} bonus adjustment" title="Manual GM adjustment">{{/if}}
+                                <div class="hol-step">
+                                    <button type="button" data-action="adjustField" data-field="system.stats.{{this.key}}" data-delta="-1" data-min="{{this.min}}" data-max="{{this.ceiling}}" {{#unless this.canDecrease}}disabled{{/unless}} aria-label="Decrease {{this.label}}" title="Decrease base {{this.label}}">&minus;</button>
+                                    <input type="number" name="system.stats.{{this.key}}" value="{{this.base}}" min="{{this.min}}" max="{{this.ceiling}}" step="1" aria-label="Base {{this.label}}" title="Base {{this.label}} ({{this.min}}-{{this.max}} at this level)" />
+                                    <button type="button" data-action="adjustField" data-field="system.stats.{{this.key}}" data-delta="1" data-min="{{this.min}}" data-max="{{this.ceiling}}" {{#unless this.canIncrease}}disabled{{/unless}} aria-label="Increase {{this.label}}" title="Increase base {{this.label}}">+</button>
                                 </div>
-                                <div class="hol-stepper">
-                                    <button type="button" class="hol-icon-button" data-action="adjustField" data-field="system.stats.{{this.key}}" data-delta="-1" data-min="{{this.min}}" data-max="{{this.max}}" title="Decrease {{this.label}}">&minus;</button>
-                                    <input type="number" name="system.stats.{{this.key}}" value="{{this.base}}" min="{{this.min}}" max="{{this.max}}" title="Base {{this.min}}-{{this.max}} at this level" />
-                                    <button type="button" class="hol-icon-button" data-action="adjustField" data-field="system.stats.{{this.key}}" data-delta="1" data-min="{{this.min}}" data-max="{{this.max}}" title="Increase {{this.label}}">&plus;</button>
-                                </div>
+                                <div class="hol-stat-total" title="Total including automatic effects"><small>Total</small><strong>{{this.total}}</strong></div>
                             </div>
                             {{/each}}
                         </div>
-                        <p class="hol-hint">Level {{system.level}} caps: HP {{statCaps.hp}}, other stats {{statCaps.stat}}. Bonus and Temp totals include automatic effects and ignore caps.{{#if isGM}} Inputs are separate manual GM adjustments.{{/if}}</p>
-                        {{#if overspentCombatPoints}}<p class="hol-hint">Combat points overspent: {{overspentCombatPoints}}.</p>{{/if}}
-                    </div>
+                        <p class="hol-hint">Level {{system.level}} caps: HP {{statCaps.hp}}, other stats {{statCaps.stat}}. Totals include automatic temporary and bonus effects, which ignore caps.</p>
+                        {{#if isGM}}
+                        <details class="hol-gm-adjustments">
+                            <summary>GM manual adjustments</summary>
+                            <table>
+                                <thead><tr><th scope="col">Stat</th><th scope="col">Temp</th><th scope="col">Bonus</th></tr></thead>
+                                <tbody>
+                                    {{#each combatStatRows}}
+                                    <tr>
+                                        <th scope="row">{{this.label}}</th>
+                                        <td><input type="number" name="system.temp.{{this.key}}" value="{{this.manualTemp}}" aria-label="Manual {{this.label}} temporary adjustment"></td>
+                                        <td><input type="number" name="system.bonuses.{{this.key}}" value="{{this.manualBonus}}" aria-label="Manual {{this.label}} bonus adjustment"></td>
+                                    </tr>
+                                    {{/each}}
+                                </tbody>
+                            </table>
+                            <p class="hol-hint">Added on top of automatic effects.</p>
+                        </details>
+                        {{/if}}
+                       </section>
 
-                    <div class="tab" data-tab="non-combat-stats">
+                       <section class="hol-stats-column" aria-label="Non-combat stats">
                         <div class="section-header">
                             <h3>Non-Combat Stats</h3>
-                            <div class="unallocated">
-                                <label>Unallocated</label>
-                                <span>{{unallocatedPoints}}</span>
-                            </div>
+                            <output class="hol-points-budget" data-state="{{nonCombatBudget.state}}">{{nonCombatBudget.text}}</output>
                         </div>
-                        {{#if overspentPoints}}<p class="hol-hint">Non-combat points overspent: {{overspentPoints}}.</p>{{/if}}
-                        <div class="field-grid">
-                            <div class="form-group">
-                                <label>Strength <button type="button" data-action="rollCheck" data-stat="strength" title="Roll Strength"><i class="fas fa-dice-d20"></i></button></label>
-                                <div class="hol-stepper">
-                                    <button type="button" class="hol-icon-button" data-action="adjustField" data-field="system.nonCombat.strength" data-delta="-1" data-min="0" data-max="3" title="Decrease">&minus;</button>
-                                    <input type="number" name="system.nonCombat.strength" value="{{system.nonCombat.strength}}" min="0" max="3" />
-                                    <button type="button" class="hol-icon-button" data-action="adjustField" data-field="system.nonCombat.strength" data-delta="1" data-min="0" data-max="3" title="Increase">&plus;</button>
+                        <h4 class="hol-stat-group-title">Allocated <small>6 points, 0&ndash;3 each, fixed after creation</small></h4>
+                        <div class="hol-stat-list">
+                            {{#each nonCombatRows}}
+                            <div class="hol-stat-card" data-stat="{{this.key}}">
+                                <div class="hol-stat-name"><strong>{{this.label}}</strong><small>0&ndash;3</small></div>
+                                <div class="hol-step">
+                                    <button type="button" data-action="adjustField" data-field="system.nonCombat.{{this.key}}" data-delta="-1" data-min="0" data-max="{{this.ceiling}}" {{#unless this.canDecrease}}disabled{{/unless}} aria-label="Decrease {{this.label}}">&minus;</button>
+                                    <input type="number" name="system.nonCombat.{{this.key}}" value="{{this.value}}" min="0" max="{{this.ceiling}}" step="1" aria-label="{{this.label}}" />
+                                    <button type="button" data-action="adjustField" data-field="system.nonCombat.{{this.key}}" data-delta="1" data-min="0" data-max="{{this.ceiling}}" {{#unless this.canIncrease}}disabled{{/unless}} aria-label="Increase {{this.label}}">+</button>
                                 </div>
+                                <button type="button" class="hol-roll-button" data-action="rollCheck" data-stat="{{this.key}}" title="Roll a {{this.label}} check"><i class="fas fa-dice-d20"></i> Roll</button>
                             </div>
-                            <div class="form-group">
-                                <label>Intellect <button type="button" data-action="rollCheck" data-stat="intellect" title="Roll Intellect"><i class="fas fa-dice-d20"></i></button></label>
-                                <div class="hol-stepper">
-                                    <button type="button" class="hol-icon-button" data-action="adjustField" data-field="system.nonCombat.intellect" data-delta="-1" data-min="0" data-max="3" title="Decrease">&minus;</button>
-                                    <input type="number" name="system.nonCombat.intellect" value="{{system.nonCombat.intellect}}" min="0" max="3" />
-                                    <button type="button" class="hol-icon-button" data-action="adjustField" data-field="system.nonCombat.intellect" data-delta="1" data-min="0" data-max="3" title="Increase">&plus;</button>
-                                </div>
-                            </div>
-                            <div class="form-group">
-                                <label>Perception <button type="button" data-action="rollCheck" data-stat="perception" title="Roll Perception"><i class="fas fa-dice-d20"></i></button></label>
-                                <div class="hol-stepper">
-                                    <button type="button" class="hol-icon-button" data-action="adjustField" data-field="system.nonCombat.perception" data-delta="-1" data-min="0" data-max="3" title="Decrease">&minus;</button>
-                                    <input type="number" name="system.nonCombat.perception" value="{{system.nonCombat.perception}}" min="0" max="3" />
-                                    <button type="button" class="hol-icon-button" data-action="adjustField" data-field="system.nonCombat.perception" data-delta="1" data-min="0" data-max="3" title="Increase">&plus;</button>
-                                </div>
-                            </div>
-                            <div class="form-group">
-                                <label>Charisma <button type="button" data-action="rollCheck" data-stat="charisma" title="Roll Charisma"><i class="fas fa-dice-d20"></i></button></label>
-                                <div class="hol-stepper">
-                                    <button type="button" class="hol-icon-button" data-action="adjustField" data-field="system.nonCombat.charisma" data-delta="-1" data-min="0" data-max="3" title="Decrease">&minus;</button>
-                                    <input type="number" name="system.nonCombat.charisma" value="{{system.nonCombat.charisma}}" min="0" max="3" />
-                                    <button type="button" class="hol-icon-button" data-action="adjustField" data-field="system.nonCombat.charisma" data-delta="1" data-min="0" data-max="3" title="Increase">&plus;</button>
-                                </div>
-                            </div>
-                            <div class="form-group">
-                                <label>Fate <button type="button" data-action="rollCheck" data-stat="fate" title="Roll Fate"><i class="fas fa-dice-d20"></i></button> <span class="derived-tag" title="Derived: min(3, floor(Luck / 5))">auto</span></label>
-                                <input type="number" value="{{nonCombat.fate}}" readonly disabled tabindex="-1" />
-                            </div>
-                            <div class="form-group">
-                                <label>Finesse <button type="button" data-action="rollCheck" data-stat="finesse" title="Roll Finesse"><i class="fas fa-dice-d20"></i></button> <span class="derived-tag" title="Derived: min(3, floor(Dex / 5))">auto</span></label>
-                                <input type="number" value="{{nonCombat.finesse}}" readonly disabled tabindex="-1" />
-                            </div>
-                            <div class="form-group">
-                                <label>Acrobatics <button type="button" data-action="rollCheck" data-stat="acrobatics" title="Roll Acrobatics"><i class="fas fa-dice-d20"></i></button> <span class="derived-tag" title="Derived: min(3, floor(Spd / 5))">auto</span></label>
-                                <input type="number" value="{{nonCombat.acrobatics}}" readonly disabled tabindex="-1" />
-                            </div>
+                            {{/each}}
                         </div>
+                        <h4 class="hol-stat-group-title is-divided">Derived <small>calculated from combat stats</small></h4>
+                        <div class="hol-stat-list">
+                            {{#each derivedNonCombatRows}}
+                            <div class="hol-stat-card is-derived" data-stat="{{this.key}}">
+                                <div class="hol-stat-name"><strong>{{this.label}}</strong><small>{{this.formula}}</small></div>
+                                <div class="hol-stat-total"><strong>{{this.value}}</strong></div>
+                                <button type="button" class="hol-roll-button" data-action="rollCheck" data-stat="{{this.key}}" title="Roll a {{this.label}} check"><i class="fas fa-dice-d20"></i> Roll</button>
+                            </div>
+                            {{/each}}
+                        </div>
+                       </section>
+                      </div>
                     </div>
 
                     <div class="tab" data-tab="inventory">
@@ -342,6 +309,7 @@
                                 {{#if this.item}}
                                     <div class="slot-body">
                                         <a class="item-name" data-action="openEmbeddedItem" data-item-id="{{this.item.id}}" title="Open item">{{this.item.name}}</a>
+                                        {{#if this.use}}<span class="sheet-unit-actions slot-use"><button type="button" class="hol-button subtle" data-action="useItem" data-item-id="{{this.item.id}}" {{#if this.use.disabled}}disabled{{/if}} title="{{this.use.title}}">Use</button></span>{{/if}}
                                         <button type="button" class="hol-icon-button danger" data-action="removeItem" data-item-id="{{this.item.id}}" data-item-type="item" title="Remove">&times;</button>
                                     </div>
                                 {{else}}
@@ -384,6 +352,7 @@
                                 {{#if this.item}}
                                     <div class="slot-body">
                                         <a class="item-name skill-name" data-action="openEmbeddedItem" data-item-id="{{this.item.id}}" title="Open skill">{{this.item.name}}</a>
+                                        {{#if this.uses}}<span class="sheet-unit-actions slot-use">{{#each this.uses}}<button type="button" class="hol-button subtle" data-action="{{this.action}}" {{#if this.skillId}}data-skill-id="{{this.skillId}}"{{/if}} {{#if this.skillKey}}data-skill-key="{{this.skillKey}}"{{/if}} {{#if this.method}}data-method="{{this.method}}"{{/if}} {{#if this.disabled}}disabled{{/if}} title="{{this.title}}">{{this.label}}</button>{{/each}}</span>{{/if}}
                                         <button type="button" class="hol-icon-button danger" data-action="removeItem" data-item-id="{{this.item.id}}" data-item-type="skill" title="Remove skill">&times;</button>
                                     </div>
                                     {{#if this.issue}}<span class="slot-issue">{{this.issue}}</span>{{/if}}
@@ -475,10 +444,11 @@
                         <span class="battle-hp-text">{{currentHP}} / {{combatStatTotals.hp}}</span>
                     </div>
                     <div class="battle-derived-grid">
-                        <div class="battle-mini-stat"><label>Charge</label><span>{{derived.charge}}</span></div>
-                        <div class="battle-mini-stat"><label>Gauge</label><span>{{derived.gauge}}</span></div>
-                        <div class="battle-mini-stat"><label>Aid</label><span>{{derived.aid}}</span></div>
+                        <div class="battle-mini-stat"><label>Mov</label><span>{{derived.move}}</span></div>
                         <div class="battle-mini-stat"><label>Con</label><span>{{derived.con}}</span></div>
+                        <div class="battle-mini-stat"><label>Aid</label><span>{{derived.aid}}</span></div>
+                        <div class="battle-mini-stat"><label>Charge</label><span>{{derived.charge}}</span></div>
+                        {{#if showGauge}}<div class="battle-mini-stat battle-gauge"><label>Gauge</label><span>{{#if isTransformed}}{{derived.gauge}}{{else}}&mdash;{{/if}}</span></div>{{/if}}
                     </div>
                 </div>
                 <div class="battle-stats-col">
@@ -489,7 +459,6 @@
                     <div class="battle-stat-row"><label>Res</label><span>{{combatStatTotals.res}}</span></div>
                     <div class="battle-stat-row"><label>Lck</label><span>{{combatStatTotals.luck}}</span></div>
                     <div class="battle-stat-divider"></div>
-                    <div class="battle-stat-row"><label>Mov</label><span>{{derived.move}}</span></div>
                     <div class="battle-stat-row"><label>Tri</label><span>{{derived.tri}}</span></div>
                     <div class="battle-stat-row"><label>Hit</label><span>{{derived.hit}}</span></div>
                     <div class="battle-stat-row"><label>Avd</label><span>{{derived.avoid}}</span></div>
@@ -511,6 +480,7 @@
                     {{#each itemSlots}}
                     <div class="battle-inv-row">
                         {{#if this.item}}<span>{{this.item.name}}</span>{{else}}<span class="empty-text">&mdash;</span>{{/if}}
+                        {{#if this.use}}<span class="sheet-unit-actions"><button type="button" class="hol-icon-button battle-use" data-action="useItem" data-item-id="{{this.item.id}}" {{#if this.use.disabled}}disabled{{/if}} title="{{this.use.title}}">Use</button></span>{{/if}}
                     </div>
                     {{/each}}
                 </div>
@@ -536,6 +506,7 @@
                         {{#if this.item}}
                         <span class="battle-skill-icon">&#9670;</span>
                         <span class="battle-skill-name">{{this.item.name}}</span>
+                        {{#if this.uses}}<span class="sheet-unit-actions battle-skill-uses">{{#each this.uses}}<button type="button" class="hol-icon-button battle-use" data-action="{{this.action}}" {{#if this.skillId}}data-skill-id="{{this.skillId}}"{{/if}} {{#if this.skillKey}}data-skill-key="{{this.skillKey}}"{{/if}} {{#if this.method}}data-method="{{this.method}}"{{/if}} {{#if this.disabled}}disabled{{/if}} title="{{this.title}}">{{this.label}}</button>{{/each}}</span>{{/if}}
                         {{else}}
                         <span class="battle-skill-icon empty">&#9671;</span>
                         <span class="battle-skill-name empty">Empty Slot</span>
@@ -545,7 +516,7 @@
                 </div>
             </div>
 
-            {{!-- Bottom-Right: Supports + Terrain --}}
+            {{!-- Bottom-Right: Supports --}}
             <div class="battle-quadrant battle-br">
                 <h4>Supports</h4>
                 <div class="battle-supports-list">
@@ -557,12 +528,6 @@
                     {{else}}
                     <div class="battle-inv-row"><span class="empty-text">No supports</span></div>
                     {{/each}}
-                </div>
-                {{!-- Display only: a second named input would collide with the Character Info
-                      terrain select and make every form submission fail validation. --}}
-                <div class="battle-terrain-section">
-                    <label>Terrain</label>
-                    <span class="battle-terrain-value">{{lookup terrainOptions system.terrain}}</span>
                 </div>
             </div>
         </div>

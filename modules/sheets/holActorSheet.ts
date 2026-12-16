@@ -15,7 +15,7 @@ import { rescueState } from '../combat/rescueState.ts';
 import type { StatBlock, StatKey, StatusKey, SupportRank } from '../../types/hol.ts';
 import HolActionMenu from '../combat/actionMenu.ts';
 import { SYSTEM_ID, appTemplate } from '../constants.ts';
-import { creationPermissions } from '../creation.ts';
+import { combatPointBudget, creationPermissions } from '../creation.ts';
 import SkillPicker from './skillPicker.ts';
 import { manageDivineDice } from '../optionalRules.ts';
 import { openStartingShop } from './startingShop.ts';
@@ -27,6 +27,18 @@ import { configureBoss } from '../combat/bosses.ts';
 import { openSell } from '../inventoryTransactions.ts';
 import { supportLocked } from '../automation/supports.ts';
 import { addMutualSupport } from '../supportTransactions.ts';
+import { supportedActionSkills } from '../combat/actionSkills.ts';
+
+/** A sheet button that runs a unit action panel command. */
+interface SheetUse {
+    action: string;
+    label: string;
+    skillId?: string;
+    skillKey?: string;
+    method?: string;
+    disabled: boolean;
+    title: string;
+}
 
 export default class HolActorSheet extends foundry.applications.api.HandlebarsApplicationMixin(foundry.applications.sheets.ActorSheetV2) {
     private _inventoryCleaned = false;
@@ -54,8 +66,6 @@ export default class HolActorSheet extends foundry.applications.api.HandlebarsAp
             attackTarget: this._onAttackTarget,
             adjustField: this._onAdjustField,
             editPortrait: this._onEditPortrait,
-            incrementCharge: this._onIncrementCharge,
-            decrementCharge: this._onDecrementCharge,
             transform: this._onTransform,
             equipWeapon: this._onEquipWeapon,
             removeItem: this._onRemoveItem,
@@ -129,16 +139,17 @@ export default class HolActorSheet extends foundry.applications.api.HandlebarsAp
         context['canStartingShop'] = actor.isOwner && (creationPermissions(actor).purchases || creationPermissions(actor).weapons);
         context['divineDiceEnabled'] = !!game.settings.get(SYSTEM_ID, 'divineDice');
         const actionToken = actor.isOwner ? this._transformationToken() : null;
+        let actions: Record<string, any> | null = null;
         if (actionToken) {
             if (this._sheetActions?.token !== actionToken) {
                 this._sheetActions = new HolActionMenu(actionToken);
                 this._sheetActions.embeddedRefresh = () => this.render();
             }
-            const actions = await this._sheetActions._prepareContext();
+            actions = await this._sheetActions._prepareContext();
             context['sheetActions'] = await foundry.applications.handlebars.renderTemplate(
                 appTemplate('action-menu.html'), { ...actions, embedded: true,
                     showMovement: true, showSkills: true, showAttack: true, showItems: true,
-                    skills: actions.skills.filter((skill: { action: unknown; unlock: boolean; teleport: unknown; postCombat: unknown }) =>
+                    skills: actions['skills'].filter((skill: { action: unknown; unlock: boolean; teleport: unknown; postCombat: unknown }) =>
                         skill.action || skill.unlock || skill.teleport || skill.postCombat) });
         }
 
@@ -194,26 +205,56 @@ export default class HolActorSheet extends foundry.applications.api.HandlebarsAp
             (Number(combatStats[key]) || 0) > (key === 'hp' ? profile.caps.hp : profile.caps.stat));
         context['overCapStats'] = overCapStats;
 
-        context['combatStatRows'] = (Object.entries(STAT_LABELS) as [StatKey, string][]).map(([key, label]) => ({
-            key,
-            label,
-            total:   profile.totals[key],
-            base:    Number(combatStats[key] ?? STAT_FLOOR[key]) || 0,
-            temp:    Number(tempStats[key] ?? 0) || 0,
-            bonus:   Number(bonusStats[key] ?? 0) || 0,
-            manualTemp: Number(manual.temp?.[key] ?? 0) || 0,
-            manualBonus: Number(manual.bonuses?.[key] ?? 0) || 0,
-            min:     STAT_FLOOR[key],
-            max:     key === 'hp' ? profile.caps.hp : profile.caps.stat,
-            overCap: overCapStats.includes(key)
+        // Steppers disable at floors, caps and an empty budget instead of letting an update be rejected.
+        const unspentCombat = Math.max(0, profile.unallocatedCombatPoints);
+        const signed = (value: number, label: string): string => value ? `${value > 0 ? '+' : ''}${value} ${label}` : '';
+        context['combatStatRows'] = (Object.entries(STAT_LABELS) as [StatKey, string][]).map(([key, label]) => {
+            const base = Number(combatStats[key] ?? STAT_FLOOR[key]) || 0;
+            const max = key === 'hp' ? profile.caps.hp : profile.caps.stat;
+            const ceiling = Math.max(base, Math.min(max, base + unspentCombat));
+            const temp = Number(tempStats[key] ?? 0) || 0;
+            const bonus = Number(bonusStats[key] ?? 0) || 0;
+            return {
+                key, label, base, temp, bonus, max, ceiling,
+                total: profile.totals[key],
+                manualTemp: Number(manual.temp?.[key] ?? 0) || 0,
+                manualBonus: Number(manual.bonuses?.[key] ?? 0) || 0,
+                min: STAT_FLOOR[key],
+                overCap: overCapStats.includes(key),
+                canDecrease: base > STAT_FLOOR[key],
+                canIncrease: base < ceiling,
+                modifiers: [signed(temp, 'temp'), signed(bonus, 'bonus')].filter(Boolean).join(' · ')
+            };
+        });
+        const combatBudget = combatPointBudget(Number(system.level) || 1);
+        context['combatBudget'] = profile.unallocatedCombatPoints < 0 || profile.overspentCombatPoints > 0
+            ? { state: 'invalid', text: `${Math.max(-profile.unallocatedCombatPoints, profile.overspentCombatPoints)} over budget / ${combatBudget}` }
+            : { state: unspentCombat ? 'remaining' : 'complete', text: `${unspentCombat} unspent / ${combatBudget}` };
+
+        const unspentNonCombat = Math.max(0, profile.unallocatedPoints);
+        context['nonCombatRows'] = (['strength', 'intellect', 'perception', 'charisma'] as const).map(key => {
+            const value = Number(system.nonCombat?.[key] ?? 0) || 0;
+            const ceiling = Math.max(value, Math.min(3, value + unspentNonCombat));
+            return { key, label: key.charAt(0).toUpperCase() + key.slice(1), value, ceiling,
+                canDecrease: value > 0, canIncrease: value < ceiling };
+        });
+        context['derivedNonCombatRows'] = ([['fate', 'Luck'], ['finesse', 'Dex'], ['acrobatics', 'Spd']] as const).map(([key, stat]) => ({
+            key, label: key.charAt(0).toUpperCase() + key.slice(1), value: profile.nonCombatStats[key],
+            formula: `${stat} ÷ 5, max 3`
         }));
+        context['nonCombatBudget'] = profile.overspentPoints > 0
+            ? { state: 'invalid', text: `${profile.overspentPoints} over budget / 6` }
+            : { state: unspentNonCombat ? 'remaining' : 'complete', text: `${unspentNonCombat} unspent / 6` };
+        context['canLevelDown'] = (Number(system.level) || 1) > 1;
+        context['canTakeDamage'] = profile.currentHP > 0;
+        context['canHeal'] = profile.currentHP < profile.totals.hp;
 
         // Get inventory items
         const inventory = system.inventory || { weapons: [], items: [], equipped: null };
         const weaponIds = Array.from(new Set<string>(inventory.weapons || []));
         const itemIds   = Array.from(new Set<string>(inventory.items   || []));
         const weaponSlots: { item: Item | null; equipped: boolean }[] = [];
-        const itemSlots: { item: Item | null }[] = [];
+        const itemSlots: { item: Item | null; use?: { disabled: boolean; title: string } }[] = [];
         context['weaponSlots'] = weaponSlots;
         context['itemSlots'] = itemSlots;
 
@@ -260,7 +301,7 @@ export default class HolActorSheet extends foundry.applications.api.HandlebarsAp
         // Get skills
         const skills: (string | null)[] = system.skills || [];
         const skillCap = skillCapForLevel(Number(system.level) || 1);
-        const skillSlots: { item: Item | null; overCap: boolean; unlockLevel: number; issue: string }[] = [];
+        const skillSlots: { item: Item | null; overCap: boolean; unlockLevel: number; issue: string; uses?: SheetUse[] }[] = [];
 
         // Only render the slots the level has unlocked, plus any stragglers above the
         // cap so leftover skills stay visible and removable.
@@ -285,6 +326,7 @@ export default class HolActorSheet extends foundry.applications.api.HandlebarsAp
             });
         }
         context['skillSlots'] = skillSlots;
+        this._attachSheetUses(actor, actions, itemSlots, skillSlots);
         context['skillCap'] = skillCap;
         context['skillCount'] = skills.filter(Boolean).length;
         context['skillsOverCap'] = skillSlots.some(slot => slot.overCap);
@@ -373,6 +415,15 @@ export default class HolActorSheet extends foundry.applications.api.HandlebarsAp
                 ui.notifications.error(error instanceof Error ? error.message : 'Sheet action failed.');
             });
         }, { capture: true }));
+        // Typed values snap into the stepper's allowed range before the form submits them.
+        this.element.querySelectorAll<HTMLInputElement>('.hol-step input[type="number"]').forEach(input => {
+            input.addEventListener('change', () => {
+                const value = Math.trunc(input.valueAsNumber);
+                const min = input.min === '' ? Number.NEGATIVE_INFINITY : Number(input.min);
+                const max = input.max === '' ? Number.POSITIVE_INFINITY : Number(input.max);
+                input.value = String(Number.isFinite(value) ? Math.min(max, Math.max(min, value)) : input.defaultValue);
+            });
+        });
         activateSheetTabs(this);
         this._activateDragDrop();
         this._updateBattleHPBar();
@@ -639,6 +690,58 @@ export default class HolActorSheet extends foundry.applications.api.HandlebarsAp
         });
     }
 
+    /**
+     * Inventory and skill "Use" buttons route through the unit action panel, so they share its
+     * selected-token, phase, Charge and target validation. Without a selected token they stay disabled.
+     */
+    _attachSheetUses(
+        actor: Actor, actions: Record<string, any> | null,
+        itemSlots: { item: Item | null; use?: { disabled: boolean; title: string } }[],
+        skillSlots: { item: Item | null; uses?: SheetUse[] }[]
+    ): void {
+        const noToken = actor.isOwner ? 'Select exactly one of this character\'s tokens on the scene to use this.'
+            : 'You do not control this character.';
+        const blocked = actions ? String(actions['actionReason'] || '') : noToken;
+        const canAct = !!actions?.['canAct'];
+        const panelItems = new Map<string, { spent: boolean }>((actions?.['consumables'] ?? [])
+            .map((entry: { id: string; spent: boolean }) => [entry.id, entry]));
+        for (const slot of itemSlots) {
+            if (slot.item?.type !== 'consumable') continue;
+            const spent = actions ? !!panelItems.get(slot.item.id)?.spent : Number(slot.item.system?.uses ?? 0) <= 0;
+            slot.use = { disabled: !canAct || spent, title: spent ? 'No uses left.' : blocked || 'Use this item.' };
+        }
+
+        const actionSkills = new Map(supportedActionSkills(actor).map(skill => [skill.id, skill]));
+        const panelSkills = new Map<string, { action?: { cost: number; target: boolean } | null; teleport?: string | null;
+            postCombat?: string | null; unlock?: boolean }>((actions?.['skills'] ?? []).map((entry: { id: string }) => [entry.id, entry]));
+        for (const slot of skillSlots) {
+            if (!slot.item) continue;
+            const panel = panelSkills.get(slot.item.id);
+            const action = panel?.action ?? actionSkills.get(slot.item.id);
+            const uses: SheetUse[] = [];
+            if (action) {
+                const ready = !!actions?.['configured'] && canAct;
+                uses.push({ action: 'actionSkill', label: action.cost ? `Use (${action.cost})` : 'Use', skillId: slot.item.id,
+                    disabled: !ready,
+                    title: !actions ? noToken : !actions['configured'] ? 'Action skills are used during configured encounter phases.'
+                        : blocked || (action.target ? 'Use this skill on your targeted adjacent ally.' : 'Use this skill.') });
+            }
+            if (panel?.teleport) {
+                uses.push({ action: 'movementSkill', label: 'Move', skillKey: panel.teleport, disabled: !actions?.['canTeleport'],
+                    title: blocked || 'Use this movement skill.' });
+            }
+            if (panel?.postCombat) {
+                uses.push({ action: 'movementSkill', label: 'Resolve', skillKey: panel.postCombat,
+                    disabled: !actions?.['canResolvePostMovement'], title: 'Resolve this declared post-combat movement.' });
+            }
+            if (panel?.unlock) {
+                uses.push({ action: 'interact', label: 'Unlock', method: 'steal', disabled: !canAct,
+                    title: blocked || 'Open a targeted adjacent chest or nearby locked door.' });
+            }
+            if (uses.length) slot.uses = uses;
+        }
+    }
+
     static async _onShop(this: HolActorSheet): Promise<void> {
         try { await CommerceApp.open('shop', this.document as Actor); }
         catch (error) {
@@ -795,19 +898,6 @@ export default class HolActorSheet extends foundry.applications.api.HandlebarsAp
         if (next === current) return;
 
         await actor.update({ [field]: next });
-    }
-
-    static async _onIncrementCharge(this: HolActorSheet): Promise<void> {
-        const actor = this.document as Actor;
-        await actor.update({ 'system.charge': (actor.system.charge || 0) + 1 });
-    }
-
-    static async _onDecrementCharge(this: HolActorSheet): Promise<void> {
-        const actor = this.document as Actor;
-        const currentCharge = actor.system.charge || 0;
-        if (currentCharge > 0) {
-            await actor.update({ 'system.charge': currentCharge - 1 });
-        }
     }
 
     _transformationToken(): Token | null {

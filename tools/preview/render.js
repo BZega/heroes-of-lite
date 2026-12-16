@@ -124,6 +124,12 @@ export const WINDOWS = [
     width: 1100, height: 920
   },
   {
+    slug: 'actor-shifter', title: 'HoL Character Sheet (Shifter)', icon: 'user',
+    template: 'character-sheet.html', classes: 'actor-sheet character-sheet',
+    context: { ...actorContext, showGauge: true, isTransformed: false, canTransform: true, transformReason: '' },
+    width: 1100, height: 760
+  },
+  {
     slug: 'actor-battle',
     title: 'HoL Character Sheet (Battle Mode)',
     icon: 'khanda',

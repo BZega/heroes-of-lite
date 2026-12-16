@@ -11,11 +11,8 @@
         {{#unless embedded}}
         <button type="button" data-action="folder" data-folder="movement" class="{{#if movementExhausted}}movement-exhausted{{/if}}" aria-expanded="{{#if (eq folder 'movement')}}true{{else}}false{{/if}}" title="{{movementReason}}"><i class="fas fa-person-walking"></i><span>Movement</span></button>
         <button type="button" data-action="folder" data-folder="skills" aria-expanded="{{#if (eq folder 'skills')}}true{{else}}false{{/if}}"><i class="fas fa-star"></i><span>Skills</span></button>
-        <button type="button" data-action="terrain"><i class="fas fa-mountain"></i><span>Terrain</span></button>
         <button type="button" data-action="folder" data-folder="attack" aria-expanded="{{#if (eq folder 'attack')}}true{{else}}false{{/if}}"><i class="fas fa-khanda"></i><span>Attack</span></button>
         <button type="button" data-action="folder" data-folder="items" aria-expanded="{{#if (eq folder 'items')}}true{{else}}false{{/if}}"><i class="fas fa-flask"></i><span>Items</span></button>
-        {{else}}
-        <button type="button" data-action="terrain"><i class="fas fa-mountain"></i><span>Terrain</span></button>
         {{/unless}}
         <button type="button" data-action="interact" {{#unless canInteract}}disabled{{/unless}} title="Open a targeted adjacent chest or nearby locked door using Steal or a key"><i class="fas fa-key"></i><span>Interact</span></button>
         <button type="button" data-action="trade" {{#unless canAct}}disabled{{/unless}} title="Trade actual inventory with an adjacent ally; half action, once per phase"><i class="fas fa-exchange-alt"></i><span>Trade</span></button>

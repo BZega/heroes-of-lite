@@ -2354,6 +2354,27 @@ const tests = {
     assert.equal(ctx.unallocatedPoints, 3);
   },
 
+  'Stat steppers disable at floors, caps and an empty budget instead of allowing rejected updates': async () => {
+    const row = (ctx, key) => ctx.combatStatRows.find(entry => entry.key === key);
+    const card = (ctx, key) => ctx.nonCombatRows.find(entry => entry.key === key);
+    const spending = await sheetFor({ stats: { hp: 15, atk: 7, spd: 3, dex: 3, def: 3, res: 3, luck: 3 },
+      nonCombat: { strength: 3, intellect: 1, perception: 0, charisma: 0 } })._prepareContext({});
+    assert.deepEqual([row(spending, 'atk').canIncrease, row(spending, 'atk').ceiling], [true, 8], 'the level cap limits +');
+    assert.deepEqual([row(spending, 'spd').canDecrease, row(spending, 'spd').ceiling], [false, 8], 'the stat floor disables -');
+    assert.equal(row(spending, 'hp').ceiling, 20);
+    assert.deepEqual([card(spending, 'strength').canIncrease, card(spending, 'intellect').ceiling], [false, 3]);
+    assert.equal(spending.combatBudget.state, 'remaining');
+    assert.equal(spending.canLevelDown, false, 'level 1 cannot level down');
+
+    const spent = await sheetFor({ stats: { hp: 20, atk: 8, spd: 5, dex: 3, def: 3, res: 3, luck: 3 },
+      nonCombat: { strength: 3, intellect: 3, perception: 0, charisma: 0 } })._prepareContext({});
+    assert(spent.combatStatRows.every(entry => !entry.canIncrease), 'no points left disables every combat +');
+    assert(spent.nonCombatRows.every(entry => !entry.canIncrease), 'no points left disables every non-combat +');
+    assert.equal(row(spent, 'atk').canDecrease, true);
+    assert.deepEqual([spent.combatBudget, spent.nonCombatBudget].map(budget => budget.state), ['complete', 'complete']);
+    assert.equal(row(spent, 'atk').ceiling, 8, 'typed values clamp to the current value when nothing is unspent');
+  },
+
   'Overspending never displays negative unallocated points': async () => {
     const ctx = await sheetFor({
       nonCombat: { strength: 3, intellect: 3, perception: 2, charisma: 0 },
@@ -4673,7 +4694,16 @@ tests['The Actions tab exposes Interact and usable skills without listing combat
     assert(!actions.skills.some(skill => ['vantage', 'sol'].includes(skill.id)));
     assert.match(context.sheetActions, /data-action="interact"/);
     assert.match(context.sheetActions, /data-action="actionSkill"/);
-    assert.doesNotMatch(context.sheetActions, /data-action="(?:folder|placeSiege|sellGems)"/);
+    assert.doesNotMatch(context.sheetActions, /data-action="(?:folder|placeSiege|sellGems|terrain)"/);
+    const slotUses = id => context.skillSlots.find(slot => slot.item?.id === id)?.uses;
+    assert.deepEqual(slotUses('draw-back')?.map(use => [use.action, use.skillId, use.disabled]),
+      [['actionSkill', 'draw-back', !(actions.configured && actions.canAct)]], 'action skills get a validated sheet Use button');
+    assert.equal(slotUses('vantage'), undefined, 'passive and combat-only skills have no Use button');
+    canvas.tokens.controlled = [];
+    const offScene = await sheet._prepareContext({});
+    const unavailable = offScene.skillSlots.find(slot => slot.item?.id === 'draw-back').uses[0];
+    assert.equal(unavailable.disabled, true);
+    assert.match(unavailable.title, /Select exactly one/, 'without a selected token the Use button explains why it is unavailable');
   });
 };
 

@@ -99,7 +99,6 @@ export default class HolActionMenu extends foundry.applications.api.HandlebarsAp
       folder: HolActionMenu._onFolder,
       resetMovement: HolActionMenu._onResetMovement,
       toggleMovementOverride: HolActionMenu._onMovementOverride,
-      terrain: HolActionMenu._onTerrain,
       equip: HolActionMenu._onEquip,
       trade: HolActionMenu._onExtraAction,
       steal: HolActionMenu._onExtraAction,
@@ -696,26 +695,6 @@ export default class HolActionMenu extends foundry.applications.api.HandlebarsAp
     } catch (error) {
       console.error('HoL | Could not change equipment:', error);
       ui.notifications?.error(error instanceof Error ? error.message : 'Could not change equipment. See the console.');
-    }
-  }
-
-  static async _onTerrain(this: HolActionMenu): Promise<void> {
-    try {
-      this._folder = '';
-      this.refresh();
-      const actor = this.token.actor;
-      if (!actor?.isOwner) throw new Error('You do not control this unit.');
-      const profile = buildUnitProfile(actor, { weaponTags });
-      await foundry.applications.api.DialogV2.prompt({
-        window: { title: 'Current Terrain' },
-        content: `<p>Terrain is detected automatically from tagged Tiles and Regions.
-          Uncovered ground is Plain / Floor.</p><p>Current terrain: <strong>${profile.terrain.label}</strong>.</p>
-          <p>The GM can create and tag terrain on the Tiles layer.</p>`,
-        ok: { label: 'Close' }
-      });
-    } catch (error) {
-      console.error('HoL | Could not change terrain:', error);
-      ui.notifications?.error(error instanceof Error ? error.message : 'Could not change terrain. See the console.');
     }
   }
 

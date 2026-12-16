@@ -123,11 +123,18 @@ when that encounter starts and expires when it is deleted, including if the
 character was removed from the tracker. Replacing an existing blessing requires
 confirmation. Encounter start and cleanup require an active GM.
 
-Combat stat Temp and Bonus columns show the prepared totals from effects.
+The **Stats** tab shows combat stats and non-combat stats side by side. Each
+stat's −/+ buttons disable at its floor, its level cap, or when no points remain,
+and typed values snap into range instead of being rejected; a counter shows the
+unspent points. Non-combat stats are split into Allocated and Derived (Fate,
+Finesse and Acrobatics), each with a Roll button.
+Combat stat totals include the prepared temporary and bonus effects, shown as a
+short note such as "+2 temp" beside the stat.
 Tonics, temple blessings, weapon refinements and supports apply and remove their
 bonuses automatically. Only the GM sees and can change the separate manual
-adjustment inputs; existing manual adjustments are retained and do not expire
-automatically. Custom or unsupported effects may still require GM adjudication.
+adjustments, under **GM manual adjustments**; existing manual adjustments are
+retained and do not expire automatically. Custom or unsupported effects may
+still require GM adjudication.
 
 Shop and blacksmith stock have separate GM managers. Shop stock is shared and
 unlimited. Use the weapon-type, Items and All categories to browse it. Siege
@@ -294,9 +301,16 @@ appear in a dedicated **Actions** tab, with matching controls in the expandable
 action/movement skills, staff effects and items reuse the selected-token menu's
 handlers and availability checks. Combat-only and purely passive skills stay in
 Skills rather than cluttering Actions. Equipped-weapon dice open the attack
-forecast; inventory controls can both equip and unequip weapons.
+forecast; inventory controls can both equip and unequip weapons. Consumables in
+Inventory and usable action/movement skills in Skills also have a **Use** button
+(normal and Battle Mode) that runs the same action, including its token, phase,
+Charge and target checks.
 Select exactly one token when this actor has
 multiple tokens on the scene; no-token sheets show instructions instead.
+The vitals column shows Move, Con, Aid and Charge. Charge is gained and spent
+automatically; only the GM sees -/+ controls to correct it. Units carrying a
+transformation weapon also get a centered Gauge row with Transform/Untransform.
+Terrain is detected automatically, so the sheet has no Terrain field.
 
 Optional rulesets
 
@@ -431,8 +445,8 @@ Plain, add the entered terrain's penalty once, and cannot cut impassable corners
 Overspending rejects the entire move and shows a warning. There is no GM bypass.
 Movement must precede actions; Canter provides a separate 2-point allowance
 after actions are spent, before Wait. Outside combat movement is free, but
-impassable terrain is still checked. The Terrain button reports detected
-terrain instead of setting a manual override.
+impassable terrain is still checked. The Movement detail shows the detected
+terrain and its cost per tile; there is no manual terrain override.
 Attack lists carried weapons the unit is proficient with. E equips and U unequips.
 
 Attack — needs exactly one target. Greyed out with a reason if you have no weapon, are out of range, or
@@ -739,12 +753,15 @@ Automated: hit rolls vs Avoid (ties to defender), advantage/disadvantage thresho
 **Supports:** drag a world character into another character's Supports section to
 add the relationship to both sheets. New relationships start at C; a missing
 reciprocal relationship inherits the existing rank. An active GM is required
-when the other character is not owned by the player. Choose a mutual active
-partner before starting the map and set the same
-relationship rank on both sheets. Starting the first custom phase or native
+when the other character is not owned by the player. Changing a relationship's
+rank on either sheet updates the partner's sheet to the same rank; the active
+GM applies it, or the player who owns both characters when no GM is connected.
+Removing a support affects only that sheet. Choose a mutual active
+partner before starting the map. Starting the first custom phase or native
 initiative encounter saves those choices for the entire encounter, including
 choosing no partner. Sheet controls and Actor updates cannot change partners or
-ranks mid-encounter; removing and readding a combatant does not reset the choice.
+ranks mid-encounter, and a rank cannot change while either partner is locked into
+an encounter; removing and readding a combatant does not reset the choice.
 Configure late arrivals' supports before adding them to a running encounter.
 Bonuses still switch on and off at two tiles. Mismatched ranks grant no bonuses,
 and invalid active pairs must be corrected or cleared before starting the map.

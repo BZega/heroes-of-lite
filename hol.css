@@ -3510,7 +3510,7 @@
   background: var(--hol-gold-soft);
   color: var(--hol-brown-dark);
 }
-.character-sheet .sheet-unit-actions {
+.character-sheet section.sheet-unit-actions {
   border: 1px solid var(--hol-border, #c8c0b3);
   border-radius: 12px;
   padding: 10px;
@@ -3620,3 +3620,406 @@
 .commerce-footer p { flex: 1 1 100%; margin: 0; color: #973b22; }
 .commerce-footer button { flex: 1; min-width: 200px; }
 .commerce-empty { text-align: center; padding: 30px 12px; opacity: .8; }
+
+/* Left column: Charge replaces Gauge; shifters get a centered Gauge row underneath. */
+.heroes-of-lite.hol-sheet.actor-sheet .derived-row .gauge-stat {
+  grid-column: 1 / -1;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 0.2rem 0.6rem;
+  min-height: 0;
+  text-align: center;
+}
+
+.heroes-of-lite.hol-sheet.actor-sheet .derived-row .gauge-stat span {
+  font-size: 0.95rem;
+}
+
+.heroes-of-lite.hol-sheet.actor-sheet .derived-row .gauge-stat button {
+  padding: 0.1rem 0.55rem;
+  font-size: 0.75rem;
+}
+
+.heroes-of-lite.hol-sheet.actor-sheet .derived-row .charge-stat .charge-counter {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.2rem;
+}
+
+.heroes-of-lite.hol-sheet.actor-sheet .derived-row .charge-stat .charge-counter .hol-icon-button {
+  width: 1.3rem;
+  height: 1.3rem;
+  min-width: 0;
+  padding: 0;
+  font-size: 0.8rem;
+}
+
+.heroes-of-lite.hol-sheet.actor-sheet .battle-derived-grid .battle-gauge {
+  grid-column: 1 / -1;
+  justify-content: center;
+  gap: 0.6rem;
+}
+
+/* Inventory and skill "Use" buttons. */
+.heroes-of-lite.hol-sheet .slot-use {
+  display: inline-flex;
+  flex: 0 0 auto;
+  gap: 0.25rem;
+}
+
+.heroes-of-lite.hol-sheet .slot-use .hol-button {
+  padding: 0.1rem 0.5rem;
+  font-size: 0.75rem;
+  white-space: nowrap;
+}
+
+.heroes-of-lite.hol-sheet :is(.slot-use, .battle-skill-uses, .battle-inv-row) button:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.heroes-of-lite.hol-sheet .battle-skill-uses,
+.heroes-of-lite.hol-sheet .battle-inv-row .sheet-unit-actions {
+  display: inline-flex;
+  gap: 0.2rem;
+  margin-left: auto;
+}
+
+.heroes-of-lite.hol-sheet.actor-sheet .hol-icon-button.battle-use {
+  width: auto;
+  height: 1.15rem;
+  min-width: 0;
+  min-height: 0;
+  padding: 0 0.35rem;
+  border-radius: 3px;
+  font-size: 0.65rem;
+  font-weight: 700;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+/* Battle mode: names fill the row so every control sits on the right. */
+.heroes-of-lite.hol-sheet .battle-inv-row,
+.heroes-of-lite.hol-sheet .battle-skill-entry {
+  display: flex;
+  align-items: center;
+  gap: 0.3rem;
+}
+
+.heroes-of-lite.hol-sheet .battle-inv-row > span:first-child,
+.heroes-of-lite.hol-sheet .battle-skill-entry > .battle-skill-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  margin-right: auto;
+  overflow-wrap: anywhere;
+}
+
+.heroes-of-lite.hol-sheet .battle-inv-row .sheet-unit-actions,
+.heroes-of-lite.hol-sheet .battle-skill-uses {
+  margin-left: 0;
+}
+
+/* ==========================================================================
+   Compact steppers and stat cards (character sheet)
+   ========================================================================== */
+
+.heroes-of-lite.hol-sheet .hol-step {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.2rem;
+  flex: 0 0 auto;
+}
+
+.heroes-of-lite.hol-sheet .hol-step > button {
+  flex: 0 0 1.75rem;
+  width: 1.75rem;
+  height: 1.75rem;
+  min-width: 0;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  border: 1px solid var(--hol-border);
+  border-radius: var(--hol-radius-sm);
+  background: var(--hol-parchment);
+  color: var(--hol-brown-dark);
+  font-size: 1rem;
+  font-weight: 800;
+  line-height: 1;
+  box-shadow: none;
+}
+
+.heroes-of-lite.hol-sheet .hol-step > button:not(:disabled):hover {
+  background: var(--hol-brown);
+  color: var(--hol-parchment);
+}
+
+.heroes-of-lite.hol-sheet .hol-step > button:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
+.heroes-of-lite.hol-sheet .hol-step > input[type="number"] {
+  flex: 0 0 2.75rem;
+  width: 2.75rem;
+  min-width: 0;
+  height: 1.75rem;
+  margin: 0;
+  padding: 0;
+  text-align: center;
+  font-weight: 700;
+  -moz-appearance: textfield;
+  appearance: textfield;
+}
+
+.heroes-of-lite.hol-sheet .hol-step > input[type="number"]::-webkit-inner-spin-button,
+.heroes-of-lite.hol-sheet .hol-step > input[type="number"]::-webkit-outer-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+
+.heroes-of-lite.hol-sheet .sheet-header .hol-step > input[type="number"] {
+  flex-basis: 3rem;
+  width: 3rem;
+}
+
+.heroes-of-lite.hol-sheet.actor-sheet .hp-display .hp-values {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.35rem;
+}
+
+.heroes-of-lite.hol-sheet.actor-sheet .hp-display .hol-step > input[type="number"] {
+  flex-basis: 3rem;
+  width: 3rem;
+  font-size: 1.05rem;
+}
+
+/* Remaining-points counter, as in the creation wizard. */
+.heroes-of-lite.hol-sheet .hol-points-budget {
+  display: inline-block;
+  padding: 0.2rem 0.6rem;
+  border: 1px solid var(--hol-border);
+  border-radius: 999px;
+  background: var(--hol-surface);
+  color: var(--hol-ink-soft);
+  font-size: 0.8rem;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.heroes-of-lite.hol-sheet .hol-points-budget[data-state="remaining"] {
+  border-color: var(--hol-gold);
+  color: var(--hol-brown-dark);
+  background: #fbe7a6;
+}
+
+.heroes-of-lite.hol-sheet .hol-points-budget[data-state="complete"] {
+  border-color: var(--hol-success);
+  color: var(--hol-success);
+}
+
+.heroes-of-lite.hol-sheet .hol-points-budget[data-state="invalid"] {
+  border-color: var(--hol-danger);
+  color: var(--hol-danger);
+  background: #fde9e4;
+}
+
+.heroes-of-lite.hol-sheet .hol-stat-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 0.4rem;
+  margin-bottom: 0.5rem;
+}
+
+.heroes-of-lite.hol-sheet .hol-stat-card {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  column-gap: 0.5rem;
+  row-gap: 0.1rem;
+  min-height: 2.6rem;
+  padding: 0.3rem 0.5rem;
+  border: 1px solid var(--hol-border);
+  border-radius: var(--hol-radius-sm);
+  background: var(--hol-surface);
+}
+
+.heroes-of-lite.hol-sheet .hol-stat-card.over-cap {
+  border-color: var(--hol-danger);
+  background: #fdf1ee;
+}
+
+.heroes-of-lite.hol-sheet .hol-stat-name {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  line-height: 1.15;
+}
+
+.heroes-of-lite.hol-sheet .hol-stat-name strong {
+  color: var(--hol-brown-dark);
+  font-size: 0.85rem;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+}
+
+.heroes-of-lite.hol-sheet .hol-stat-name small,
+.heroes-of-lite.hol-sheet .hol-stat-mods {
+  color: var(--hol-muted);
+  font-size: 0.7rem;
+  overflow-wrap: anywhere;
+}
+
+.heroes-of-lite.hol-sheet .hol-stat-card.over-cap .hol-stat-name small {
+  color: var(--hol-danger);
+}
+
+.heroes-of-lite.hol-sheet .hol-stat-total {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  min-width: 2.4rem;
+  line-height: 1;
+}
+
+.heroes-of-lite.hol-sheet .hol-stat-total small {
+  color: var(--hol-muted);
+  font-size: 0.6rem;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+
+.heroes-of-lite.hol-sheet .hol-stat-total strong {
+  color: var(--hol-brown);
+  font-size: 1.2rem;
+}
+
+.heroes-of-lite.hol-sheet .hol-stat-mods {
+  grid-column: 1 / -1;
+}
+
+.heroes-of-lite.hol-sheet .hol-stat-card.is-derived {
+  background: var(--hol-parchment);
+}
+
+.heroes-of-lite.hol-sheet .hol-roll-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  height: 1.75rem;
+  min-width: 0;
+  margin: 0;
+  padding: 0 0.5rem;
+  border: 1px solid var(--hol-border);
+  border-radius: var(--hol-radius-sm);
+  background: var(--hol-parchment);
+  color: var(--hol-brown-dark);
+  font-size: 0.75rem;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.heroes-of-lite.hol-sheet .hol-roll-button:hover {
+  background: var(--hol-brown);
+  color: var(--hol-parchment);
+}
+
+.heroes-of-lite.hol-sheet .hol-stat-group-title {
+  display: flex;
+  align-items: baseline;
+  gap: 0.5rem;
+  margin: 0.4rem 0 0.35rem;
+  color: var(--hol-brown-dark);
+  font-size: 0.85rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.heroes-of-lite.hol-sheet .hol-stat-group-title small {
+  color: var(--hol-muted);
+  font-size: 0.72rem;
+  font-weight: 400;
+  text-transform: none;
+  letter-spacing: 0;
+}
+
+.heroes-of-lite.hol-sheet .hol-gm-adjustments {
+  margin-top: 0.5rem;
+  padding: 0.35rem 0.5rem;
+  border: 1px dashed var(--hol-border);
+  border-radius: var(--hol-radius-sm);
+}
+
+.heroes-of-lite.hol-sheet .hol-gm-adjustments summary {
+  cursor: pointer;
+  color: var(--hol-brown-dark);
+  font-weight: 700;
+}
+
+.heroes-of-lite.hol-sheet .hol-gm-adjustments table {
+  width: auto;
+  margin: 0.4rem 0 0;
+  border-collapse: collapse;
+}
+
+.heroes-of-lite.hol-sheet .hol-gm-adjustments :is(th, td) {
+  padding: 0.1rem 0.4rem;
+  text-align: center;
+}
+
+.heroes-of-lite.hol-sheet .hol-gm-adjustments th[scope="row"] {
+  text-align: left;
+}
+
+.heroes-of-lite.hol-sheet .hol-gm-adjustments input[type="number"] {
+  width: 3.25rem;
+  height: 1.6rem;
+  text-align: center;
+}
+
+/* Stats tab: combat and non-combat side by side, each a stacked list of rows. */
+.heroes-of-lite.hol-sheet .hol-stats-columns {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(290px, 1fr));
+  align-items: start;
+  gap: 0.75rem 1.1rem;
+}
+
+.heroes-of-lite.hol-sheet .hol-stats-column {
+  min-width: 0;
+}
+
+.heroes-of-lite.hol-sheet .hol-stat-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+  margin-bottom: 0.4rem;
+}
+
+.heroes-of-lite.hol-sheet .hol-stat-list .hol-stat-card {
+  grid-template-columns: minmax(0, 1fr) 6.8rem minmax(3.6rem, auto);
+  min-height: 2.4rem;
+  padding: 0.25rem 0.5rem;
+}
+
+.heroes-of-lite.hol-sheet .hol-stat-list .hol-stat-card > :nth-child(2),
+.heroes-of-lite.hol-sheet .hol-stat-list .hol-stat-card > :nth-child(3) {
+  justify-self: center;
+}
+
+.heroes-of-lite.hol-sheet .hol-stat-name small .hol-stat-mods {
+  color: var(--hol-success);
+  font-weight: 700;
+}
+
+.heroes-of-lite.hol-sheet .hol-stat-group-title.is-divided {
+  margin-top: 0.6rem;
+  padding-top: 0.5rem;
+  border-top: 1px dashed var(--hol-border);
+}
+
+.heroes-of-lite.hol-sheet .hol-stats-column .hol-hint {
+  margin: 0.2rem 0 0.4rem;
+  font-size: 0.75rem;
+}

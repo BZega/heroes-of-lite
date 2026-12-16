@@ -79,7 +79,7 @@ function supportPair({ aPick, bPick, ranks = { a: { b: 'B' }, b: { a: 'B' } } })
 
 const {
   activeSupportFor, supportLocked, supportUpdateError, lockEncounterSupports,
-  syncSupportPair, registerSupportAutomation
+  syncSupportPair, registerSupportAutomation, mirrorSupportRanks
 } = await import('../modules/automation/supports.ts');
 
 function supportEncounter(actors) {
@@ -551,6 +551,69 @@ const tests = {
     assert.equal(a.effects.length, 0);
     assert.equal(b.effects.length, 0);
     delete globalThis.Hooks;
+  },
+
+  'Changing a support rank updates the partner sheet to match': async () => {
+    const { a, b, c } = supportPair({ aPick: '', bPick: '' });
+    const previousActor = globalThis.Actor;
+    const updates = [];
+    globalThis.Actor = { updateDocuments: async entries => {
+      updates.push(...entries);
+      for (const { _id, ...changes } of entries) {
+        for (const [path, rank] of Object.entries(changes)) game.actors.get(_id).system.supports[path.split('.').at(-1)] = rank;
+      }
+    } };
+    try {
+      a.system.supports.b = 'A';
+      await mirrorSupportRanks(a, { 'system.supports.b': 'A' });
+      assert.equal(b.system.supports.a, 'A', 'the partner sheet follows the new rank');
+      await mirrorSupportRanks(b, { system: { supports: { a: 'A' } } });
+      assert.equal(updates.length, 1, 'the mirrored update does not bounce back');
+      a.system.supports.c = 'C';
+      await mirrorSupportRanks(a, { 'system.supports.c': 'C', 'system.supports.-=b': null });
+      assert.equal(updates.length, 1, 'unlinked partners and removals are left alone');
+
+      const callbacks = new Map();
+      globalThis.Hooks = { on: (name, callback) => {
+        const entries = callbacks.get(name) ?? [];
+        entries.push(callback); callbacks.set(name, entries);
+      } };
+      registerSupportAutomation();
+      const mirror = callbacks.get('updateActor').at(-1);
+      const settle = () => new Promise(resolve => setTimeout(resolve, 10));
+      game.user = { id: 'player' };
+      a.system.supports.b = 'S';
+      game.users = { activeGM: { isSelf: false } };
+      mirror(a, { 'system.supports.b': 'S' }, {}, 'player');
+      await settle();
+      assert.equal(b.system.supports.a, 'A', 'only the active GM mirrors when one is connected');
+      game.users = { activeGM: null };
+      b.isOwner = false;
+      mirror(a, { 'system.supports.b': 'S' }, {}, 'player');
+      await settle();
+      assert.equal(b.system.supports.a, 'A', 'without a GM, another player\'s character is not written');
+      b.isOwner = true;
+      mirror(a, { 'system.supports.b': 'S' }, {}, 'player');
+      await settle();
+      assert.equal(b.system.supports.a, 'S', 'without a GM, the owner of both characters keeps them matched');
+      game.users = { activeGM: { isSelf: true } };
+      a.system.supports.b = 'B';
+      mirror(a, { system: { supports: { b: 'B' } } }, {}, 'player');
+      await settle();
+      assert.equal(b.system.supports.a, 'B', 'the active GM mirrors a player\'s change');
+
+      const combat = supportEncounter([b]);
+      await lockEncounterSupports(combat);
+      combat.round = 1;
+      assert.equal(supportLocked(a), false);
+      assert.match(supportUpdateError(a, { 'system.supports.b': 'A' }), /B's supports are locked/,
+        'a rank cannot change while the partner is locked into an encounter');
+      assert.equal(supportUpdateError(a, { 'system.supports.c': 'B' }), null);
+      game.combat = null;
+    } finally {
+      globalThis.Actor = previousActor;
+      delete globalThis.Hooks;
+    }
   },
 
   'A unit cannot support itself': () => {

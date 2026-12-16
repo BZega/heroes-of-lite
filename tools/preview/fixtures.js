@@ -63,14 +63,37 @@ export const actorContext = {
     { key: 'injured', label: 'Injured', img: '', description: '-3 Attack, Speed, Defense and Resistance. Cannot be healed.', active: false, remaining: 0, sourceName: '' }
   ],
   combatStatRows: [
-    { key: 'hp', label: 'HP', total: 31, base: 31, temp: 0, bonus: 0, min: 15, max: 30, overCap: true },
-    { key: 'atk', label: 'Atk', total: 14, base: 12, temp: 2, bonus: 0, min: 3, max: 12, overCap: false },
-    { key: 'spd', label: 'Spd', total: 12, base: 11, temp: 0, bonus: 1, min: 3, max: 12, overCap: false },
-    { key: 'dex', label: 'Dex', total: 10, base: 10, temp: 0, bonus: 0, min: 3, max: 12, overCap: false },
-    { key: 'def', label: 'Def', total: 10, base: 9, temp: 0, bonus: 0, min: 3, max: 12, overCap: false },
-    { key: 'res', label: 'Res', total: 6, base: 6, temp: 0, bonus: 0, min: 3, max: 12, overCap: false },
-    { key: 'luck', label: 'Luck', total: 8, base: 8, temp: 0, bonus: 0, min: 3, max: 12, overCap: false }
+    { key: 'hp', label: 'HP', total: 31, base: 31, temp: 0, bonus: 0, min: 15, max: 30, ceiling: 31, overCap: true,
+      canDecrease: true, canIncrease: false, modifiers: '' },
+    { key: 'atk', label: 'Atk', total: 14, base: 12, temp: 2, bonus: 0, min: 3, max: 12, ceiling: 12, overCap: false,
+      canDecrease: true, canIncrease: false, modifiers: '+2 temp' },
+    { key: 'spd', label: 'Spd', total: 12, base: 11, temp: 0, bonus: 1, min: 3, max: 12, ceiling: 11, overCap: false,
+      canDecrease: true, canIncrease: false, modifiers: '+1 bonus' },
+    { key: 'dex', label: 'Dex', total: 10, base: 10, temp: 0, bonus: 0, min: 3, max: 12, ceiling: 10, overCap: false,
+      canDecrease: true, canIncrease: false, modifiers: '' },
+    { key: 'def', label: 'Def', total: 10, base: 9, temp: 0, bonus: 0, min: 3, max: 12, ceiling: 9, overCap: false,
+      canDecrease: true, canIncrease: false, modifiers: '+1 bonus' },
+    { key: 'res', label: 'Res', total: 6, base: 6, temp: 0, bonus: 0, min: 3, max: 12, ceiling: 6, overCap: false,
+      canDecrease: true, canIncrease: false, modifiers: '' },
+    { key: 'luck', label: 'Luck', total: 8, base: 8, temp: 0, bonus: 0, min: 3, max: 12, ceiling: 8, overCap: false,
+      canDecrease: true, canIncrease: false, modifiers: '' }
   ],
+  combatBudget: { state: 'complete', text: '0 unspent / 30' },
+  nonCombatRows: [
+    { key: 'strength', label: 'Strength', value: 2, ceiling: 2, canDecrease: true, canIncrease: false },
+    { key: 'intellect', label: 'Intellect', value: 1, ceiling: 1, canDecrease: true, canIncrease: false },
+    { key: 'perception', label: 'Perception', value: 1, ceiling: 1, canDecrease: true, canIncrease: false },
+    { key: 'charisma', label: 'Charisma', value: 2, ceiling: 2, canDecrease: true, canIncrease: false }
+  ],
+  derivedNonCombatRows: [
+    { key: 'fate', label: 'Fate', value: 1, formula: 'Luck ÷ 5, max 3' },
+    { key: 'finesse', label: 'Finesse', value: 2, formula: 'Dex ÷ 5, max 3' },
+    { key: 'acrobatics', label: 'Acrobatics', value: 2, formula: 'Spd ÷ 5, max 3' }
+  ],
+  nonCombatBudget: { state: 'complete', text: '0 unspent / 6' },
+  canLevelDown: true,
+  canTakeDamage: true,
+  canHeal: true,
   weaponSlots: [
     { item: weaponItem('w1', 'Silver Lance'), equipped: true },
     { item: weaponItem('w2', 'Killer Lance'), equipped: false },
@@ -79,14 +102,15 @@ export const actorContext = {
     { item: null, equipped: false }
   ],
   itemSlots: [
-    { item: weaponItem('i1', 'Vulnerary') },
-    { item: weaponItem('i2', 'Antitoxin') },
+    { item: { ...weaponItem('i1', 'Vulnerary'), type: 'consumable' }, use: { disabled: false, title: 'Use this item.' } },
+    { item: { ...weaponItem('i2', 'Antitoxin'), type: 'consumable' }, use: { disabled: true, title: 'No uses left.' } },
     { item: null },
     { item: null }
   ],
   skillSlots: [
     { item: weaponItem('s1', 'Canter'), overCap: false, unlockLevel: 1, issue: '' },
-    { item: weaponItem('s2', 'Darting Blow'), overCap: false, unlockLevel: 1, issue: '' },
+    { item: weaponItem('s2', 'Darting Blow'), overCap: false, unlockLevel: 1, issue: '',
+      uses: [{ action: 'actionSkill', label: 'Use (2)', skillId: 's2', disabled: false, title: 'Use this skill on your targeted adjacent ally.' }] },
     {
       item: weaponItem('s3', 'Heritor of Furs'),
       overCap: false,

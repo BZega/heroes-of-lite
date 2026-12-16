@@ -104,10 +104,24 @@ async function run() {
         }
         const manualStats = page.locator('input[name^="system.temp."], input[name^="system.bonuses."]');
         if (await manualStats.count() !== (win.context.isGM ? 14 : 0)) failures.push(`${win.slug}: incorrect manual stat permissions`);
-        const attack = page.locator('.stat-row').filter({ has: page.locator('input[name="system.stats.atk"]') });
-        if ((await attack.locator('.stat-adjustment').first().innerText()).trim() !== '2') failures.push(`${win.slug}: missing automated temporary total`);
-        if (win.context.isGM && await attack.locator('input[name="system.temp.atk"]').inputValue() !== '0') {
+        const attack = page.locator('.hol-stat-card[data-stat="atk"]');
+        if (!(await attack.locator('input[name="system.stats.atk"]').count())
+          || (await attack.locator('.hol-stat-mods').innerText()).trim() !== '+2 temp') {
+          failures.push(`${win.slug}: missing automated temporary total`);
+        }
+        if (win.context.isGM && await page.locator('input[name="system.temp.atk"]').inputValue() !== '0') {
           failures.push(`${win.slug}: manual stat input must not contain automated bonuses`);
+        }
+        if (!(await attack.locator('button[aria-label="Increase Atk"]').isDisabled())
+          || !(await attack.locator('button[aria-label="Decrease Atk"]').isEnabled())) {
+          failures.push(`${win.slug}: stat + should disable with no points left, while - stays available`);
+        }
+        if (await page.locator('.hol-icon-button[data-action="adjustField"], [data-action="incrementCharge"], [data-action="decrementCharge"]').count()) {
+          failures.push(`${win.slug}: round steppers or Charge -/+ remain on the sheet`);
+        }
+        const strength = page.locator('.hol-stat-card[data-stat="strength"]');
+        if (!(await strength.locator('[data-action="rollCheck"]').count()) || !(await strength.locator('button[aria-label="Increase Strength"]').isDisabled())) {
+          failures.push(`${win.slug}: non-combat cards need a roll button and a disabled + when no points remain`);
         }
       }
 
@@ -272,7 +286,7 @@ async function run() {
         if (win.slug === 'actor-normal') await page.locator('.sheet-tabs [data-tab="actions"]').click();
         else await page.locator('.battle-actions > summary').click();
         const actions = page.locator('.sheet-unit-actions:visible');
-        for (const action of ['interact', 'rescue', 'drop', 'take', 'stabilize', 'wait', 'terrain', 'trade', 'checks', 'actionSkill']) {
+        for (const action of ['interact', 'rescue', 'drop', 'take', 'stabilize', 'wait', 'trade', 'checks', 'actionSkill']) {
           const button = actions.locator(`[data-action="${action}"]`).first();
           if (!(await button.isVisible())) {
             failures.push(`${win.slug}: shared ${action} action is missing or hidden`);
@@ -295,6 +309,38 @@ async function run() {
         }
         if (!(await page.locator('[data-action="learnSkills"]').isVisible())) failures.push(`${win.slug}: skill picker is inaccessible`);
         if (await page.locator('[data-action="optionalRules"]').count()) failures.push(`${win.slug}: optional rules belong in system settings`);
+        if (await page.locator('[data-action="terrain"], select[name="system.terrain"], .battle-terrain-section').count()) {
+          failures.push(`${win.slug}: automatic terrain still has a manual control or panel`);
+        }
+        const itemUse = page.locator('[data-action="useItem"][data-item-id="i1"]:visible');
+        if (!(await itemUse.count()) || !(await itemUse.first().isEnabled())
+          || await itemUse.first().evaluate(button => !button.closest('.sheet-unit-actions'))) {
+          failures.push(`${win.slug}: consumable Use button is missing or bypasses unit action validation`);
+        }
+        if (!(await page.locator('[data-action="useItem"][data-item-id="i2"]:visible').first().isDisabled())) {
+          failures.push(`${win.slug}: a spent consumable can still be used`);
+        }
+        if (win.slug === 'actor-normal') {
+          if (!/charge\s*2/i.test(await page.locator('.derived-row').innerText()) || await page.locator('.derived-row').getByText('Gauge').count()) {
+            failures.push('actor-normal: the left column should show Charge, and Gauge only for shifters');
+          }
+          await page.locator('.sheet-tabs [data-tab="skills"]').click();
+        }
+        const skillUse = page.locator('[data-action="actionSkill"][data-skill-id="s2"]:visible');
+        if (!(await skillUse.count()) || await skillUse.first().evaluate(button => !button.closest('.sheet-unit-actions'))) {
+          failures.push(`${win.slug}: usable skill has no Use button routed through unit action validation`);
+        }
+      }
+
+      if (win.slug === 'actor-shifter') {
+        const gauge = page.locator('.derived-row .gauge-stat');
+        const centered = await gauge.evaluate(element => {
+          const box = element.getBoundingClientRect(), row = element.parentElement.getBoundingClientRect();
+          return Math.abs(box.left - row.left) < 2 && Math.abs(box.right - row.right) < 2;
+        }).catch(() => false);
+        if (!centered || !(await gauge.getByRole('button', { name: 'Transform' }).isVisible())) {
+          failures.push('actor-shifter: Gauge should span below Aid and Charge with its Transform control');
+        }
       }
 
       if (win.slug === 'skill-picker') {
@@ -376,7 +422,7 @@ async function run() {
         for (const width of [560, 400]) {
           await page.locator('.hol-sheet').evaluate((root, size) => { root.style.width = `${size}px`; }, width);
           const target = win.slug === 'actor-battle'
-            ? page.locator('.battle-terrain-value')
+            ? page.locator('.battle-support-entry').last()
             : page.locator('.tab.active input:visible, .tab.active select:visible, .tab.active textarea:visible').last();
           if (await target.count()) {
             await target.scrollIntoViewIfNeeded();

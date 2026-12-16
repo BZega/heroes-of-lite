@@ -76,7 +76,41 @@ export function supportUpdateError(actor: Actor, changes: Record<string, unknown
     && supportLocked(actor)) {
     return 'Support partners and ranks are locked for this encounter. Choose them before the next map begins.';
   }
+  // A rank change is copied to the partner, so the partner's lock applies as well.
+  for (const [id, rank] of supportRankChanges(changes)) {
+    const partner = game.actors?.get(id);
+    if (rank !== actor.system.supports?.[id] && partner && partner.system?.supports?.[actor.id] !== undefined && supportLocked(partner)) {
+      return `${partner.name}'s supports are locked for this encounter, so this rank cannot change until the next map.`;
+    }
+  }
   return null;
+}
+
+/** Partner ranks set by an update, from nested or flattened changes; removals are excluded. */
+function supportRankChanges(changes: Record<string, any>): [string, unknown][] {
+  const entries = new Map<string, unknown>();
+  const nested = changes?.system?.supports ?? changes?.['system.supports'];
+  if (nested && typeof nested === 'object') for (const [id, rank] of Object.entries(nested)) entries.set(id, rank);
+  const prefix = 'system.supports.';
+  for (const [path, rank] of Object.entries(changes ?? {})) {
+    if (path.startsWith(prefix) && !path.slice(prefix.length).includes('.')) entries.set(path.slice(prefix.length), rank);
+  }
+  return [...entries].filter(([id]) => !id.startsWith('-='));
+}
+
+/** Copy rank changes to partners who already list this character, so both sheets always agree. */
+export async function mirrorSupportRanks(actor: Actor, changes: Record<string, any>, ownedOnly = false): Promise<void> {
+  if (actor.type !== 'unit' || actor.token) return;
+  const updates: Record<string, unknown>[] = [];
+  for (const [id] of supportRankChanges(changes)) {
+    const rank = actor.system.supports?.[id];
+    const partner = game.actors?.get(id);
+    if (!isRank(rank) || !partner || partner.type !== 'unit' || partner.id === actor.id || (ownedOnly && !partner.isOwner)) continue;
+    const current = partner.system?.supports?.[actor.id];
+    if (current === undefined || current === rank) continue;
+    updates.push({ _id: partner.id, [`system.supports.${actor.id}`]: rank });
+  }
+  if (updates.length) await Actor.updateDocuments(updates);
 }
 
 function encounterChoices(combat: Combat): SupportChoices {
@@ -221,5 +255,13 @@ export function registerSupportAutomation(): void {
     if (!('activeSupport' in system) && !('supports' in system) && !('supportLine' in system)
       && !Object.keys(changes).some(key => /^system\.(activeSupport|supports|supportLine)(\.|$)/.test(key))) return;
     await syncSupportPair(actor);
+  });
+
+  // Keep both sheets of a support pairing on the same rank.
+  Hooks.on('updateActor', (actor: Actor, changes: Record<string, any>, _options: unknown, userId: string) => {
+    if (actor.type !== 'unit' || !supportRankChanges(changes).length) return;
+    const gm = game.users.activeGM;
+    if (gm ? !gm.isSelf : userId !== game.user.id) return;
+    void mirrorSupportRanks(actor, changes, !gm).catch(report);
   });
 }
