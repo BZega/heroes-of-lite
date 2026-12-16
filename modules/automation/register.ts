@@ -18,6 +18,7 @@ import { withTurnLock } from '../combat/turnLock.ts';
 import { requestMovementReset } from '../combat/authority.ts';
 import { toggleMovementOverride } from '../combat/movement.ts';
 import CommerceApp from '../sheets/commerceApp.ts';
+import RefineRewardApp from '../sheets/refineRewardApp.ts';
 import { openStartingShop } from '../sheets/startingShop.ts';
 import { openSell } from '../inventoryTransactions.ts';
 import { createMapObject, promptMapObject } from '../mapObjects/objects.ts';
@@ -234,7 +235,7 @@ export function registerSceneControls() {
       ['Shop', 'fas fa-store', () => CommerceApp.open('shop', game.user.isGM && !select.value ? undefined : character())],
       ['Blacksmith', 'fas fa-hammer', () => CommerceApp.open('blacksmith', game.user.isGM && !select.value ? undefined : character())],
       ['Starting Purchases', 'fas fa-coins', () => openStartingShop(character())],
-      ['Level-Up Refine', 'fas fa-gem', () => CommerceApp.open('reward', character())],
+      ['Level-Up Refine', 'fas fa-gem', () => RefineRewardApp.open(character())],
       ['Redeem Gems', 'fas fa-sack-dollar', () => openSell(character())]
     ];
     for (const [title, icon, open] of entries) {

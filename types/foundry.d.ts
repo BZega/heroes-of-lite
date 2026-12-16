@@ -70,6 +70,7 @@ declare global {
     readonly type: string;
     system: any;
     static createDocuments(data: object[], operation?: Record<string, unknown>): Promise<Actor[]>;
+    static updateDocuments(data: object[], operation?: Record<string, unknown>): Promise<Actor[]>;
     readonly items: EmbeddedCollection<Item>;
     readonly effects: EmbeddedCollection<ActiveEffect>;
     readonly statuses: Set<string>;

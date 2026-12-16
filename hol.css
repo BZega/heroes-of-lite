@@ -96,6 +96,15 @@
   color: var(--hol-ink);
 }
 
+.heroes-of-lite.hol-sheet .window-header {
+  background: var(--hol-header);
+  color: #fff;
+}
+
+.heroes-of-lite.hol-sheet .window-header :is(.window-title, button) {
+  color: #fff;
+}
+
 .heroes-of-lite.hol-sheet .window-content {
   padding: 0;
   overflow: hidden;
@@ -3169,23 +3178,31 @@
 .creation-permissions-body button:hover { background: var(--hol-brown-dark); }
 
 /* Shops and blacksmith */
-.heroes-of-lite.hol-sheet.commerce-app .window-content { overflow-y: auto; }
+.heroes-of-lite.hol-sheet:is(.commerce-app, .refine-reward-app) .window-content { overflow-y: auto; }
 .commerce-body { padding: 18px; display: flex; flex-direction: column; gap: 14px; color: var(--hol-ink, #30251d); }
 .commerce-header, .commerce-item-heading, .commerce-footer, .commerce-preview { display: flex; align-items: center; gap: 14px; justify-content: space-between; }
+.heroes-of-lite.hol-sheet .commerce-header {
+  padding: 14px;
+  border-radius: var(--hol-radius);
+  background: var(--hol-header);
+  color: #fff;
+}
+.heroes-of-lite.hol-sheet .commerce-header h2 { color: #fff; }
+.heroes-of-lite.hol-sheet .commerce-header .sheet-eyebrow { color: var(--hol-tan); }
 .commerce-header h2, .commerce-row h3 { margin: 0; border: 0; }
 .commerce-gold { font-size: 24px; font-weight: 700; white-space: nowrap; }
 .commerce-gold span { font-size: 12px; text-transform: uppercase; }
 .commerce-field { display: grid; grid-template-columns: minmax(100px, 1fr) minmax(0, 3fr); align-items: center; gap: 12px; }
 .commerce-tabs { display: flex; flex-wrap: wrap; gap: 5px; }
 .commerce-tabs button { flex: 0 1 auto; width: auto; padding: 5px 12px; }
-.heroes-of-lite.hol-sheet.commerce-app :is(.commerce-tabs button, .commerce-row button, .commerce-guidance button, .commerce-footer button) {
+.heroes-of-lite.hol-sheet:is(.commerce-app, .refine-reward-app) :is(.commerce-tabs button, .commerce-row button, .commerce-guidance button, .commerce-footer button) {
   border: 1px solid var(--hol-border);
   border-radius: var(--hol-radius-sm);
   background: var(--hol-surface);
   color: var(--hol-brown-dark);
   cursor: pointer;
 }
-.heroes-of-lite.hol-sheet.commerce-app :is(.commerce-tabs button, .commerce-row button, .commerce-guidance button, .commerce-footer button):hover:not(:disabled) {
+.heroes-of-lite.hol-sheet:is(.commerce-app, .refine-reward-app) :is(.commerce-tabs button, .commerce-row button, .commerce-guidance button, .commerce-footer button):hover:not(:disabled) {
   background: var(--hol-parchment-dark);
 }
 .heroes-of-lite.hol-sheet.commerce-app .commerce-tabs button.active {

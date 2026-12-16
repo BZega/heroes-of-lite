@@ -124,7 +124,8 @@ the new/replaced Attributes' prices**; unchanged Attributes cost nothing and
 removed Attributes are not refunded. GM-approved discounts cannot pay Gold back
 to the customer. Successful forging asks whether to refine another weapon.
 
-Level-up rewards are independent of blacksmith stock: **7** grants one Basic
+The separate Level-Up Refine window uses the public rules catalog, independent
+of blacksmith stock and pricing: **7** grants one Basic
 Attribute; **17** grants any normal Attribute on a weapon already carrying Basic,
 or a Basic Attribute otherwise; **27** grants any normal Attribute. Rewards fill
 one empty slot, rather than replacing an existing Attribute. At level 27 only,
@@ -685,7 +686,11 @@ without changing the sheet.
 What it does for you vs. what you still do
 Automated: hit rolls vs Avoid (ties to defender), advantage/disadvantage thresholds, crits vs Critical Avoid, follow-ups at 4+ Speed, Vantage/Desperation ordering, weapon triangle Hit and Tri, effective-damage tripling (and the Shield skills that negate it), post-combat damage, status infliction from refines, Charge gain, terrain Avoid/Def, and support bonuses when partners are within 2 tiles.
 
-**Supports:** choose a mutual partner before starting the map and set the same
+**Supports:** drag a world character into another character's Supports section to
+add the relationship to both sheets. New relationships start at C; a missing
+reciprocal relationship inherits the existing rank. An active GM is required
+when the other character is not owned by the player. Choose a mutual active
+partner before starting the map and set the same
 relationship rank on both sheets. Starting the first custom phase or native
 initiative encounter saves those choices for the entire encounter, including
 choosing no partner. Sheet controls and Actor updates cannot change partners or

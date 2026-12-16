@@ -35,6 +35,7 @@ export interface CommerceTransactionRequest {
 type CommerceTransactionHandler = (request: CommerceTransactionRequest, requester: GameUser) => Promise<void>;
 const pending = new Map<string, { resolve(): void; reject(error: Error): void }>();
 let transactionHandler: CommerceTransactionHandler | undefined;
+let supportHandler: CommerceTransactionHandler | undefined;
 
 export const commerceSettings = (): CommerceSettings => game.settings.get(SYSTEM_ID, 'commerce') as CommerceSettings;
 export const weaponState = (weapon: Item): string => JSON.stringify(weapon.toObject());
@@ -59,17 +60,10 @@ export async function commerceCatalog(includeGM = true): Promise<CommerceItem[]>
   return items;
 }
 
-/** Only published definitions and a character's own Attributes leave the GM catalog. */
-export async function playerCommerceCatalog(actor?: Actor): Promise<CommerceItem[]> {
-  const catalog = await commerceCatalog(false);
-  const settings = commerceSettings();
-  const published = [
-    ...settings.refines.map(offer => offer.item),
-    ...settings.offers.filter(offer => offer.enabled).flatMap(offer => offer.definitions ?? []),
-    ...(actor?.items.filter(item => item.type === 'weapon').flatMap(item =>
-      (item.flags?.[SYSTEM_ID]?.refineDefinitions ?? []) as CommerceItem[]) ?? [])
-  ];
-  for (const item of published) if (!catalog.some(other => other.id === item.id)) catalog.push(item);
+async function addOwnedRefineDefinitions(catalog: CommerceItem[], actor?: Actor): Promise<CommerceItem[]> {
+  const owned = actor?.items.filter(item => item.type === 'weapon').flatMap(item =>
+    (item.flags?.[SYSTEM_ID]?.refineDefinitions ?? []) as CommerceItem[]) ?? [];
+  for (const item of owned) if (!catalog.some(other => other.id === item.id)) catalog.push(item);
   // Legacy weapons may predate published snapshots; bundled rule definitions are public, unlike GM compendiums.
   const missing = actor?.items.filter(item => item.type === 'weapon').flatMap(item =>
     [...(item.system.innateAttributes ?? []).map((id: string) => ({ id, name: '' })),
@@ -91,6 +85,25 @@ export async function playerCommerceCatalog(actor?: Actor): Promise<CommerceItem
     }
   }
   return catalog;
+}
+
+/** Only published definitions and a character's own Attributes leave the GM catalog. */
+export async function playerCommerceCatalog(actor?: Actor): Promise<CommerceItem[]> {
+  const catalog = await commerceCatalog(false);
+  const settings = commerceSettings();
+  const published = [
+    ...settings.refines.map(offer => offer.item),
+    ...settings.offers.filter(offer => offer.enabled).flatMap(offer => offer.definitions ?? [])
+  ];
+  for (const item of published) if (!catalog.some(other => other.id === item.id)) catalog.push(item);
+  return addOwnedRefineDefinitions(catalog, actor);
+}
+
+/** Level-up rewards use the public rules catalog, independent of shop stock. */
+export async function rewardCatalog(actor: Actor): Promise<{ catalog: CommerceItem[]; eligible: CommerceItem[] }> {
+  const eligible = await commerceCatalog(false);
+  const catalog = await addOwnedRefineDefinitions([...eligible], actor);
+  return { catalog, eligible };
 }
 
 export function refineDefinitions(item: Pick<CommerceItem, 'system'>, catalog: CommerceItem[]): CommerceItem[] {
@@ -143,7 +156,8 @@ export function hasAssignedBarter(actor: Actor): boolean {
 }
 
 export function rewardQuote(
-  actor: Actor, weapon: Item | CommerceItem, ids: string[], milestone: number, catalog: CommerceItem[], newWeapon = false
+  actor: Actor, weapon: Item | CommerceItem, ids: string[], milestone: number, catalog: CommerceItem[], newWeapon = false,
+  eligibleCatalog = catalog
 ) {
   if (!pendingRefineRewards(actor).includes(milestone)) throw new Error('This level-up refinement is unavailable or already claimed.');
   const plan = refineWeapon(weapon, ids, catalog);
@@ -151,6 +165,9 @@ export function rewardQuote(
   const index = plan.changed[0]!;
   if (weapon.system.refines?.[index]?.id || !ids[index]) throw new Error('Free level-up refinements fill an empty slot; replacements use the blacksmith.');
   const refine = resolveRefine(ids[index]!, catalog);
+  if (!eligibleCatalog.some(item => item.type === 'refine' && item.id === refine.id)) {
+    throw new Error('This Attribute is not available as a level-up reward.');
+  }
   const hasBasic = (weapon.system.refines ?? []).some((slot: { id: string }) =>
     slot.id && resolveRefine(slot.id, catalog).system.category === 'basic');
   if (!['basic', 'advanced'].includes(refine.system.category)
@@ -198,14 +215,14 @@ export async function resolveCommerce(request: CommerceRequest, requester: GameU
     }
     const receipts = (actor.flags?.[SYSTEM_ID]?.commerceReceipts ?? []) as string[];
     if (receipts.includes(request.id)) return;
-    const settings = commerceSettings();
-    if (request.kind !== 'reward' && request.revision !== settings.revision) throw new Error('The shop changed. Refresh and review the new price before buying.');
+    const settings = request.kind === 'reward' ? undefined : commerceSettings();
+    if (settings && request.revision !== settings.revision) throw new Error('The shop changed. Refresh and review the new price before buying.');
     let data: CommerceItem;
     let price: number;
     let owned: Item | undefined;
     const updates: Record<string, unknown> = {};
     if (request.kind === 'buy') {
-      const offer = settings.offers.find(offer => offer.id === request.offerId && offer.enabled);
+      const offer = settings!.offers.find(offer => offer.id === request.offerId && offer.enabled);
       if (!offer || !['weapon', 'consumable'].includes(offer.item.type)) throw new Error('This item is not for sale.');
       assertPrice(offer.price);
       data = foundry.utils.deepClone(offer.item);
@@ -237,13 +254,14 @@ export async function resolveCommerce(request: CommerceRequest, requester: GameU
         throw new Error('Choose two valid refine slots.');
       }
       const catalog = await commerceCatalog();
+      if (request.kind === 'reward') await addOwnedRefineDefinitions(catalog, actor);
       owned = request.weaponId ? actor.items.get(request.weaponId) : undefined;
       if (owned && (owned.type !== 'weapon' || !actor.system.inventory.weapons.includes(owned.id)
         || weaponState(owned) !== request.weaponState)) throw new Error('The weapon changed. Refresh before refining it.');
       const base = owned ? commerceItem(owned) : catalog.find(item => item.id === request.baseId && item.type === 'weapon');
       if (!base || !owned && request.kind !== 'reward') throw new Error('Choose a weapon in this character\'s inventory.');
-      const plan = request.kind === 'forge' ? forgeQuote(base, request.refines, settings, catalog)
-        : rewardQuote(actor, base, request.refines, Number(request.milestone), catalog, !owned);
+      const plan = request.kind === 'forge' ? forgeQuote(base, request.refines, settings!, catalog)
+        : rewardQuote(actor, base, request.refines, Number(request.milestone), catalog, !owned, await commerceCatalog(false));
       data = { ...base, system: plan.system };
       data.flags = foundry.utils.deepClone(base.flags);
       (data.flags[SYSTEM_ID] ??= {}).refineDefinitions = refineDefinitions(data, catalog);
@@ -306,6 +324,16 @@ export function registerCommerceTransactionHandler(handler: CommerceTransactionH
   transactionHandler = handler;
 }
 
+export function registerSupportTransactionHandler(handler: CommerceTransactionHandler): void {
+  supportHandler = handler;
+}
+
+export async function requestSupportTransaction(actor: Actor, partnerUuid: string): Promise<void> {
+  if (!supportHandler) throw new Error('Support transactions are not registered.');
+  return requestGMTransaction(actor, 'supportRequest', { kind: 'support', partnerUuid }, (request, requester) =>
+    supportHandler!(request as CommerceTransactionRequest, requester));
+}
+
 export async function requestCommerceTransaction(
   actor: Actor, input: Omit<CommerceTransactionRequest, 'id' | 'actorUuid'>
 ): Promise<void> {
@@ -315,7 +343,7 @@ export async function requestCommerceTransaction(
 }
 
 async function requestGMTransaction<T extends { id: string; actorUuid: string }>(
-  actor: Actor, flag: 'commerceRequest' | 'inventoryTransactionRequest',
+  actor: Actor, flag: 'commerceRequest' | 'inventoryTransactionRequest' | 'supportRequest',
   input: Omit<T, 'id' | 'actorUuid'>,
   resolve: (request: T, requester: GameUser) => Promise<void>
 ): Promise<void> {
@@ -330,7 +358,7 @@ async function requestGMTransaction<T extends { id: string; actorUuid: string }>
     timer = setTimeout(() => reject(new Error('The GM did not confirm the transaction. Check the character and inventory before retrying.')), 60_000);
   });
   try {
-    await ChatMessage.create({ content: '<p>Commerce transaction awaiting the GM.</p>',
+    await ChatMessage.create({ content: '<p>Transaction awaiting the GM.</p>',
       whisper: [gm.id, game.user.id], flags: { [SYSTEM_ID]: { [flag]: request } } });
     await answer;
   } finally { clearTimeout(timer!); pending.delete(request.id); }
@@ -353,16 +381,18 @@ export function registerCommerce(): void {
   Hooks.on('createChatMessage', (message: ChatMessage, _options: unknown, userId: string) => {
     const request = message.flags?.[SYSTEM_ID]?.commerceRequest as CommerceRequest | undefined;
     const inventoryRequest = message.flags?.[SYSTEM_ID]?.inventoryTransactionRequest as CommerceTransactionRequest | undefined;
-    if ((!request && !inventoryRequest) || !game.users.activeGM?.isSelf) return;
+    const supportRequest = message.flags?.[SYSTEM_ID]?.supportRequest as CommerceTransactionRequest | undefined;
+    if ((!request && !inventoryRequest && !supportRequest) || !game.users.activeGM?.isSelf) return;
     return (async () => {
-      const current = request ?? inventoryRequest!;
+      const current = request ?? inventoryRequest ?? supportRequest!;
       const result: CommerceResult = { id: current.id, ok: false };
       try {
         const requester = game.users.get(userId);
         if (!requester) throw new Error('The requesting player no longer exists.');
         if (request) await resolveCommerce(request, requester);
-        else if (transactionHandler) await transactionHandler(inventoryRequest!, requester);
-        else throw new Error('Inventory transactions are not registered on the active GM.');
+        else if (inventoryRequest && transactionHandler) await transactionHandler(inventoryRequest, requester);
+        else if (supportRequest && supportHandler) await supportHandler(supportRequest, requester);
+        else throw new Error('This transaction is not registered on the active GM.');
         result.ok = true;
       } catch (error) {
         console.error('HoL | Commerce transaction failed:', error);

@@ -1,15 +1,14 @@
 import { SYSTEM_ID, WEAPON_GROUP_LABELS, appTemplate } from '../constants.ts';
-import { escapeHTML, STARTING_WEAPONS } from '../creation.ts';
+import { escapeHTML } from '../creation.ts';
 import { getDragEventData } from '../helpers.ts';
 import { commerceItem, refineWeapon, resolveRefine, type CommerceItem } from '../refinement.ts';
 import {
-  commerceCatalog, commerceSettings, defaultShopOffers, forgeQuote, hasAssignedBarter, pendingRefineRewards,
-  playerCommerceCatalog, refineDefinitions, requestCommerce, rewardQuote, saveCommerce, weaponState,
+  commerceCatalog, commerceSettings, defaultShopOffers, forgeQuote, hasAssignedBarter,
+  playerCommerceCatalog, refineDefinitions, requestCommerce, saveCommerce, weaponState,
   barterPrice, type CommerceRequest, type CommerceSettings, type ShopOffer
 } from '../commerce.ts';
 
-type Mode = 'shop' | 'stock' | 'forge' | 'forge-stock' | 'customize' | 'reward';
-const rewardWindows = new Map<string, CommerceApp>();
+type Mode = 'shop' | 'stock' | 'forge' | 'forge-stock' | 'customize';
 const errorText = (error: unknown): string => error instanceof Error ? error.message : 'Unexpected shop error. See the console.';
 function report(error: unknown): void {
   console.error('HoL | Shop operation failed:', error);
@@ -23,7 +22,6 @@ export default class CommerceApp extends foundry.applications.api.HandlebarsAppl
   tab = 'sword';
   weaponId = '';
   draft = ['', ''];
-  milestone = 7;
   customBase?: CommerceItem;
   customName = '';
   customPrice?: number;
@@ -46,13 +44,12 @@ export default class CommerceApp extends foundry.applications.api.HandlebarsAppl
     super();
     this.mode = mode; this.catalog = catalog; this.actor = actor;
     if (actor) {
-      this.milestone = pendingRefineRewards(actor)[0] ?? 7;
       this.selectWeapon((actor.system.inventory.weapons ?? [])[0] ?? '');
     }
   }
 
-  static async open(service: 'shop' | 'blacksmith' | 'reward', actor?: Actor, visit = false): Promise<CommerceApp> {
-    const manager = game.user.isGM && service !== 'reward' && !visit;
+  static async open(service: 'shop' | 'blacksmith', actor?: Actor, visit = false): Promise<CommerceApp> {
+    const manager = game.user.isGM && !visit;
     actor ??= canvas?.tokens?.controlled?.length === 1 ? canvas.tokens.controlled[0]?.actor ?? undefined : game.user.character ?? undefined;
     if (actor?.type !== 'unit' && manager) actor = undefined;
     if (actor?.type !== 'unit' && visit) actor = undefined;
@@ -60,11 +57,6 @@ export default class CommerceApp extends foundry.applications.api.HandlebarsAppl
     if (!manager && !actor) {
       actor = game.actors.find(actor => actor.type === 'unit' && actor.isOwner);
       if (!actor) throw new Error('Select an owned character or assign your player character first.');
-    }
-    if (service === 'reward' && actor) {
-      const existing = rewardWindows.get(actor.uuid);
-      if (existing) return existing.render({ force: true });
-      if (!pendingRefineRewards(actor).length) throw new Error('This character has no unclaimed level-up refinements.');
     }
     const catalog = manager ? await commerceCatalog() : await playerCommerceCatalog(actor);
     if (manager && service === 'shop') {
@@ -75,11 +67,9 @@ export default class CommerceApp extends foundry.applications.api.HandlebarsAppl
         });
       }
     }
-    const mode: Mode = service === 'reward' ? 'reward' : service === 'shop' ? manager ? 'stock' : 'shop' : manager ? 'forge-stock' : 'forge';
+    const mode: Mode = service === 'shop' ? manager ? 'stock' : 'shop' : manager ? 'forge-stock' : 'forge';
     const app = new this(mode, catalog, actor);
-    if (mode === 'reward' && actor) rewardWindows.set(actor.uuid, app);
-    try { return await app.render({ force: true }); }
-    catch (error) { if (mode === 'reward' && actor) rewardWindows.delete(actor.uuid); throw error; }
+    return app.render({ force: true });
   }
 
   selectWeapon(id: string): void {
@@ -103,9 +93,6 @@ export default class CommerceApp extends foundry.applications.api.HandlebarsAppl
       const plan = refineWeapon(weapon, this.draft, this.catalog, { preservePermanent: false });
       return { ...plan, price: this.customPrice ?? plan.system.costG };
     }
-    if (this.mode === 'reward') {
-      return rewardQuote(this.actor!, weapon, this.draft, this.milestone, this.catalog, !this.actor!.items.get(this.weaponId));
-    }
     return forgeQuote(weapon, this.draft, settings, this.catalog);
   }
 
@@ -114,7 +101,7 @@ export default class CommerceApp extends foundry.applications.api.HandlebarsAppl
     this.displayedSettings = foundry.utils.deepClone(settings);
     const stock = this.mode === 'stock', forgeStock = this.mode === 'forge-stock';
     const editing = stock || forgeStock;
-    const forge = ['forge', 'customize', 'reward'].includes(this.mode);
+    const forge = ['forge', 'customize'].includes(this.mode);
     const selected = canvas?.tokens?.controlled;
     const siege = editing && game.user.isGM && selected?.length === 1
       && selected[0]?.actor?.type === 'mapObject' && selected[0].actor.system.kind === 'siege';
@@ -145,7 +132,6 @@ export default class CommerceApp extends foundry.applications.api.HandlebarsAppl
     const ownedWeapon = this.actor?.items.get(this.weaponId);
     this.displayedWeaponState = ownedWeapon ? weaponState(ownedWeapon) : undefined;
     const candidates = this.mode === 'customize' ? this.catalog.filter(item => item.type === 'refine')
-      : this.mode === 'reward' ? this.catalog.filter(item => item.type === 'refine' && ['basic', 'advanced'].includes(item.system.category))
       : settings.refines.map(offer => this.catalog.find(item => item.id === offer.item.id) ?? offer.item);
     const original = [0, 1].map(index => {
       const id = weapon?.system.refines?.[index]?.id;
@@ -155,7 +141,7 @@ export default class CommerceApp extends foundry.applications.api.HandlebarsAppl
     const slots = forge ? [0, 1].map(index => ({
       index, label: index === 0 ? 'Slot 1 - Basic' : 'Slot 2 - Basic / Advanced',
       locked: this.mode !== 'customize' && !!original[index]
-        && (this.mode === 'reward' || original[index]?.system.tags?.includes('refine:permanent')),
+        && original[index]?.system.tags?.includes('refine:permanent'),
       options: [{ id: '', name: 'Empty', selected: !this.draft[index], description: '' },
         ...candidates.filter(item => item.id !== this.draft[1 - index] && (!item.system.appliesToWeaponGroups?.length
           || item.system.appliesToWeaponGroups.includes(weapon?.system.weaponGroup))).filter(item => {
@@ -173,27 +159,18 @@ export default class CommerceApp extends foundry.applications.api.HandlebarsAppl
       const item = this.actor!.items.get(id);
       return item?.type === 'weapon' ? [{ id, name: item.name, selected: id === this.weaponId }] : [];
     }) : [];
-    if (this.mode === 'reward' && this.milestone === 27 && this.actor!.items.filter(item => item.type === 'weapon').length < 2) {
-      for (const id of Object.values(STARTING_WEAPONS)) {
-        const item = this.catalog.find(item => item.id === id);
-        if (item) weapons.push({ id, name: `New ${item.name} + Basic Attribute (500g)`, selected: id === this.weaponId });
-      }
-    }
     return {
       title: { shop: 'Shop', stock: 'Shop Stock (GM)', forge: 'Blacksmith', 'forge-stock': 'Blacksmith Stock (GM)',
-        customize: 'Design Shop Weapon', reward: 'Level-Up Refinement' }[this.mode],
-      stock, forgeStock, editing, forge, customize: this.mode === 'customize', reward: this.mode === 'reward',
+        customize: 'Design Shop Weapon' }[this.mode],
+      stock, forgeStock, editing, forge, customize: this.mode === 'customize',
       shop: this.mode === 'shop', actors: actors.map(actor => ({ id: actor.uuid, name: actor.name, selected: actor.uuid === this.actor?.uuid })),
-      chooseActor: !editing && this.mode !== 'customize' && this.mode !== 'reward',
+      chooseActor: !editing && this.mode !== 'customize',
       gold: this.actor?.system.money ?? 0, tabs: [...groups, ...(!forgeStock ? [['items', 'Items']] : []), ['all', 'All']]
         .map(([id, name]) => ({ id, name, selected: this.tab === id })),
       showTabs: !forge, offers, refines, slots, weapons, price, reason, preview,
       canForge: !reason && !this.busy, busy: this.busy,
       customName: this.customName || weapon?.name || '', customPrice: price,
-      milestones: this.actor ? pendingRefineRewards(this.actor).map(level => ({ level, selected: level === this.milestone })) : [],
-      forgeInstructions: this.mode === 'reward'
-        ? '7: Basic. 17: Basic, or any Attribute on a weapon already carrying Basic. 27: any Attribute. Each reward adds one Attribute to an empty slot. The 500g new-weapon option is only at 27 without a second weapon.'
-        : this.mode === 'customize'
+      forgeInstructions: this.mode === 'customize'
           ? 'Create a new weapon listing with up to two compatible Attributes, including GM-only options. Innate Attributes use no slots. Review the sale price before saving; no Gold is charged here.'
           : '200g service fee per purchase + the costs of new/replaced Attributes. No refund for removed Attributes. Innate Attributes use no slots. Permanent Attributes cannot be replaced.'
     };
@@ -249,9 +226,6 @@ export default class CommerceApp extends foundry.applications.api.HandlebarsAppl
       this.selectWeapon((actor.system.inventory.weapons ?? [])[0] ?? '');
     });
     bind('[data-weapon]', async input => { this.selectWeapon(input.value); });
-    bind('[data-milestone]', async input => {
-      this.milestone = Number(input.value); this.selectWeapon((this.actor!.system.inventory.weapons ?? [])[0] ?? '');
-    });
     bind('[data-refine-slot]', async input => {
       const previous = this.draft;
       this.draft = [...previous]; this.draft[Number(input.dataset.refineSlot)] = input.value;
@@ -301,7 +275,6 @@ export default class CommerceApp extends foundry.applications.api.HandlebarsAppl
   override _onClose(options: Record<string, unknown>): void {
     for (const hook of this.hooks) Hooks.off(hook.name, hook.id);
     this.hooks = [];
-    if (this.mode === 'reward' && this.actor) rewardWindows.delete(this.actor.uuid);
     super._onClose(options);
   }
 
@@ -373,35 +346,19 @@ export default class CommerceApp extends foundry.applications.api.HandlebarsAppl
       }
       const owned = this.actor!.items.get(this.weaponId);
       const request: Omit<CommerceRequest, 'id' | 'actorUuid'> = {
-        kind: this.mode === 'reward' ? 'reward' : 'forge', revision: settings.revision,
-        refines: [...this.draft], price: quote.price, milestone: this.milestone,
+        kind: 'forge', revision: settings.revision,
+        refines: [...this.draft], price: quote.price,
         ...(owned ? { weaponId: owned.id, weaponState: this.displayedWeaponState ?? weaponState(owned) } : { baseId: this.weaponId })
       };
       await requestCommerce(this.actor!, request);
-      ui.notifications.info(this.mode === 'reward' ? 'Level-up refinement claimed.' : 'Weapon refined.');
+      ui.notifications.info('Weapon refined.');
       this.catalog = await playerCommerceCatalog(this.actor);
       this.selectWeapon(owned?.id ?? this.actor!.system.inventory.weapons.at(-1));
-      if (this.mode === 'reward') {
-        const remaining = pendingRefineRewards(this.actor!);
-        if (!remaining.length) { await this.close(); return; }
-        this.milestone = remaining[0]!;
-      }
       const again = await foundry.applications.api.DialogV2.confirm({
-        window: { title: this.mode === 'reward' ? 'Another Level-Up Refine?' : 'Blacksmith' },
+        window: { title: 'Blacksmith' },
         content: '<p>Do you need to refine another weapon?</p>', yes: { label: 'Yes' }, no: { label: 'No' }
       });
       if (!again) await this.close();
     });
   }
-}
-
-export function registerRefineRewardPrompts(): void {
-  Hooks.on('updateActor', (actor: Actor, changes: Record<string, unknown>) => {
-    const level = changes['system.level'] ?? (changes.system as Record<string, unknown> | undefined)?.level;
-    if (level === undefined || actor.type !== 'unit' || !pendingRefineRewards(actor).length) return;
-    const owners = (game.users.contents ?? []).filter(user => user.active && !user.isGM && actor.testUserPermission(user, 'OWNER'))
-      .sort((a, b) => a.id.localeCompare(b.id));
-    const user = owners.find(user => user.character?.uuid === actor.uuid) ?? owners[0] ?? game.users.activeGM;
-    if (user?.id === game.user.id) void CommerceApp.open('reward', actor).catch(report);
-  });
 }

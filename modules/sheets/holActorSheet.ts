@@ -20,11 +20,13 @@ import SkillPicker from './skillPicker.ts';
 import { manageDivineDice } from '../optionalRules.ts';
 import { openStartingShop } from './startingShop.ts';
 import CommerceApp from './commerceApp.ts';
+import RefineRewardApp from './refineRewardApp.ts';
 import { pendingRefineRewards } from '../commerce.ts';
 import { promptNonCombatCheck, promptUnitCheck } from '../checks.ts';
 import { configureBoss } from '../combat/bosses.ts';
 import { openSell } from '../inventoryTransactions.ts';
 import { supportLocked } from '../automation/supports.ts';
+import { addMutualSupport } from '../supportTransactions.ts';
 
 export default class HolActorSheet extends foundry.applications.api.HandlebarsApplicationMixin(foundry.applications.sheets.ActorSheetV2) {
     private _inventoryCleaned = false;
@@ -453,7 +455,7 @@ export default class HolActorSheet extends foundry.applications.api.HandlebarsAp
         const html = this.element;
 
         // Make slots droppable
-        const dropZones = html.querySelectorAll<HTMLElement>('.weapon-slot, .item-slot, .skill-slot, .support-slot');
+        const dropZones = html.querySelectorAll<HTMLElement>('.weapon-slot, .item-slot, .skill-slot, .support-drop-zone');
         dropZones.forEach(zone => {
             zone.addEventListener('dragover', (event: Event) => {
                 event.preventDefault();
@@ -496,11 +498,10 @@ export default class HolActorSheet extends foundry.applications.api.HandlebarsAp
             } else if (slotType === 'skill' && item.type === 'skill') {
                 await this._addSkillToActor(item, slotIndex);
             }
-        } else if (data['type'] === 'Actor' && target?.classList.contains('support-slot')) {
+        } else if (data['type'] === 'Actor' && target?.classList.contains('support-drop-zone')) {
             const supportActor = await fromUuid(data['uuid']) as Actor | null;
-            if (supportActor && supportActor.type === 'unit') {
-                await this._addSupport(supportActor);
-            }
+            if (!supportActor || supportActor.type !== 'unit') throw new Error('Drop a character as a support partner.');
+            await this._addSupport(supportActor);
         }
     }
 
@@ -663,7 +664,7 @@ export default class HolActorSheet extends foundry.applications.api.HandlebarsAp
     }
 
     static async _onRefineReward(this: HolActorSheet): Promise<void> {
-        try { await CommerceApp.open('reward', this.document as Actor); }
+        try { await RefineRewardApp.open(this.document as Actor); }
         catch (error) {
             console.error('HoL | Could not claim refinement:', error);
             ui.notifications.error(error instanceof Error ? error.message : 'Could not claim refinement.');
@@ -735,13 +736,7 @@ export default class HolActorSheet extends foundry.applications.api.HandlebarsAp
     }
 
     async _addSupport(supportActor: Actor): Promise<void> {
-        const actor = this.document as Actor;
-        const supports: Record<string, SupportRank> = { ...actor.system.supports };
-
-        if (!supports[supportActor.id]) {
-            supports[supportActor.id] = 'C';
-            await actor.update({ 'system.supports': supports });
-        }
+        await addMutualSupport(this.document as Actor, supportActor);
     }
 
     /** One row per status, showing who inflicted it and how long it has left. */

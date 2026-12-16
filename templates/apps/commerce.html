@@ -29,9 +29,6 @@
   {{else}}
     {{#if forge}}
       <p class="hol-hint">{{forgeInstructions}}</p>
-      {{#if reward}}<label class="commerce-field">Unclaimed reward
-        <select data-milestone aria-label="Level-up reward">{{#each milestones}}<option value="{{level}}" {{#if selected}}selected{{/if}}>Level {{level}}</option>{{/each}}</select>
-      </label>{{/if}}
       {{#if customize}}
         <label class="commerce-field">Weapon name<input data-custom-name value="{{customName}}" maxlength="120"></label>
       {{else}}
@@ -56,7 +53,7 @@
         <strong>Total: {{#if canForge}}{{price}}g{{else}}{{#if price}}{{price}}g{{else}}--{{/if}}{{/if}}</strong>
         {{#if reason}}<p role="status">{{reason}}</p>{{/if}}
         <button type="button" data-action="forge" {{#unless canForge}}disabled{{/unless}}>
-          {{#if customize}}Save as New Listing{{else}}{{#if reward}}Claim Refinement{{else}}Buy Refinements{{/if}}{{/if}}
+          {{#if customize}}Save as New Listing{{else}}Buy Refinements{{/if}}
         </button>
       </footer>
     {{else}}

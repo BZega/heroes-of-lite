@@ -104,8 +104,24 @@ async function run() {
         }
       }
 
-      if (win.classes.includes('commerce-app')) {
+      if (win.classes.includes('commerce-app') || win.classes.includes('refine-reward-app')) {
         if (!(await page.locator('.commerce-header h2').isVisible())) failures.push(`${win.slug}: missing service title`);
+        for (const selector of ['.window-header', '.commerce-header']) {
+          const contrast = await page.locator(selector).evaluate(header => {
+            const text = header.querySelector('.window-title, h2');
+            const rgb = value => (value.match(/[\d.]+/g) ?? []).slice(0, 3).map(Number);
+            const luminance = color => color.map(value => {
+              const v = value / 255;
+              return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
+            }).reduce((sum, value, i) => sum + value * [0.2126, 0.7152, 0.0722][i], 0);
+            const background = getComputedStyle(header).backgroundImage.match(/rgb\([^)]+\)/);
+            if (!background || !text) return 0;
+            const light = luminance(rgb(getComputedStyle(text).color));
+            const dark = luminance(rgb(background[0]));
+            return (Math.max(light, dark) + 0.05) / (Math.min(light, dark) + 0.05);
+          });
+          if (contrast < 4.5) failures.push(`${win.slug}: ${selector} text contrast ${contrast.toFixed(2)} is below 4.5`);
+        }
         if (win.context.showTabs && await page.locator('.commerce-tabs button').count() < 15) {
           failures.push(`${win.slug}: missing weapon/item categories`);
         }
@@ -132,6 +148,15 @@ async function run() {
           const total = await footer.innerText();
           if (!total.includes(`${win.context.price}g`)) failures.push(`${win.slug}: missing exact purchase total`);
           if (!(await footer.locator('[data-action="forge"]').isEnabled())) failures.push(`${win.slug}: purchase confirmation unavailable`);
+        }
+        if (win.classes.includes('refine-reward-app')) {
+          if (await page.locator('[data-reward-refine]').count() !== 1 || await page.locator('[data-refine-slot]').count()) {
+            failures.push(`${win.slug}: expected a separate level-up Attribute selector`);
+          }
+          if (!await page.locator('[data-action="claim"]').isEnabled()
+            || !(await page.locator('.commerce-footer').innerText()).includes('0g')) {
+            failures.push(`${win.slug}: free reward confirmation unavailable`);
+          }
         }
       }
 

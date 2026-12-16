@@ -1,0 +1,23 @@
+<div class="commerce-body">
+  <header class="commerce-header">
+    <div><div class="sheet-eyebrow">Heroes of Lite / Level-Up Reward</div><h2>Level-Up Refinement</h2></div>
+    <div class="commerce-gold">{{gold}} <span>Gold</span></div>
+  </header>
+  <p class="hol-hint">{{actorName}} can add one eligible Attribute to an empty weapon slot for free. At level 27, a character without a second weapon may instead buy a basic weapon for 500g and add a Basic Attribute free.</p>
+  <label class="commerce-field">Unclaimed reward
+    <select data-milestone aria-label="Level-up reward">{{#each milestones}}<option value="{{level}}" {{#if selected}}selected{{/if}}>Level {{level}}</option>{{/each}}</select>
+  </label>
+  <label class="commerce-field">Weapon
+    <select data-weapon aria-label="Weapon"><option value="">Choose a weapon...</option>{{#each weapons}}<option value="{{id}}" {{#if selected}}selected{{/if}}>{{name}}</option>{{/each}}</select>
+  </label>
+  <label class="commerce-field">Attribute
+    <select data-reward-refine aria-label="Attribute"><option value="">Choose an Attribute...</option>{{#each options}}<option value="{{id}}" {{#if selected}}selected{{/if}}>{{name}}</option>{{/each}}</select>
+  </label>
+  {{#if description}}<div class="commerce-slot">{{description}}</div>{{/if}}
+  {{#if preview}}<div class="commerce-preview">{{preview.might}} Might <span>Range {{preview.range.min}}-{{preview.range.max}}</span></div>{{/if}}
+  <footer class="commerce-footer">
+    <strong>Cost: {{#if canClaim}}{{price}}g{{else}}--{{/if}}</strong>
+    {{#if reason}}<p role="status">{{reason}}</p>{{/if}}
+    <button type="button" data-action="claim" {{#unless canClaim}}disabled{{/unless}}>Claim Refinement</button>
+  </footer>
+</div>

@@ -3706,9 +3706,94 @@ tests['Commerce requests await authenticated GM completion and report rejected p
   });
 };
 
+tests['Support drops create reciprocal links through the GM without changing existing ranks or active choices'] = async () => {
+  const { registerCommerce } = await import('../modules/commerce.ts');
+  const { registerSupportTransactions, resolveSupportTransaction, addMutualSupport } = await import('../modules/supportTransactions.ts');
+  await withCommerceFixture(async f => {
+    const original = { updateDocuments: Actor.updateDocuments, fromUuid: globalThis.fromUuid,
+      getDrag: foundry.applications.ux.TextEditor.implementation.getDragEventData };
+    const partner = Object.create(Actor.prototype);
+    Object.assign(partner, {
+      id: 'partner', uuid: 'Actor.partner', name: 'Partner', type: 'unit', isOwner: false,
+      system: { supports: {}, activeSupport: '' },
+      testUserPermission: (user, level) => user.isGM || level === 'LIMITED'
+    });
+    f.actor.system.supports = {};
+    f.actor.system.activeSupport = '';
+    game.actors.push(partner);
+    game.actors.get = id => game.actors.find(actor => actor.id === id);
+    globalThis.fromUuid = async uuid => game.actors.find(actor => actor.uuid === uuid) ?? null;
+    Actor.updateDocuments = async updates => {
+      for (const update of updates) {
+        const actor = game.actors.get(update._id);
+        for (const [path, value] of Object.entries(update)) {
+          if (path.startsWith('system.supports.')) actor.system.supports[path.slice('system.supports.'.length)] = value;
+        }
+      }
+      return updates.map(update => game.actors.get(update._id));
+    };
+    foundry.applications.ux.TextEditor.implementation.getDragEventData = () => ({ type: 'Actor', uuid: partner.uuid });
+    const handlers = new Map(), oldOn = Hooks.on;
+    Hooks.on = (name, handler) => { handlers.set(name, handler); oldOn(name, handler); };
+    try {
+      registerCommerce();
+      registerSupportTransactions();
+      const sheet = Object.create(HolActorSheet.prototype);
+      Object.defineProperty(sheet, 'document', { value: f.actor });
+      const drop = sheet._onDrop({ currentTarget: { dataset: {}, classList: { contains: name => name === 'support-drop-zone' } } });
+      await Promise.resolve();
+      const message = f.messages.at(-1);
+      assert.equal(message.flags['heroes-of-lite'].supportRequest.partnerUuid, partner.uuid);
+      message.update = async changes => {
+        message.flags['heroes-of-lite'].commerceResult = changes['flags.heroes-of-lite.commerceResult'];
+        handlers.get('updateChatMessage')(message, changes, {}, f.gm.id);
+      };
+      await f.dispatch(message);
+      await drop;
+      assert.equal(f.actor.system.supports.partner, 'C');
+      assert.equal(partner.system.supports.creation, 'C');
+      assert.equal(f.actor.system.activeSupport, '');
+      assert.equal(partner.system.activeSupport, '');
+
+      f.actor.system.supports.partner = 'B';
+      delete partner.system.supports.creation;
+      await resolveSupportTransaction({ id: 'repair', kind: 'support', actorUuid: f.actor.uuid, partnerUuid: partner.uuid }, f.player);
+      assert.equal(partner.system.supports.creation, 'B');
+      partner.system.supports.creation = 'A';
+      await assert.rejects(resolveSupportTransaction({ id: 'conflict', kind: 'support',
+        actorUuid: f.actor.uuid, partnerUuid: partner.uuid }, f.player), /different support ranks/);
+      assert.equal(f.actor.system.supports.partner, 'B');
+      assert.equal(partner.system.supports.creation, 'A');
+
+      delete partner.system.supports.creation;
+      game.combat = { round: 1, combatants: [{ actor: partner }], flags: {} };
+      await assert.rejects(resolveSupportTransaction({ id: 'locked', kind: 'support',
+        actorUuid: f.actor.uuid, partnerUuid: partner.uuid }, f.player), /locked/);
+      assert.equal(partner.system.supports.creation, undefined);
+      game.combat = null;
+      await assert.rejects(resolveSupportTransaction({ id: 'self', kind: 'support',
+        actorUuid: f.actor.uuid, partnerUuid: f.actor.uuid }, f.player), /cannot support itself/);
+      const stranger = { id: 'stranger', isGM: false };
+      await assert.rejects(resolveSupportTransaction({ id: 'forged', kind: 'support',
+        actorUuid: f.actor.uuid, partnerUuid: partner.uuid }, stranger), /you control/);
+      game.user = f.player;
+      game.users.activeGM = null;
+      await assert.rejects(addMutualSupport(f.actor, partner), /active GM/);
+      partner.isOwner = true;
+      await addMutualSupport(f.actor, partner);
+      assert.equal(partner.system.supports.creation, 'B');
+    } finally {
+      Actor.updateDocuments = original.updateDocuments;
+      globalThis.fromUuid = original.fromUuid;
+      foundry.applications.ux.TextEditor.implementation.getDragEventData = original.getDrag;
+    }
+  });
+};
+
 tests['Player catalogs never enumerate GM packs and reward prompts target one active owner at earned levels'] = async () => {
   const { playerCommerceCatalog } = await import('../modules/commerce.ts');
-  const { default: CommerceApp, registerRefineRewardPrompts } = await import('../modules/sheets/commerceApp.ts');
+  const { default: CommerceApp } = await import('../modules/sheets/commerceApp.ts');
+  const { default: RefineRewardApp, registerRefineRewardPrompts } = await import('../modules/sheets/refineRewardApp.ts');
   const { registerSceneControls } = await import('../modules/automation/register.ts');
   await withCommerceFixture(async f => {
     game.packs.get('heroes-of-lite.hol-gm-refines').getDocuments = async () => { throw new Error('GM pack was enumerated'); };
@@ -3716,8 +3801,9 @@ tests['Player catalogs never enumerate GM packs and reward prompts target one ac
     assert(!catalog.some(item => item.system.category === 'gmOnly'));
     const handlers = new Map(), calls = [];
     Hooks.on = (name, handler) => { handlers.set(name, handler); return handlers.size; };
-    const open = CommerceApp.open, previousDocument = globalThis.document;
+    const open = CommerceApp.open, rewardOpen = RefineRewardApp.open, previousDocument = globalThis.document;
     CommerceApp.open = async (...args) => { calls.push(args); };
+    RefineRewardApp.open = async (...args) => { calls.push(args); };
     try {
       registerSceneControls();
       const controls = { tokens: { tools: {} } };
@@ -3754,12 +3840,11 @@ tests['Player catalogs never enumerate GM packs and reward prompts target one ac
       f.actor.system.level = 7;
       handlers.get('updateActor')(f.actor, { system: { level: 7 } });
       assert.equal(calls.length, 1);
-      assert.equal(calls[0][0], 'reward');
-      assert.equal(calls[0][1], f.actor);
+      assert.equal(calls[0][0], f.actor);
       f.actor.flags['heroes-of-lite'] = { refineRewards: [7] };
       handlers.get('updateActor')(f.actor, { 'system.level': 7 });
       assert.equal(calls.length, 1, 'a claimed reward must not pop up again');
-    } finally { CommerceApp.open = open; globalThis.document = previousDocument; }
+    } finally { CommerceApp.open = open; RefineRewardApp.open = rewardOpen; globalThis.document = previousDocument; }
   });
 };
 
@@ -3872,7 +3957,7 @@ tests['Blacksmith purchases wait for completion and honor the refine-another-wea
   });
 };
 
-tests['Blacksmith and reward windows reset draft refinements on weapon changes and expose only viable offers'] = async () => {
+tests['Blacksmith resets draft refinements on weapon changes and exposes only viable offers'] = async () => {
   const { default: CommerceApp } = await import('../modules/sheets/commerceApp.ts');
   await withCommerceFixture(async f => {
     const sword = await f.addWeapon(), bow = await f.addWeapon('weapon.bow.iron');
@@ -3889,13 +3974,104 @@ tests['Blacksmith and reward windows reset draft refinements on weapon changes a
     assert.equal(context.slots[0].options.some(option => option.id === 'refine.brave'), false);
     assert.equal(context.slots[0].options.some(option => option.id === 'refine.furflaying'), true);
     assert.equal(context.slots[0].options.some(option => option.id === 'refine.cheap'), false);
+  });
+};
+
+tests['Separate level-up rewards offer compatible rules Attributes for free regardless of blacksmith stock'] = async () => {
+  const { default: RefineRewardApp } = await import('../modules/sheets/refineRewardApp.ts');
+  const { rewardCatalog } = await import('../modules/commerce.ts');
+  await withCommerceFixture(async f => {
+    game.user = f.gm;
+    const sword = await f.addWeapon();
     f.actor.system.level = 7;
-    const reward = new CommerceApp('reward', f.definitions, f.actor);
-    context = await reward._prepareContext();
+    f.actor.system.money = 0;
+    f.settings.get('commerce').refines = [];
+    const { catalog, eligible } = await rewardCatalog(f.actor);
+    const app = new RefineRewardApp(f.actor, catalog, eligible);
+    let context = await app._prepareContext();
     assert.equal(context.milestones[0].level, 7);
-    assert.equal(context.slots[1].options.some(option => option.id === 'refine.brave'), false);
-    assert.equal(context.weapons.some(option => option.id.startsWith('weapon.')), false);
     assert.equal(context.weapons[0].id, sword.id);
+    assert.equal(context.weapons.some(option => option.id.startsWith('weapon.')), false);
+    const swordBasics = eligible.filter(item => item.type === 'refine' && item.system.category === 'basic'
+      && (!item.system.appliesToWeaponGroups?.length || item.system.appliesToWeaponGroups.includes('sword')))
+      .map(item => item.id).sort();
+    assert.deepEqual(context.options.map(option => option.id).sort(), swordBasics, 'every compatible Basic must be offered');
+    for (const id of ['refine.steel', 'refine.furflaying']) {
+      assert.ok(context.options.some(option => option.id === id), `${id} must not require blacksmith stock`);
+    }
+    assert.equal(context.options.some(option => option.id === 'refine.brave'), false);
+    f.settings.get('commerce').refines = [{ item: f.definitions.find(item => item.id === 'refine.brave'), price: 9999 }];
+    context = await app._prepareContext();
+    assert.ok(context.options.some(option => option.id === 'refine.steel'));
+    app.refineId = 'refine.steel';
+    context = await app._prepareContext();
+    assert.equal(context.price, 0);
+    assert.equal(context.canClaim, true);
+    let closed = false;
+    app.close = async () => { closed = true; };
+    const previousUI = globalThis.ui;
+    globalThis.ui = { notifications: { info() {}, error: message => { throw new Error(message); } } };
+    try { await RefineRewardApp._onClaim.call(app); }
+    finally { globalThis.ui = previousUI; }
+    assert.equal(f.actor.system.money, 0);
+    assert.equal(sword.system.refines[0].id, 'refine.steel');
+    assert.deepEqual(f.actor.flags['heroes-of-lite'].refineRewards, [7]);
+    assert.equal(closed, true);
+  });
+};
+
+tests['Level-up reward choices respect milestone rules and the level 27 weapon exception'] = async () => {
+  const { default: RefineRewardApp } = await import('../modules/sheets/refineRewardApp.ts');
+  const { rewardCatalog } = await import('../modules/commerce.ts');
+  await withCommerceFixture(async f => {
+    const sword = await f.addWeapon();
+    f.actor.system.level = 17;
+    const { catalog, eligible } = await rewardCatalog(f.actor);
+    const app = new RefineRewardApp(f.actor, catalog, eligible);
+    app.milestone = 17;
+    let context = await app._prepareContext();
+    assert.equal(context.options.some(option => option.id === 'refine.brave'), false);
+    sword.system.refines[0] = { id: 'refine.steel', name: 'Steel' };
+    context = await app._prepareContext();
+    assert.ok(context.options.some(option => option.id === 'refine.brave'));
+    f.actor.system.level = 27;
+    app.milestone = 27;
+    sword.system.refines[0] = { id: '', name: '' };
+    context = await app._prepareContext();
+    assert.ok(context.options.some(option => option.id === 'refine.brave'), 'level 27 permits Advanced on a blank owned weapon');
+    app.weaponId = 'weapon.bow.iron';
+    context = await app._prepareContext();
+    assert.ok(context.weapons.some(option => option.id === 'weapon.bow.iron'));
+    assert.equal(context.options.some(option => option.id === 'refine.brave'), false);
+    app.refineId = 'refine.furflaying';
+    f.actor.system.money = 500;
+    context = await app._prepareContext();
+    assert.equal(context.price, 500);
+    assert.equal(context.canClaim, true);
+    await f.addWeapon('weapon.bow.iron');
+    context = await app._prepareContext();
+    assert.equal(context.weapons.some(option => option.id === 'weapon.bow.iron'), false);
+    assert.equal(context.canClaim, false);
+  });
+};
+
+tests['The active GM rejects reward Attributes available only through blacksmith stock'] = async () => {
+  const { resolveCommerce, weaponState } = await import('../modules/commerce.ts');
+  await withCommerceFixture(async f => {
+    game.user = f.gm;
+    const sword = await f.addWeapon();
+    f.actor.system.level = 7;
+    const steel = f.catalog.find(item => item.id === 'refine.steel');
+    const privateRefine = { ...steel, id: 'refine.private', name: 'Private Basic',
+      uuid: 'Compendium.rules.Item.refine.private', flags: { 'heroes-of-lite': { sourceId: 'refine.private' } } };
+    const gmPack = game.packs.get('heroes-of-lite.hol-gm-refines');
+    const getDocuments = gmPack.getDocuments;
+    gmPack.getDocuments = async () => [...await getDocuments(), privateRefine];
+    f.settings.get('commerce').refines.push({ item: privateRefine, price: 0 });
+    await assert.rejects(resolveCommerce({ id: 'private-reward', kind: 'reward', actorUuid: f.actor.uuid,
+      revision: '', weaponId: sword.id, weaponState: weaponState(sword),
+      refines: ['refine.private', ''], milestone: 7, price: 0 }, f.player), /not available as a level-up reward/);
+    assert.equal(sword.system.refines[0].id, '');
   });
 };
 

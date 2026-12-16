@@ -94,13 +94,16 @@ export const WINDOWS = [
         { id: 'cheap', name: 'Cheap', system: { category: 'gmOnly' }, price: -200, enabled: false, description: 'Subtracts 2 Might. Cannot be removed or changed.' }
       ] } },
     { slug: 'weapon-designer', context: { ...forgeContext, title: 'Design Shop Weapon', customize: true,
-      customName: 'Custom Knight Commander Blade', customPrice: 1500, price: 1500, chooseActor: false } },
-    { slug: 'refine-reward', context: { ...forgeContext, title: 'Level-Up Refinement', reward: true, chooseActor: false,
-      price: 0, preview: { might: 6, range: { min: 1, max: 1 } }, milestones: [{ level: 7, selected: true }, { level: 17 }], slots: [forgeContext.slots[0], {
-        index: 1, label: 'Slot 2 - Basic / Advanced', options: [{ id: '', name: 'Empty', selected: true }]
-      }], forgeInstructions: 'Level 7: one free Basic Attribute. Each reward adds one Attribute to an empty slot.' } }
+      customName: 'Custom Knight Commander Blade', customPrice: 1500, price: 1500, chooseActor: false } }
   ].map(window => ({ ...window, title: window.context.title, template: 'commerce.html', dir: 'apps',
     classes: 'commerce-app', width: 820, height: 720 })),
+  { slug: 'refine-reward', title: 'Level-Up Refinement', template: 'refine-reward.html', dir: 'apps',
+    classes: 'refine-reward-app', width: 650, height: 600, context: {
+      actorName: 'Seris Aldwin', gold: 1500, milestones: [{ level: 7, selected: true }, { level: 17 }],
+      weapons: forgeContext.weapons, options: [{ id: 'steel', name: 'Steel (basic)', selected: true }],
+      description: 'Adds +3 to the weapon’s Might.', preview: { might: 9, range: { min: 1, max: 1 } },
+      price: 0, canClaim: true
+    } },
   {
     slug: 'actor-normal',
     title: 'HoL Character Sheet',
