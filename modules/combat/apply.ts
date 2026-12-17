@@ -11,6 +11,7 @@ import { readBossState } from './bosses.ts';
 import { isLivingActor } from '../personalSkills.ts';
 import { buildUnitProfile } from '../rules.ts';
 import { weaponTags } from '../refineIndex.ts';
+import { rollBreakdownHTML } from '../diceDisplay.ts';
 import type { CombatForecast, CombatResult, CombatSide, UnitProfile } from '../../types/hol.ts';
 
 /** Grid distance between two tokens, measured in tiles. */
@@ -152,7 +153,12 @@ async function postCombatCard(
     strikes: result.log.map(entry => ({
       ...entry,
       actorName: entry.side === 'attacker' ? attackerToken.name : defenderToken.name,
-      diceText: entry.dice.join(' / '),
+      breakdown: entry.dice.length ? rollBreakdownHTML({
+        dice: entry.dice, kept: entry.roll, total: entry.total,
+        modifier: entry.modifier ?? entry.total - entry.roll,
+        ...(entry.avoid !== undefined ? { target: `Avoid ${entry.avoid}` } : {}),
+        ...(entry.mode === 'advantage' ? { note: 'Advantage' } : entry.mode === 'disadvantage' ? { note: 'Disadvantage' } : {})
+      }) : '',
       modeLabel: entry.mode === 'advantage' ? 'ADV' : entry.mode === 'disadvantage' ? 'DIS' : ''
     })),
     postCombat: result.postCombat.map(entry => ({

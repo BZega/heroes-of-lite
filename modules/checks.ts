@@ -1,4 +1,5 @@
 import { buildUnitProfile } from './rules.ts';
+import { diceSound, readRollParts, rollBreakdownHTML } from './diceDisplay.ts';
 
 export const NON_COMBAT_STATS = [
   'strength', 'intellect', 'perception', 'charisma', 'fate', 'finesse', 'acrobatics'
@@ -91,9 +92,14 @@ function escapeHTML(value: string): string {
 }
 
 function announceRoll(actor: Actor, roll: Roll, result: CheckResult): Promise<ChatMessage> {
-  const flavor = `<strong>${escapeHTML(actor.name)}</strong> rolls ${escapeHTML(result.stat)}`
-    + ` against DC ${result.dc}: <strong>${result.total}</strong> — ${escapeHTML(result.degree)}.`;
-  return roll.toMessage({ speaker: ChatMessage.getSpeaker({ actor }), flavor });
+  const parts = readRollParts(roll);
+  const content = `<div class="heroes-of-lite hol-chat-roll"><p><strong>${escapeHTML(actor.name)}</strong> rolls ${escapeHTML(result.stat)}</p>`
+    + `<p>${rollBreakdownHTML({ ...parts, kept: parts.kept ?? result.natural, total: result.total, target: `DC ${result.dc}`,
+      ...(parts.dice.length > 1 ? { note: result.formula.includes('kl') ? 'keep lowest' : 'keep highest' } : {}) })}</p>`
+    + `<p class="hol-roll-outcome">${escapeHTML(result.degree)}</p></div>`;
+  // Attaching the Roll lets Dice So Nice animate it; the custom content replaces Foundry's default card.
+  return ChatMessage.create({ speaker: ChatMessage.getSpeaker({ actor }), content,
+    flavor: `${result.stat} check against DC ${result.dc}`, rolls: [roll], sound: diceSound() });
 }
 
 export async function rollNonCombatCheck(

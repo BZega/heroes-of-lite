@@ -574,6 +574,8 @@ export function* combatSteps(
       dice,
       roll: value,
       total,
+      modifier: profile.hit,
+      avoid: profile.avoid,
       mode: profile.mode,
       hit: hitLanded && !backfires,
       statusHit: !backfire && accuracy.statusHit,

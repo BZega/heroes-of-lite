@@ -12,6 +12,7 @@ import { availableCombatStrategies, validateCombatStrategies } from '../modules/
 import { availableCombatTechniques, validateTechniqueSelections } from '../modules/combat/techniques.ts';
 import { reactToStrike } from '../modules/combat/reflexes.ts';
 import { applyBoardBenefits } from '../modules/combat/boardSkills.ts';
+import { rollBreakdownHTML } from '../modules/diceDisplay.ts';
 
 const refineSeeds = JSON.parse(await readFile(new URL('../data/seed/refines.json', import.meta.url), 'utf8'));
 const refineTags = id => refineSeeds.find(refine => refine.id === `refine.${id}`).tags;
@@ -601,6 +602,19 @@ const tests = {
     attacker.derived.charge = 3;
     assert.deepEqual(validateCombatStrategies(attacker, ['gamble', 'deep-bite']),
       { strategies: ['gamble', 'deep-bite'], cost: 3 });
+  },
+
+  'Strike logs record the hit modifier and Avoid so chat can show die + modifier = total': () => {
+    const forecast = buildForecast({ attacker: profile({ hit: 2 }), defender: profile({ avoid: 5, group: null, hp: 100 }) });
+    const entry = resolveCombat(forecast, { attacker: { hp: 30, maxHp: 30 }, defender: { hp: 100, maxHp: 100 } }, () => 7).log[0];
+    assert.deepEqual([entry.roll, entry.modifier, entry.total, entry.avoid],
+      [7, forecast.attacker.hit, 7 + forecast.attacker.hit, forecast.attacker.avoid]);
+    const html = rollBreakdownHTML({ dice: entry.dice, kept: entry.roll, modifier: entry.modifier, total: entry.total, target: `Avoid ${entry.avoid}` });
+    assert.match(html, new RegExp(`>7</span></span> <span class="hol-roll-mod">\\+ ${entry.modifier}</span> <span class="hol-roll-total">= <strong>${entry.total}</strong></span> <span class="hol-roll-target">vs Avoid ${entry.avoid}`));
+    const advantage = rollBreakdownHTML({ dice: [4, 18], kept: 18, modifier: -1, total: 17, note: 'Advantage' });
+    assert.match(advantage, /is-dropped" title="d20: 4 \(dropped\)">4<\/span><span class="hol-die d20" title="d20: 18">18/);
+    assert.match(advantage, /&minus; 1/);
+    assert.doesNotMatch(rollBreakdownHTML({ dice: [3, 5], total: 8, faces: 6 }), /is-dropped/, 'summed dice are never shown as dropped');
   },
 
   'Gamble only hits on critical rolls and updates the forecast': () => {

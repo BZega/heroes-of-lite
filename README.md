@@ -223,6 +223,14 @@ adjacent Fog Zones; Zone definitions and visibility decisions remain manual.
 **Checks**, or the non-combat stat dice controls, handle dice pools, DCs and
 degrees of success. Combat-stat checks are also available.
 
+Every roll in chat — checks, combat strikes, staff effects and Divine Dice —
+shows each die as a face, then `+ modifier = total` and what it had to beat
+(e.g. `vs Avoid 8` or `vs DC 12`). Dropped dice (advantage, disadvantage, keep
+highest/lowest) are dimmed, natural 20s are green and natural 1s red; hover a
+roll for a plain-text summary. Rolls are real Foundry rolls attached to their
+chat messages, so install the **Dice So Nice!** module to see them animate in
+3D; Foundry has no 3D dice on its own.
+
 Bosses, siege and Berserk
 
 The GM's **Configure Barriers / HP Markers** control configures unlinked boss

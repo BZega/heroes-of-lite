@@ -16,6 +16,7 @@ import { availableCombatTechniques, combatArtCost, combatArtsDisabled } from './
 import { assertPerformConfigured } from '../perform.ts';
 import { adjacentPoints, landingError } from './placement.ts';
 import { applySkillMovement } from './skillMovement.ts';
+import { rollBreakdownHTML } from '../diceDisplay.ts';
 import { applyBoardBenefits, boardSkillBenefits } from './boardSkills.ts';
 import { canRecoverHP } from './bosses.ts';
 import { isLivingProfile } from '../personalSkills.ts';
@@ -189,6 +190,7 @@ export async function applyStaffEffect(plan: StaffPlan): Promise<void> {
   const targetActor = target.actor!;
   let result: string;
   let roll: Roll | null = null;
+  let rollHTML = '';
   let trigger = false;
   if (effect.key === 'heal') {
     const bonus = Array.from(profile.equipped!.tags).reduce((sum, tag) => {
@@ -241,8 +243,10 @@ export async function applyStaffEffect(plan: StaffPlan): Promise<void> {
       source: actor, phaseOwner: unitPhase(game.combat, token.document) ?? token.document.disposition,
       profile: targetProfile
     });
-    result = `rolls ${dice.join('/')} + ${profile.derived.hit} vs ${targetProfile.derived.avoid}: ${
-      !hit ? 'miss' : applied ? 'hit' : 'hit; status already present or resisted'}`;
+    rollHTML = `<p>${rollBreakdownHTML({ dice, kept: value, modifier: profile.derived.hit, total: value + profile.derived.hit,
+      target: `Avoid ${targetProfile.derived.avoid}`,
+      ...(monstrous ? { note: 'Monstrous: lower die' } : mode === 'advantage' ? { note: 'Advantage' } : mode === 'disadvantage' ? { note: 'Disadvantage' } : {}) })}</p>`;
+    result = !hit ? 'miss' : applied ? 'hit' : 'hit; status already present or resisted';
   }
   if (strategy === 'multitask') {
     const hp = Math.min(targetProfile.totals.hp, targetProfile.currentHP + 5);
@@ -294,7 +298,7 @@ export async function applyStaffEffect(plan: StaffPlan): Promise<void> {
     technique ? `: ${escapeText(affected.join('; ') || 'no additional allies affected')}` : ''}.</p>` : '';
   await ChatMessage.create({
     speaker: ChatMessage.getSpeaker({ token: token.document }),
-    content: `<p><strong>${escapeText(token.name)}</strong> uses ${escapeText(effect.name)} on <strong>${escapeText(target.name)}</strong>: ${escapeText(result)}.</p>${extra}`,
+    content: `<p><strong>${escapeText(token.name)}</strong> uses ${escapeText(effect.name)} on <strong>${escapeText(target.name)}</strong>: ${escapeText(result)}.</p>${rollHTML}${extra}`,
     rolls: roll ? [roll] : [],
     sound: roll ? CONFIG.sounds.dice : undefined,
     ...(token.document.hidden || target.document.hidden || hiddenAffected ? { whisper: [game.users.activeGM!.id] } : {}),

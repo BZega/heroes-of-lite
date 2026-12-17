@@ -9,6 +9,7 @@ import { weaponProficiencies } from './skills.ts';
 import { withTurnLock } from './combat/turnLock.ts';
 import { alliedTypes } from './combat/skillLifecycle.ts';
 import { isCarried } from './combat/rescueState.ts';
+import { diceSound, readRollParts, rollBreakdownHTML } from './diceDisplay.ts';
 
 export interface KnockoutState {
   encounter: string;
@@ -268,9 +269,18 @@ export async function divineRoll(formula: string): Promise<void> {
     const roll = await new Roll(formula).evaluate();
     const dice = roll.dice.flatMap(term => (term.results ?? []).filter(result => result.active !== false).map(result => result.result));
     const changed = await reviewDivineDice(dice, dice.map((_, index) => `Die ${index + 1}`), formula);
-    await roll.toMessage({ flavor: changed
-      ? `Divine Dice: adjusted total ${roll.total + changed.reduce((sum, value, index) => sum + value - dice[index]!, 0)} (original roll below).`
-      : 'Divine Dice: original roll kept.' });
+    const parts = readRollParts(roll);
+    const original = rollBreakdownHTML({ ...parts, total: Number(roll.total) });
+    const adjusted = changed ? rollBreakdownHTML({ ...parts, dice: changed, kept: undefined,
+      total: roll.total + changed.reduce((sum, value, index) => sum + value - dice[index]!, 0) }) : '';
+    await ChatMessage.create({
+      speaker: ChatMessage.getSpeaker(),
+      flavor: `Divine Dice roll: ${formula}`,
+      content: `<div class="heroes-of-lite hol-chat-roll"><p><strong>Divine Dice</strong> &middot; ${escapeHTML(formula)}</p>`
+        + (changed ? `<p>Adjusted: ${adjusted}</p><p class="hol-roll-original">Original: ${original}</p>`
+          : `<p>${original}</p><p class="hol-roll-original">Original roll kept.</p>`) + '</div>',
+      rolls: [roll], sound: diceSound()
+    });
   });
 }
 

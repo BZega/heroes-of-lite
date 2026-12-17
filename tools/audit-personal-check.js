@@ -143,7 +143,7 @@ globalThis.Roll = class {
   async toMessage() {}
 };
 globalThis.document = { createElement: () => ({ textContent: '', get innerHTML() { return this.textContent; } }) };
-globalThis.ChatMessage = { getSpeaker: () => ({}) };
+globalThis.ChatMessage = { getSpeaker: () => ({}), create: async data => data };
 const { default: UnitActor } = await import('../modules/documents/holActor.ts');
 const unit = new UnitActor();
 unit.clone = function (changes) {

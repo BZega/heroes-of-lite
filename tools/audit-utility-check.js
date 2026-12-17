@@ -54,7 +54,11 @@ class TestRoll {
 globalThis.Roll = TestRoll;
 globalThis.ChatMessage = {
   getSpeaker: () => ({ alias: 'Unit' }),
-  async create(data) { notices.push(data); return data; }
+  async create(data) {
+    notices.push(data);
+    if (data.rolls?.length) loggedRolls.push({ formula: data.rolls[0].formula, options: { flavor: `${data.flavor ?? ''} ${data.content ?? ''}` }, data });
+    return data;
+  }
 };
 
 assert.equal(checkDegree(10, 10, 10), 'success, but at a minor cost');
@@ -96,6 +100,10 @@ assert.deepEqual(advantage.dice, [2, 19, 8]);
 assert.equal(advantage.total, 19);
 assert.equal(advantage.degree, 'complete success');
 assert.match(loggedRolls.at(-1).options.flavor, /strength/);
+const advantageCard = loggedRolls.at(-1).data.content;
+assert.equal((advantageCard.match(/class="hol-die d20/g) ?? []).length, 3, 'every rolled die is shown');
+assert.equal((advantageCard.match(/is-dropped/g) ?? []).length, 2, 'only the kept die is highlighted');
+assert.match(advantageCard, /= <strong>19<\/strong>[\s\S]*vs DC 12/);
 
 const disadvActor = checkActor(0);
 dice.push([18, 1]);
@@ -113,6 +121,8 @@ dice.push([5]);
 const combatCheck = await rollCombatStatCheck(combatActor, 'hit', 9);
 assert.equal(loggedRolls.at(-1).formula, '1d20 + 3');
 assert.equal(combatCheck.total, 8);
+assert.match(loggedRolls.at(-1).data.content, />5<\/span><\/span> <span class="hol-roll-mod">\+ 3<\/span> <span class="hol-roll-total">= <strong>8<\/strong>/,
+  'checks show the die face, then + modifier = total');
 assert.equal(combatCheck.degree, 'failure or success at a great cost');
 await assert.rejects(() => rollCombatStatCheck(combatActor, 'crit', 9));
 

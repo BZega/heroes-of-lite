@@ -377,6 +377,9 @@ export interface CombatLogEntry {
   dice: number[];
   roll: number;
   total: number;
+  /** Hit modifier added to the kept die, and the Avoid it had to beat. */
+  modifier?: number;
+  avoid?: number;
   mode: AccuracyMode;
   hit: boolean;
   crit: boolean;

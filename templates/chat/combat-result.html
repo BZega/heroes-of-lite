@@ -30,9 +30,7 @@
             <span class="strike-result">{{#if this.markerSpent}}HP marker spent; HP refilled and statuses cleared. Combat ends.{{else}}Combat ends; opponent's weapon unequipped.{{/if}}</span>
             {{else}}
             <span class="strike-roll">
-                {{#if this.automatic}}Automatic hit &amp; critical{{else}}
-                {{this.diceText}}{{#if this.modeLabel}} <em>{{this.modeLabel}}</em>{{/if}} &rarr; {{this.total}}
-                {{/if}}
+                {{#if this.automatic}}Automatic hit &amp; critical{{else}}{{{this.breakdown}}}{{/if}}
             </span>
             <span class="strike-result">
                 {{#if this.hit}}{{#if this.crit}}CRIT {{/if}}{{this.damage}} dmg{{else}}Miss{{/if}}
