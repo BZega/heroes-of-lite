@@ -199,6 +199,21 @@ export default class HolActorSheet extends foundry.applications.api.HandlebarsAp
         context['overspentCombatPoints'] = profile.overspentCombatPoints;
         context['statCaps']                = profile.caps;
         context['terrainOptions']          = terrainChoices();
+        const ground = profile.terrain;
+        const effects = [
+            ground.avoid ? `${ground.avoid > 0 ? '+' : ''}${ground.avoid} Avoid` : '',
+            ground.def ? `${ground.def > 0 ? '+' : ''}${ground.def} Def` : '',
+            ground.hpStart ? `${ground.hpStart > 0 ? '+' : ''}${ground.hpStart} HP each phase` : '',
+            ground.cureStatus ? 'Cures statuses' : '',
+            ground.inflicts ? `Inflicts ${STATUS_DEFS[ground.inflicts as StatusKey]?.label ?? ground.inflicts}` : ''
+        ].filter(Boolean);
+        context['terrain'] = {
+            label: ground.label,
+            effects: effects.join(' · ') || 'No bonuses',
+            note: profile.skills.has('shadow-gambit') ? 'Shadow Gambit ignores terrain'
+                : profile.ignoresTerrain ? 'Fliers ignore Avoid/Def; HP effects still apply'
+                : profile.skills.has('coral-cover') ? 'Doubled by Coral Cover' : ''
+        };
 
         const statKeys = Object.keys(STAT_FLOOR) as StatKey[];
         const overCapStats = statKeys.filter(key =>

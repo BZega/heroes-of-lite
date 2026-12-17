@@ -94,6 +94,7 @@ export const actorContext = {
   canLevelDown: true,
   canTakeDamage: true,
   canHeal: true,
+  terrain: { label: 'Forest / Pillar', effects: '+2 Avoid · +1 Def', note: '' },
   weaponSlots: [
     { item: weaponItem('w1', 'Silver Lance'), equipped: true },
     { item: weaponItem('w2', 'Killer Lance'), equipped: false },

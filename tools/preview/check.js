@@ -312,6 +312,10 @@ async function run() {
         if (await page.locator('[data-action="terrain"], select[name="system.terrain"], .battle-terrain-section').count()) {
           failures.push(`${win.slug}: automatic terrain still has a manual control or panel`);
         }
+        const readout = page.locator('.hol-terrain-readout:visible');
+        if (!(await readout.count()) || !/Forest[\s\S]*\+2 Avoid/.test(await readout.first().innerText())) {
+          failures.push(`${win.slug}: the current terrain and its bonuses are not shown`);
+        }
         const itemUse = page.locator('[data-action="useItem"][data-item-id="i1"]:visible');
         if (!(await itemUse.count()) || !(await itemUse.first().isEnabled())
           || await itemUse.first().evaluate(button => !button.closest('.sheet-unit-actions'))) {

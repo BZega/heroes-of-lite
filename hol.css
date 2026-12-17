@@ -4023,3 +4023,50 @@
   margin: 0.2rem 0 0.4rem;
   font-size: 0.75rem;
 }
+
+/* Read-only terrain readout: detected automatically, shows active effects. */
+.heroes-of-lite.hol-sheet .hol-terrain-readout {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.1rem;
+  margin-top: 0.4rem;
+  padding: 0.4rem 0.5rem;
+  border: 1px solid var(--hol-border);
+  border-radius: var(--hol-radius-sm);
+  background: var(--hol-surface);
+  text-align: center;
+  line-height: 1.2;
+}
+
+.heroes-of-lite.hol-sheet .hol-terrain-readout label {
+  color: var(--hol-ink-soft);
+  font-size: 0.68rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.heroes-of-lite.hol-sheet .hol-terrain-readout strong {
+  color: var(--hol-brown);
+  font-size: 0.95rem;
+}
+
+.heroes-of-lite.hol-sheet .hol-terrain-readout small {
+  color: var(--hol-success);
+  font-size: 0.75rem;
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+
+.heroes-of-lite.hol-sheet .hol-terrain-readout .hol-terrain-note {
+  color: var(--hol-muted);
+  font-weight: 400;
+}
+
+.heroes-of-lite.hol-sheet .hol-terrain-readout.is-battle {
+  width: 100%;
+  box-sizing: border-box;
+  margin-top: 0.25rem;
+  padding: 0.25rem 0.4rem;
+}

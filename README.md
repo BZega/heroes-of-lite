@@ -310,7 +310,10 @@ multiple tokens on the scene; no-token sheets show instructions instead.
 The vitals column shows Move, Con, Aid and Charge. Charge is gained and spent
 automatically; only the GM sees -/+ controls to correct it. Units carrying a
 transformation weapon also get a centered Gauge row with Transform/Untransform.
-Terrain is detected automatically, so the sheet has no Terrain field.
+Terrain is detected automatically from the token's position. The vitals column
+(and Battle Mode) shows a read-only Terrain box with the current terrain and the
+bonuses it is applying, such as "+2 Avoid · +1 Def", noting when Fliers, Shadow
+Gambit or Coral Cover change them.
 
 Optional rulesets
 

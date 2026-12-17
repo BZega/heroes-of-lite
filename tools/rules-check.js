@@ -2354,6 +2354,20 @@ const tests = {
     assert.equal(ctx.unallocatedPoints, 3);
   },
 
+  'The sheet shows the detected terrain and the bonuses it applies': async () => {
+    const plain = await sheetFor({ terrain: 'plain' })._prepareContext({});
+    const forest = await sheetFor({ terrain: 'forest' })._prepareContext({});
+    assert.deepEqual([forest.terrain.label, forest.terrain.effects], ['Forest / Pillar', '+2 Avoid · +1 Def']);
+    assert.equal(forest.derived.avoid - plain.derived.avoid, 2, 'the terrain Avoid bonus is applied');
+    assert.equal(forest.combatStatTotals.def - plain.combatStatTotals.def, 1, 'the terrain Def bonus is applied');
+    assert.equal(plain.terrain.effects, 'No bonuses');
+    const fort = await sheetFor({ terrain: 'fort' })._prepareContext({});
+    assert.match(fort.terrain.effects, /\+3 HP each phase/);
+    const flier = await sheetFor({ terrain: 'forest', movementType: 'flier' })._prepareContext({});
+    assert.equal(flier.terrain.effects, 'No bonuses');
+    assert.match(flier.terrain.note, /Fliers ignore/);
+  },
+
   'Stat steppers disable at floors, caps and an empty budget instead of allowing rejected updates': async () => {
     const row = (ctx, key) => ctx.combatStatRows.find(entry => entry.key === key);
     const card = (ctx, key) => ctx.nonCombatRows.find(entry => entry.key === key);

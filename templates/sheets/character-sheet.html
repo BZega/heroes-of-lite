@@ -87,6 +87,13 @@
                         {{/if}}
                     </div>
 
+                    <div class="hol-terrain-readout" title="Detected automatically from the token's position">
+                        <label>Terrain</label>
+                        <strong>{{terrain.label}}</strong>
+                        <small>{{terrain.effects}}</small>
+                        {{#if terrain.note}}<small class="hol-terrain-note">{{terrain.note}}</small>{{/if}}
+                    </div>
+
                     <div class="hol-panel combat-preview">
                         <h3>Combat Preview</h3>
                         <div class="preview-header">
@@ -449,6 +456,11 @@
                         <div class="battle-mini-stat"><label>Aid</label><span>{{derived.aid}}</span></div>
                         <div class="battle-mini-stat"><label>Charge</label><span>{{derived.charge}}</span></div>
                         {{#if showGauge}}<div class="battle-mini-stat battle-gauge"><label>Gauge</label><span>{{#if isTransformed}}{{derived.gauge}}{{else}}&mdash;{{/if}}</span></div>{{/if}}
+                    </div>
+                    <div class="hol-terrain-readout is-battle" title="Detected automatically from the token's position">
+                        <label>Terrain</label>
+                        <strong>{{terrain.label}}</strong>
+                        <small>{{terrain.effects}}</small>
                     </div>
                 </div>
                 <div class="battle-stats-col">
