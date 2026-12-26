@@ -64,11 +64,26 @@ export async function applySkillMovement(source: TokenDocument, plan: SkillMovem
   if (!scene) throw new Error('The unit must be on a scene.');
   const updates = plan.placements.map(({ token, path }) => {
     const point = path.at(-1)!;
-    approved.set(token, point);
+    const object = canvas?.tokens?.placeables.find(entry => entry.document.uuid === token.uuid);
+    const state = object ? movementState(object) : null;
+    const previous = state?.budget;
+    const next = token.id === source.id && budget ? budget : previous;
+    let movement: Record<string, unknown> | undefined;
+    if (previous && next && (previous.origin || budget)) {
+      const start = { x: token.x, y: token.y, elevation: token.elevation };
+      const history = previous.path ?? (!previous.origin && !previous.used && !previous.canterUsed ? [start] : undefined);
+      const last = history?.at(-1);
+      const recorded = last && last.x === start.x && last.y === start.y
+        ? [...history!, ...path.slice(1).map(step => ({ ...step, elevation: token.elevation }))] : undefined;
+      if (recorded && recorded.length > 20000) throw new Error('Movement history is too long to record.');
+      movement = { ...next, displaced: true, ...(recorded ? { path: recorded } : {}) };
+      if (!recorded) delete movement.path;
+    }
     return { _id: token.id, x: point.x, y: point.y,
-      ...(token.id === source.id && budget ? { [`flags.${SYSTEM_ID}.movement`]: budget } : {}) };
+      ...(movement || token.id === source.id && budget ? { [`flags.${SYSTEM_ID}.movement`]: movement ?? budget } : {}) };
   });
   try {
+    for (const { token, path } of plan.placements) approved.set(token, path.at(-1)!);
     const changed = await scene.updateEmbeddedDocuments('Token', updates, { movement: false });
     if (changed.length !== updates.length) throw new Error('Skill movement was interrupted. The GM must check positions and spent actions before retrying.');
   } finally { for (const { token } of plan.placements) approved.delete(token); }

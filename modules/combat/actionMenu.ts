@@ -41,6 +41,12 @@ interface MenuPosition {
   top: number;
 }
 
+function reportRefreshError(error: unknown): void {
+  console.error('HoL | Could not refresh unit actions:', error);
+  ui.notifications.error(error instanceof Error
+    ? `Could not refresh unit actions: ${error.message}` : 'Could not refresh unit actions. See the console.');
+}
+
 export default class HolActionMenu extends foundry.applications.api.HandlebarsApplicationMixin(
   foundry.applications.api.ApplicationV2
 ) {
@@ -59,10 +65,8 @@ export default class HolActionMenu extends foundry.applications.api.HandlebarsAp
   embeddedRefresh?: () => Promise<unknown>;
 
   refresh(): void {
-    void (this.embeddedRefresh ? this.embeddedRefresh() : this.render()).catch(error => {
-      console.error('HoL | Could not refresh unit actions:', error);
-      ui.notifications.error('Could not refresh unit actions. See the console.');
-    });
+    if (this.embeddedRefresh) void this.embeddedRefresh().catch(reportRefreshError);
+    else this._scheduleRefresh();
   }
 
   async dispatch(action: string, event: Event, element: HTMLElement): Promise<void> {
@@ -199,7 +203,8 @@ export default class HolActionMenu extends foundry.applications.api.HandlebarsAp
     const app = new this(token, { position: this._initialPosition() });
     this._active = app;
     try {
-      await app.render({ force: true });
+      app._refreshQueue = app.render({ force: true }).then(() => {});
+      await app._refreshQueue;
     } catch (error) {
       if (this._active === app) this._active = null;
       throw error;
@@ -212,10 +217,7 @@ export default class HolActionMenu extends foundry.applications.api.HandlebarsAp
       this._refreshTimer = null;
       this._refreshQueue = this._refreshQueue.then(async () => {
         if (!this._closed) await this.render({ force: true });
-      }).catch(error => {
-        console.error('HoL | Could not refresh unit actions:', error);
-        ui.notifications?.error('Could not refresh unit actions. See the console.');
-      });
+      }).catch(reportRefreshError);
     }, 0);
   }
 

@@ -927,6 +927,58 @@ const tests = {
     }
   },
 
+  'Target refresh waits for the initial action panel render and reports underlying errors': async () => {
+    const { default: HolActionMenu } = await import('../modules/combat/actionMenu.ts');
+    const previous = { hooks: globalThis.Hooks, ui: globalThis.ui, active: HolActionMenu._active,
+      initialPosition: HolActionMenu._initialPosition, render: HolActionMenu.prototype.render,
+      track: HolActionMenu.prototype._trackPosition, error: console.error };
+    const hooks = {}, notices = [], logs = [];
+    globalThis.Hooks = { on: (name, callback) => { hooks[name] = callback; return 1; }, off() {} };
+    globalThis.ui = { notifications: { error: message => notices.push(message) } };
+    console.error = (...args) => logs.push(args);
+    HolActionMenu._active = null;
+    HolActionMenu._initialPosition = () => ({ left: 0, top: 0 });
+    HolActionMenu.prototype._trackPosition = () => {};
+    let release, rendering = false, renders = 0, fail = false;
+    const gate = new Promise(resolve => { release = resolve; });
+    HolActionMenu.prototype.render = async function() {
+      assert.equal(rendering, false, 'action panel renders must not overlap');
+      rendering = true;
+      try {
+        renders++;
+        if (renders === 1) { this._onRender({}, {}); await gate; }
+        if (fail) throw new Error('test target forecast failure');
+        return this;
+      } finally { rendering = false; }
+    };
+    const token = { actor: { type: 'unit', isOwner: true }, document: {} };
+    try {
+      const opening = HolActionMenu.select(token);
+      hooks.targetToken();
+      await new Promise(resolve => setTimeout(resolve, 10));
+      assert.equal(renders, 1, 'targeting during initial rendering is queued');
+      release();
+      await opening;
+      await new Promise(resolve => setTimeout(resolve, 10));
+      assert.equal(renders, 2);
+      assert.deepEqual(notices, []);
+      fail = true;
+      hooks.targetToken();
+      await new Promise(resolve => setTimeout(resolve, 10));
+      assert.match(notices[0], /test target forecast failure/);
+      assert.match(logs[0][1].message, /test target forecast failure/);
+      HolActionMenu._active._onClose({});
+    } finally {
+      HolActionMenu._active = previous.active;
+      HolActionMenu._initialPosition = previous.initialPosition;
+      HolActionMenu.prototype.render = previous.render;
+      HolActionMenu.prototype._trackPosition = previous.track;
+      globalThis.Hooks = previous.hooks;
+      globalThis.ui = previous.ui;
+      console.error = previous.error;
+    }
+  },
+
   'Action panel remembers each user drag and keeps reopened positions on screen': async () => {
     const { default: HolActionMenu } = await import('../modules/combat/actionMenu.ts');
     const previous = { user: game.user, settings: game.settings, ui: globalThis.ui,
@@ -4323,6 +4375,55 @@ tests['Shop categories filter Siege by selected emplacement and All includes onl
     app.render = async () => app;
     CommerceApp._onCategory.call(app, {}, { dataset: { category: 'all' } });
     assert.equal(app.tab, 'all');
+  });
+};
+
+tests['GM shop designer edits in place, creates separate variants and keeps deleted defaults deleted'] = async () => {
+  const { default: CommerceApp } = await import('../modules/sheets/commerceApp.ts');
+  await withCommerceFixture(async f => {
+    game.user = f.gm;
+    const stock = f.settings.get('commerce');
+    const original = stock.offers.find(offer => offer.id === 'weapon.sword.iron');
+    assert(original);
+    original.enabled = true;
+    const app = new CommerceApp('customize', f.definitions);
+    app.customOffer = structuredClone(original);
+    app.customBase = structuredClone(original.item);
+    app.customName = 'Updated sword';
+    app.customPrice = 650;
+    app.draft = ['refine.steel', ''];
+    app.close = async () => {};
+    const count = stock.offers.length;
+    await CommerceApp._onSaveEdit.call(app);
+    let settings = f.settings.get('commerce');
+    assert.equal(settings.offers.length, count);
+    let updated = settings.offers.find(offer => offer.id === original.id);
+    assert.equal(updated.item.name, 'Updated sword');
+    assert.equal(updated.item.system.refines[0].id, 'refine.steel');
+    assert.equal(updated.price, 650);
+    assert.equal(updated.enabled, true);
+
+    app.customOffer = structuredClone(updated);
+    app.customBase = structuredClone(updated.item);
+    app.customName = 'Another sword';
+    app.draft = ['refine.furflaying', ''];
+    await CommerceApp._onForge.call(app);
+    settings = f.settings.get('commerce');
+    assert.equal(settings.offers.length, count + 1);
+    assert.equal(settings.offers.find(offer => offer.id === original.id).item.name, 'Updated sword');
+    assert(settings.offers.some(offer => offer.item.name === 'Another sword' && !offer.enabled));
+
+    const previousDialog = foundry.applications.api.DialogV2;
+    foundry.applications.api.DialogV2 = { confirm: async () => true };
+    try {
+      const manager = new CommerceApp('stock', f.definitions);
+      await CommerceApp._onDeleteOffer.call(manager, {}, { dataset: { offer: original.id } });
+      settings = f.settings.get('commerce');
+      assert(!settings.offers.some(offer => offer.id === original.id));
+      assert(settings.deletedOfferIds.includes(original.id));
+      await CommerceApp.open('shop');
+      assert(!f.settings.get('commerce').offers.some(offer => offer.id === original.id));
+    } finally { foundry.applications.api.DialogV2 = previousDialog; }
   });
 };
 

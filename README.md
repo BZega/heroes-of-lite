@@ -140,9 +140,10 @@ Shop and blacksmith stock have separate GM managers. Shop stock is shared and
 unlimited. Use the weapon-type, Items and All categories to browse it. Siege
 listings are visible only in the GM shop manager while one Siege Emplacement
 token is selected; they do not appear in player shops, including All.
-**Edit / Create Variant** opens a two-slot designer with compatible Basic,
-Advanced and GM-only Attributes, a custom name and sale price. Saving adds an
-unchecked listing without overwriting the original. Unknown prices, such as Siege
+**Edit** opens a two-slot designer with compatible Basic,
+Advanced and GM-only Attributes, a custom name and sale price. **Edit Listing**
+updates the existing offer; **Create Variant** adds a separate unchecked listing.
+**Delete** removes a weapon listing from the shop. Unknown prices, such as Siege
 weapons, must be set by the GM before sale. Printed example prices are preserved;
 Might and range are derived from the base weapon and Attribute definitions where
 example tables disagree with those definitions.
@@ -285,11 +286,11 @@ Square-grid scenes are required.
 
 Under **Movement** in the unit controls (also embedded on both sheet modes),
 the GM's **Force Reset Movement** becomes available when the active unit has
-used movement but has not spent an action. It returns the unit directly to its
-recorded starting location and elevation, ignoring walls, units and terrain, and
-resets movement used to zero. It does not undo HP, items or revealed information.
-Old movement records without a starting position cannot be reset; the next fresh
-turn records one. Reset requires configured encounter phases with unit activation;
+used movement but has not spent an action. It clears movement used, retraces the
+recorded route to the starting location and elevation ignoring walls, units and
+terrain, then clears movement used again. It does not undo HP, items or revealed
+information. Old movement records without a complete route cannot be reset; the
+next fresh turn records one. Reset requires configured encounter phases with unit activation;
 legacy initiative does not track actions sufficiently to verify eligibility.
 
 **GM Movement Override: ON/OFF** is an explicit, per-client toggle, off by default.

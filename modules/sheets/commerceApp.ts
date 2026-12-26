@@ -25,6 +25,7 @@ export default class CommerceApp extends foundry.applications.api.HandlebarsAppl
   customBase?: CommerceItem;
   customName = '';
   customPrice?: number;
+  private customOffer?: ShopOffer;
   private busy = false;
   private hooks: { name: string; id: number }[] = [];
   private parentApp?: CommerceApp;
@@ -35,7 +36,8 @@ export default class CommerceApp extends foundry.applications.api.HandlebarsAppl
     classes: ['heroes-of-lite', 'hol-sheet', 'commerce-app'],
     window: { title: 'Shops and Services', icon: 'fas fa-store', resizable: true },
     position: { width: 820, height: 720 },
-    actions: { category: this._onCategory, buy: this._onBuy, edit: this._onEdit, forge: this._onForge,
+    actions: { category: this._onCategory, buy: this._onBuy, edit: this._onEdit, deleteOffer: this._onDeleteOffer,
+      saveEdit: this._onSaveEdit, forge: this._onForge,
       visit: this._onVisit, cancel: this._onCancel, toggleAccess: this._onToggleAccess }
   };
   static override PARTS = { body: { template: appTemplate('commerce.html') } };
@@ -62,9 +64,11 @@ export default class CommerceApp extends foundry.applications.api.HandlebarsAppl
     const catalog = manager ? await commerceCatalog() : await playerCommerceCatalog(actor);
     if (manager && service === 'shop') {
       const defaults = defaultShopOffers(catalog);
-      if (defaults.some(offer => !commerceSettings().offers.some(old => old.id === offer.id))) {
+      if (defaults.some(offer => !commerceSettings().offers.some(old => old.id === offer.id)
+        && !commerceSettings().deletedOfferIds?.includes(offer.id))) {
         await saveCommerce(settings => {
-          for (const offer of defaults) if (!settings.offers.some(old => old.id === offer.id)) settings.offers.push(offer);
+          for (const offer of defaults) if (!settings.offers.some(old => old.id === offer.id)
+            && !settings.deletedOfferIds?.includes(offer.id)) settings.offers.push(offer);
         });
       }
     }
@@ -180,7 +184,7 @@ export default class CommerceApp extends foundry.applications.api.HandlebarsAppl
       canForge: !reason && !this.busy, busy: this.busy,
       customName: this.customName || weapon?.name || '', customPrice: price,
       forgeInstructions: this.mode === 'customize'
-          ? 'Create a new weapon listing with up to two compatible Attributes, including GM-only options. Innate Attributes use no slots. Review the sale price before saving; no Gold is charged here.'
+          ? 'Edit this listing or create a new variant with up to two compatible Attributes, including GM-only options. Innate Attributes use no slots. No Gold is charged here.'
           : '200g service fee per purchase + the costs of new/replaced Attributes. No refund for removed Attributes. Innate Attributes use no slots. Permanent Attributes cannot be replaced.'
     };
   }
@@ -310,12 +314,58 @@ export default class CommerceApp extends foundry.applications.api.HandlebarsAppl
   }
   static async _onEdit(this: CommerceApp, _event: Event, element: HTMLElement): Promise<void> {
     await this.run(async () => {
+      if (this.mode !== 'stock' || !game.user.isGM) throw new Error('Only a GM may edit shop listings.');
       const offer = commerceSettings().offers.find(offer => offer.id === element.dataset.offer);
       if (!offer || offer.item.type !== 'weapon') throw new Error('Choose a weapon listing.');
       const app = new CommerceApp('customize', this.catalog);
-      app.customBase = foundry.utils.deepClone(offer.item); app.parentApp = this;
+      app.customBase = foundry.utils.deepClone(offer.item); app.customOffer = foundry.utils.deepClone(offer);
+      app.customName = offer.item.name; app.customPrice = offer.price ?? undefined; app.parentApp = this;
       app.draft = [0, 1].map(index => offer.item.system.refines?.[index]?.id ?? '');
       await app.render({ force: true });
+    });
+  }
+  static async _onDeleteOffer(this: CommerceApp, _event: Event, element: HTMLElement): Promise<void> {
+    await this.run(async () => {
+      if (this.mode !== 'stock' || !game.user.isGM) throw new Error('Only a GM may delete shop listings.');
+      const id = element.dataset.offer;
+      const offer = commerceSettings().offers.find(entry => entry.id === id && entry.item.type === 'weapon');
+      if (!offer) throw new Error('This weapon listing no longer exists.');
+      const confirmed = await foundry.applications.api.DialogV2.confirm({
+        window: { title: 'Delete weapon listing' },
+        content: `<p>Delete ${escapeHTML(offer.item.name)} from the shop?</p>`,
+        yes: { label: 'Delete' }, no: { label: 'Cancel' }
+      });
+      if (!confirmed) return;
+      await saveCommerce(settings => {
+        const index = settings.offers.findIndex(entry => entry.id === id && entry.item.type === 'weapon');
+        if (index < 0) throw new Error('This weapon listing no longer exists.');
+        if (JSON.stringify(settings.offers[index]) !== JSON.stringify(offer)) {
+          throw new Error('This listing changed. Reopen it before deleting.');
+        }
+        settings.offers.splice(index, 1);
+        if (!(settings.deletedOfferIds ??= []).includes(id!)) settings.deletedOfferIds.push(id!);
+      });
+    });
+  }
+  static async _onSaveEdit(this: CommerceApp): Promise<void> {
+    await this.run(async () => {
+      if (this.mode !== 'customize' || !game.user.isGM || !this.customOffer || !this.customBase) {
+        throw new Error('Choose a weapon listing to edit.');
+      }
+      const quote = this.quote();
+      if (!Number.isSafeInteger(quote.price) || quote.price < 0) throw new Error('Set a valid price.');
+      const item = { ...foundry.utils.deepClone(this.customBase), name: this.customName || this.customBase.name,
+        system: { ...quote.system, costG: quote.price } };
+      const definitions = refineDefinitions(item, this.catalog);
+      await saveCommerce(settings => {
+        const offer = settings.offers.find(entry => entry.id === this.customOffer!.id);
+        if (!offer || JSON.stringify(offer) !== JSON.stringify(this.customOffer)) {
+          throw new Error('This listing changed. Reopen it before editing.');
+        }
+        offer.item = item; offer.price = quote.price; offer.definitions = definitions;
+      });
+      await this.parentApp?.render();
+      await this.close();
     });
   }
   static async _onBuy(this: CommerceApp, _event: Event, element: HTMLElement): Promise<void> {

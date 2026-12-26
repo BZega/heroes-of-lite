@@ -20,6 +20,8 @@ interface MovementBudget {
   used: number;
   canterUsed: number;
   origin?: MovementWaypoint;
+  path?: MovementWaypoint[];
+  displaced?: boolean;
 }
 
 interface ResolvedMovement {
@@ -30,6 +32,7 @@ interface ResolvedMovement {
 
 const resolved = new WeakMap<TokenDocument, ResolvedMovement>();
 const resetting = new WeakSet<TokenDocument>();
+const untrackedPaths = new WeakMap<TokenDocument, MovementWaypoint[]>();
 let overrideUser: string | null = null;
 
 export function gmMovementOverride(): boolean {
@@ -96,7 +99,11 @@ export function movementState(token: Token): {
       || !Number.isInteger(data.used) || Number(data.used) < 0
       || !Number.isInteger(data.canterUsed) || Number(data.canterUsed) < 0
       || data.origin !== undefined && (!data.origin || !Number.isFinite(data.origin.x) || !Number.isFinite(data.origin.y)
-        || data.origin.elevation !== undefined && !Number.isFinite(data.origin.elevation))) {
+        || data.origin.elevation !== undefined && !Number.isFinite(data.origin.elevation))
+      || data.path !== undefined && (!Array.isArray(data.path) || data.path.length > 20000
+        || data.path.some(point => !point || !Number.isFinite(point.x) || !Number.isFinite(point.y)
+          || point.elevation !== undefined && !Number.isFinite(point.elevation)))
+      || data.displaced !== undefined && typeof data.displaced !== 'boolean') {
       throw new Error('Invalid movement budget; the GM must correct the token flag.');
     }
     if (data.encounterId === combat.id && data.round === round && data.type === type) budget = data as MovementBudget;
@@ -354,10 +361,19 @@ function validateMovement(token: Token, path: MovementWaypoint[]): {
   if (state.tracked && cost > state.remaining) {
     throw new Error(`Not enough movement: this path costs ${cost}, with ${state.remaining} remaining (${state.used}/${state.total} used).`);
   }
-  const budget = state.budget ? { ...state.budget,
-    ...(!state.budget.origin && !state.budget.used && !state.budget.canterUsed
-      ? { origin: { x: token.document.x, y: token.document.y, elevation: token.document.elevation } } : {}),
-    [state.canter ? 'canterUsed' : 'used']: movement.stoppedByObstruct ? state.total : state.used + cost } : null;
+  let budget: MovementBudget | null = null;
+  if (state.budget) {
+    const start = { x: token.document.x, y: token.document.y, elevation: token.document.elevation };
+    const fresh = !state.budget.origin && !state.budget.used && !state.budget.canterUsed;
+    const history = fresh ? [start] : state.budget.path;
+    const last = history?.at(-1);
+    const path = last && last.x === start.x && last.y === start.y
+      ? [...history!, ...movement.path.slice(1).map(point => ({ ...point, elevation: point.elevation ?? start.elevation }))] : undefined;
+    if (path && path.length > 20000) throw new Error('Movement history is too long to record.');
+    budget = { ...state.budget, ...(fresh ? { origin: start } : {}), ...(path ? { path } : {}),
+      [state.canter ? 'canterUsed' : 'used']: movement.stoppedByObstruct ? state.total : state.used + cost };
+    if (!path) delete budget.path;
+  }
   return { ...movement, budget, turnKey: state.turnKey };
 }
 
@@ -379,6 +395,11 @@ export function movementResetReason(token: Token, isGM = game.user.isGM): string
     || movementResetBlocked(combatant, phase.round, type)) {
     return 'Movement can only be reset before spending an action.';
   }
+  const path = state.budget.path, last = path?.at(-1), origin = state.budget.origin;
+  if (!path?.length || path[0]!.x !== origin.x || path[0]!.y !== origin.y
+    || last?.x !== token.document.x || last.y !== token.document.y) {
+    return 'The complete movement path is unavailable. Reset is available after a fresh turn.';
+  }
   return '';
 }
 
@@ -397,18 +418,41 @@ export async function resolveMovementReset(
     if (reason) throw new Error(reason);
     assertRescueAvailable(token.document);
     const origin = state.budget!.origin!;
-    resetting.add(token.document);
+    const document = token.document;
+    const previous = { ...state.budget! };
+    const path = state.budget!.path!;
+    const cleared = { ...state.budget!, used: 0, canterUsed: 0, path: [path[0]!], displaced: false };
+    const atOrigin = (): boolean => document.x === origin.x && document.y === origin.y
+      && (origin.elevation === undefined || document.elevation === origin.elevation);
+    resetting.add(document);
     try {
-      await token.document.update({ x: origin.x, y: origin.y,
-        ...(origin.elevation === undefined ? {} : { elevation: origin.elevation }),
-        [`flags.${SYSTEM_ID}.postCombatMovement`]: null,
-        [`flags.${SYSTEM_ID}.movement`]: { ...state.budget, used: 0, canterUsed: 0 } }, { movement: false, animate: false });
-      if (token.document.x !== origin.x || token.document.y !== origin.y
-        || origin.elevation !== undefined && token.document.elevation !== origin.elevation || movementState(token).used !== 0) {
-        throw new Error('Movement reset was cancelled or changed. The GM must check the unit.');
+      // 1. Wipe movement use, so nothing judges the trip back against a spent budget.
+      await document.update({ [`flags.${SYSTEM_ID}.movement`]: cleared, [`flags.${SYSTEM_ID}.postCombatMovement`]: null });
+      if (movementState(token).budget?.used !== 0 || movementState(token).budget?.canterUsed !== 0) {
+        throw new Error('Foundry did not clear movement. The unit was not moved.');
       }
-      await queueTokenTerrain(token.document);
-    } finally { resetting.delete(token.document); }
+      // 2. Retrace the recorded route, ignoring costs, walls, terrain and occupants.
+      let remaining = path.length;
+      try {
+        for (let index = path.length - 2; index >= 0; index--) {
+          const point = path[index]!;
+          await document.update({ x: point.x, y: point.y,
+            ...(point.elevation === undefined ? {} : { elevation: point.elevation }) }, { movement: false, animate: false });
+          if (document.x !== point.x || document.y !== point.y
+            || point.elevation !== undefined && document.elevation !== point.elevation) {
+            throw new Error('Foundry interrupted the return path. The GM must check the unit.');
+          }
+          remaining = index + 1;
+        }
+      } finally {
+        if (!atOrigin()) await document.update({ [`flags.${SYSTEM_ID}.movement`]: { ...previous, path: path.slice(0, remaining) } });
+      }
+      if (!atOrigin()) throw new Error('Foundry did not return the unit to its starting position; its movement was left unchanged.');
+      // 3. Wipe again, in case anything recorded the trip back as movement.
+      await document.update({ [`flags.${SYSTEM_ID}.movement`]: cleared });
+      if (movementState(token).used !== 0) throw new Error('Movement reset was cancelled or changed. The GM must check the unit.');
+      await queueTokenTerrain(document);
+    } finally { resetting.delete(document); }
   });
 }
 
@@ -445,6 +489,8 @@ function tokenObject(document: TokenDocument): Token {
 export function registerMovementAutomation(): void {
   Hooks.on('preMoveToken', (document: TokenDocument, movement: TokenMovementData) => {
     if (document.actor?.type !== 'unit') return;
+    // A GM movement reset is an unrestricted return to the start, not movement to validate.
+    if (resetting.has(document) && game.users.activeGM?.isSelf) return;
     if (isRescuePlacement(document, movement.destination) || isSkillPlacement(document, movement.destination)) return;
     const path = [movement.origin, ...movement.passed.waypoints, movement.destination]
       .filter((point, index, points) => !index || point.x !== points[index - 1]!.x || point.y !== points[index - 1]!.y);
@@ -459,9 +505,10 @@ export function registerMovementAutomation(): void {
         if (move.cost !== approved.cost || end.x !== approved.destination.x || end.y !== approved.destination.y) {
           throw new Error('Foundry changed the movement path. Use shorter ruler waypoints and retry.');
         }
+        approved.budget = move.budget!;
         return;
       }
-      if (!move.budget) return;
+      if (!move.budget) { untrackedPaths.set(document, move.path); return; }
       void requestMovement(token, move.path, move.turnKey).catch(reportFailure);
       return false;
     } catch (error) {
@@ -490,8 +537,11 @@ export function registerMovementAutomation(): void {
         return;
       }
       // Combat position updates cannot bypass approval by skipping native movement.
-      if (operation.movement !== false && !movementState(token).tracked) return;
-      const path = [{ x: document.x, y: document.y },
+      const nativePath = untrackedPaths.get(document);
+      untrackedPaths.delete(document);
+      const first = nativePath?.[0], last = nativePath?.at(-1);
+      const path = operation.movement !== false && first?.x === document.x && first.y === document.y
+        && last?.x === destination.x && last.y === destination.y ? nativePath! : [{ x: document.x, y: document.y },
         { x: Number(changes.x ?? document.x), y: Number(changes.y ?? document.y) }];
       const move = validateMovement(token, path);
       if (!move.budget) return;

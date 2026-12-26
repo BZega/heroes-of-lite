@@ -13,6 +13,7 @@ export interface CommerceSettings {
   revision: string;
   offers: ShopOffer[];
   refines: ForgeOffer[];
+  deletedOfferIds?: string[];
   shopOpen?: boolean;
   blacksmithOpen?: boolean;
 }

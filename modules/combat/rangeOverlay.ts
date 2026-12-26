@@ -91,9 +91,11 @@ export function tacticalRange(token: Token, canPreview?: (point: Point) => boole
   const member = game.combat?.combatants.find(entry => entry.token?.uuid === document.uuid), budget = state.budget;
   const whole = !!member && !!budget && spentWholeAction(member, budget.round, budget.type);
   const acted = !!member && !!budget && (whole || recordedHalfActions(member, budget.round, budget.type) > 0);
-  const origin = !state.canter && !acted ? state.budget?.origin ?? document : document;
+  const last = budget?.path?.at(-1);
+  const displaced = !!budget?.displaced || !!last && (last.x !== document.x || last.y !== document.y);
+  const origin = !state.canter && !acted && !displaced ? state.budget?.origin ?? document : document;
   const allowance = profile.status.blocksMove || acted && !state.canter ? 0
-    : state.canter || !state.budget?.origin ? state.remaining : state.total;
+    : state.canter || !state.budget?.origin || displaced ? state.remaining : state.total;
   const occupants = Array.from(scene.tokens).filter(other =>
     game.user.isGM || !other.hidden && other.object?.visible !== false);
   const positions = reachableMovement(token, origin, allowance, occupants, canPreview);
@@ -123,6 +125,7 @@ export function registerRangeOverlay(): void {
   let timer: ReturnType<typeof setTimeout> | undefined;
   let active = true;
   let currentToken: Token | undefined, currentPosition: string | undefined;
+  const forcedPositions = new WeakMap<TokenDocument, Point>();
   const clear = (): void => {
     const grid = canvas?.interface?.grid;
     if (grid) for (const name of LAYERS) grid.destroyHighlightLayer(name);
@@ -158,7 +161,10 @@ export function registerRangeOverlay(): void {
     const controlled = canvas?.tokens?.controlled ?? [];
     if (!active || controlled.length !== 1 || controlled[0] !== token || !token.actor?.isOwner
       || token.actor.type !== 'unit' || token.document.parent?.grid.type !== 1 || isCarried(token.document)) return;
-    const position = token.getSnappedPosition({ x: token.x, y: token.y }), positionKey = key(position);
+    const rendered = token.getSnappedPosition({ x: token.x, y: token.y });
+    const forced = forcedPositions.get(token.document);
+    if (forced && (key(rendered) === key(forced) || key(token.document) !== key(forced))) forcedPositions.delete(token.document);
+    const position = forcedPositions.get(token.document) ?? rendered, positionKey = key(position);
     if (currentToken === token && currentPosition === positionKey) return;
     const profile = buildUnitProfile(token.actor, { weaponTags }), reaches = weaponReaches(token, profile, movementState(token));
     const canPreview = visibilityFor(token);
@@ -196,6 +202,12 @@ export function registerRangeOverlay(): void {
   };
   Hooks.on('refreshToken', (token: Token) => {
     try { refreshCurrent(token); } catch (error) { report(error); }
+  });
+  Hooks.on('updateToken', (document: TokenDocument, changes: Record<string, unknown>, operation: { movement?: unknown }) => {
+    if (operation?.movement !== false || !('x' in changes || 'y' in changes)) return;
+    forcedPositions.set(document, { x: document.x, y: document.y });
+    const token = canvas?.tokens?.controlled?.find(entry => entry.document === document);
+    if (token) try { refreshCurrent(token); } catch (error) { report(error); }
   });
   Hooks.on('canvasReady', () => { active = true; schedule(); });
   for (const event of ['controlToken', 'updateToken', 'moveToken', 'createToken', 'deleteToken',

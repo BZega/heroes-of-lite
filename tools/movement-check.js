@@ -87,7 +87,7 @@ function fixture() {
         if (!call('preUpdateToken', doc, changes, operation)) throw new Error('Token update rejected.');
       }
       for (const { doc, changes } of updates) assignPaths(doc, changes);
-      for (const { doc, changes } of updates) call('updateToken', doc, changes);
+      for (const { doc, changes } of updates) call('updateToken', doc, changes, operation);
       return updates.map(entry => entry.doc);
     },
     async createEmbeddedDocuments(type, entries) {
@@ -115,6 +115,12 @@ function fixture() {
     x: 0, y: 0, width: 1, height: 1, elevation: 0, disposition: 1, hidden: false,
     object: { checkCollision: () => false },
     async update(changes, operation = {}) {
+      // Foundry v13 runs position updates through the movement pipeline (preMoveToken) first.
+      const destination = { x: changes.x ?? this.x, y: changes.y ?? this.y };
+      if (('x' in changes || 'y' in changes) && (destination.x !== this.x || destination.y !== this.y)) {
+        const movement = { origin: { x: this.x, y: this.y }, passed: { waypoints: [] }, destination };
+        if (!call('preMoveToken', this, movement, operation)) return undefined;
+      }
       return (await this.parent.updateEmbeddedDocuments('Token', [{ _id: this.id, ...changes }], operation))[0];
     },
     async setFlag(scope, key, value) { await this.update({ [`flags.${scope}.${key}`]: value }); },
@@ -313,6 +319,24 @@ const tests = {
     foe.actor.system.resources.hp.value = 7;
     assert(has(reachableMovement(obstruct.token, obstruct.doc, 3), 300));
   },
+  'Cavalry cannot cross tagged mountains and pays three movement for forest in both preview and movement': async () => {
+    const f = fixture();
+    f.actor.system.movementType = 'cavalry';
+    f.scene.dimensions = { sceneX: 0, sceneY: 0, sceneWidth: 500, sceneHeight: 100 };
+    f.tile('mountain', 100);
+    assert(!reachableMovement(f.token, f.doc, 7).some(point => point.x === 100 || point.x === 200));
+    await assert.rejects(f.move(f.path([0], [200])), /Mountain/);
+    f.scene.tiles.length = 0;
+    f.tile('forest', 100);
+    assert.equal(movementCost(f.doc, f.path([0], [100])), 3);
+    assert(!reachableMovement(f.token, f.doc, 2).some(point => point.x === 100));
+    await f.move(f.path([0], [100]));
+    assert.equal(movementState(f.token).used, 3);
+    game.combat = null;
+    f.tile('mountain', 200);
+    assert.equal(f.call('preUpdateToken', f.doc, { x: 200 }, {}), false,
+      'direct position updates outside combat cannot bypass terrain');
+  },
   'Red range preserves minimum-range holes, includes outer reach and follows current position without shifting the blue origin': async () => {
     const f = fixture(), weapon = arm(f.actor);
     weapon.system.range = { min: 2, max: 3 };
@@ -420,7 +444,7 @@ const tests = {
     f.phases.round = 2;
     await assert.rejects(resolveMovementReset(f.token, key, { x: 0, y: 0 }, f.gm), /changed/);
   },
-  'Reset teleports to the recorded start despite new impassable terrain, walls and occupants': async () => {
+  'Reset returns to the recorded start despite new impassable terrain, walls and occupants': async () => {
     const f = fixture();
     f.doc.elevation = 20;
     await f.move(f.path([0], [200]));
@@ -431,11 +455,48 @@ const tests = {
     f.doc.object.checkCollision = () => true;
     f.doc.elevation = 5;
     const update = f.doc.update;
+    const steps = [];
     let operation;
-    f.doc.update = function(changes, options) { operation = options; return update.call(this, changes, options); };
+    f.doc.update = function(changes, options) {
+      steps.push('x' in changes ? 'move' : changes[`flags.${SYSTEM}.movement`]?.used === 0 ? 'wipe' : 'other');
+      if ('x' in changes) operation = options;
+      return update.call(this, changes, options);
+    };
     await resolveMovementReset(f.token, movementState(f.token).turnKey, { x: 200, y: 0 }, f.gm);
     assert.deepEqual([f.doc.x, f.doc.y, f.doc.elevation, movementState(f.token).used], [0, 0, 20, 0]);
     assert.deepEqual(operation, { movement: false, animate: false });
+    assert.deepEqual(steps, ['wipe', 'move', 'wipe'], 'movement use is wiped, the unit returns, then use is wiped again');
+  },
+  'Reset retraces all recorded waypoints in reverse after multiple moves': async () => {
+    const f = fixture();
+    await f.move(f.path([0], [100], [100, 100]));
+    await f.move(f.path([100, 100], [200, 100]));
+    const steps = [], update = f.doc.update;
+    f.doc.update = function(changes, options) {
+      if ('x' in changes) steps.push([changes.x, changes.y]);
+      return update.call(this, changes, options);
+    };
+    f.doc.object.checkCollision = () => true;
+    f.tile('wall', 100, 100);
+    await resolveMovementReset(f.token, movementState(f.token).turnKey, { x: 200, y: 100 }, f.gm);
+    assert.deepEqual(steps, [[100, 100], [100, 0], [0, 0]]);
+    assert.equal(movementState(f.token).remaining, movementState(f.token).total);
+  },
+  'A reset that Foundry refuses restores the movement used instead of leaving it wiped': async () => {
+    const f = fixture();
+    await f.move(f.path([0], [200]));
+    const used = movementState(f.token).used;
+    Hooks.on('preUpdateToken', (_doc, changes) => ('x' in changes ? false : undefined));
+    await assert.rejects(resolveMovementReset(f.token, movementState(f.token).turnKey, { x: 200, y: 0 }, f.gm));
+    assert.deepEqual([f.doc.x, movementState(f.token).used], [200, used], 'the unit stays put with its movement used intact');
+  },
+  'An interrupted return keeps the unreversed route and original movement use': async () => {
+    const f = fixture();
+    await f.move(f.path([0], [100], [100, 100], [200, 100]));
+    Hooks.on('preUpdateToken', (_doc, changes) => changes.x === 100 && changes.y === 0 ? false : undefined);
+    await assert.rejects(resolveMovementReset(f.token, movementState(f.token).turnKey, { x: 200, y: 100 }, f.gm));
+    assert.deepEqual([f.doc.x, f.doc.y, movementState(f.token).used], [100, 100, 3]);
+    assert.deepEqual(movementState(f.token).budget.path.map(({ x, y }) => [x, y]), [[0, 0], [100, 0], [100, 100]]);
   },
   'Players cannot request a reset, including through an old or forged GM request': async () => {
     const f = fixture();
@@ -469,7 +530,7 @@ const tests = {
     assert.match(movementResetReason(f.token), /action/);
     await refreshUnit(f.token.document, true);
     await f.doc.setFlag(SYSTEM, 'movement', { encounterId: f.combat.id, round: 1, type: 'Player',
-      used: 1, canterUsed: 0, origin: { x: 0, y: 0 } });
+      used: 1, canterUsed: 0, origin: { x: 0, y: 0 }, path: [{ x: 0, y: 0 }, { x: 100, y: 0 }] });
     assert.equal(movementResetReason(f.token), '');
     f.entry.flags = {};
     equipSkill(f.actor, 'swap', 'action');
@@ -569,6 +630,35 @@ const tests = {
     f.call('refreshToken', f.token, { refreshPosition: true });
     assert.equal(paints.get('hol-attack-current'), currentPaints, 'unchanged grid positions need no repaint');
     f.call('canvasTearDown');
+  },
+  'Involuntary placement updates the current attack overlay before the rendered token catches up': async () => {
+    const f = fixture(), layers = new Map();
+    arm(f.actor).system.range = { min: 1, max: 1 };
+    canvas.interface = { grid: {
+      addHighlightLayer(name) { layers.set(name, []); },
+      destroyHighlightLayer(name) { layers.delete(name); },
+      highlightPosition(name, point) { layers.get(name).push(point); }
+    } };
+    registerRangeOverlay();
+    f.call('controlToken');
+    await new Promise(resolve => setTimeout(resolve, 80));
+    Object.defineProperty(f.token, 'x', { get: () => 0 });
+    f.doc.x = 300;
+    f.call('updateToken', f.doc, { x: 300 }, { movement: false });
+    assert(layers.get('hol-attack-current').some(point => point.x === 400 && point.y === 0));
+    f.call('refreshToken', f.token);
+    assert(layers.get('hol-attack-current').some(point => point.x === 400 && point.y === 0));
+    f.call('canvasTearDown');
+  },
+  'A displaced unit previews remaining movement and attack from its new position': async () => {
+    const f = fixture();
+    arm(f.actor).system.range = { min: 1, max: 1 };
+    await f.move(f.path([0], [200]));
+    f.doc.x = 1000;
+    const range = tacticalRange(f.token);
+    assert(range.movement.some(point => point.x === 1300 && point.y === 0));
+    assert(!range.movement.some(point => point.x === 500 && point.y === 0));
+    assert(range.currentAttack.some(point => point.x === 1100 && point.y === 0));
   },
   'Continuous vision updates cannot indefinitely postpone the movement overlay refresh': async () => {
     const f = fixture();
