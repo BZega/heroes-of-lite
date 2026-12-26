@@ -75,6 +75,11 @@ function gridDistance(a: Pick<TokenDocument, 'x' | 'y' | 'width' | 'height'>,
   return Math.round(dx + dy);
 }
 
+/** A unit's movement allowance for a whole turn, before any of it is spent. */
+export function baseMovement(actor: Actor, profile: UnitProfile): number {
+  return Math.max(0, profile.derived.move - (hunterGraspActive(actor) ? 2 : 0));
+}
+
 export function movementState(token: Token): {
   tracked: boolean; used: number; total: number; remaining: number; reason: string;
   canter: boolean; turnKey: string; budget: MovementBudget | null;
@@ -82,7 +87,7 @@ export function movementState(token: Token): {
   const profile = buildUnitProfile(token.actor!, { weaponTags, rescuing: !!rescueState(token.document).carrying });
   const combat = game.combat;
   const hunterGrasp = hunterGraspActive(token.actor!);
-  const total = Math.max(0, profile.derived.move - (hunterGrasp ? 2 : 0));
+  const total = baseMovement(token.actor!, profile);
   if (!combat || phaseRound(combat) < 1 || (combat.scene && combat.scene.id !== token.document.parent?.id)) {
     return { tracked: false, used: 0, total, remaining: total, reason: '', canter: false, turnKey: '', budget: null };
   }
@@ -370,7 +375,8 @@ function validateMovement(token: Token, path: MovementWaypoint[]): {
     const path = last && last.x === start.x && last.y === start.y
       ? [...history!, ...movement.path.slice(1).map(point => ({ ...point, elevation: point.elevation ?? start.elevation }))] : undefined;
     if (path && path.length > 20000) throw new Error('Movement history is too long to record.');
-    budget = { ...state.budget, ...(fresh ? { origin: start } : {}), ...(path ? { path } : {}),
+    // Written explicitly: Foundry merges flag objects, so an omitted key would keep a previous turn's value.
+    budget = { ...state.budget, displaced: !!state.budget.displaced, ...(fresh ? { origin: start } : {}), ...(path ? { path } : {}),
       [state.canter ? 'canterUsed' : 'used']: movement.stoppedByObstruct ? state.total : state.used + cost };
     if (!path) delete budget.path;
   }
@@ -496,6 +502,16 @@ function tokenObject(document: TokenDocument): Token {
   return token;
 }
 
+/** A GM override move leaves the recorded route, so later previews start from the new position. */
+function markOverrideDisplacement(document: TokenDocument, changes: Record<string, unknown>): void {
+  const token = canvas?.tokens?.placeables.find(entry => entry.document.uuid === document.uuid);
+  if (!token) return;
+  let budget: MovementBudget | null;
+  // An invalid budget is reported by the movement panel; it must not block the GM's override.
+  try { budget = movementState(token).budget; } catch { return; }
+  if (budget?.origin) changes[`flags.${SYSTEM_ID}.movement.displaced`] = true;
+}
+
 export function registerMovementAutomation(): void {
   Hooks.on('preMoveToken', (document: TokenDocument, movement: TokenMovementData) => {
     if (document.actor?.type !== 'unit') return;
@@ -535,7 +551,11 @@ export function registerMovementAutomation(): void {
     try {
       if (isMovementReset(document) && game.users.activeGM?.isSelf) return;
       if (document.flags?.[SYSTEM_ID]?.postCombatMovement != null) changes[`flags.${SYSTEM_ID}.postCombatMovement`] = null;
-      if (gmMovementOverride() && !resolved.has(document)) { assertRescueAvailable(document); return; }
+      if (gmMovementOverride() && !resolved.has(document)) {
+        assertRescueAvailable(document);
+        markOverrideDisplacement(document, changes);
+        return;
+      }
       const token = tokenObject(document);
       assertRescueAvailable(document);
       const approved = resolved.get(document);

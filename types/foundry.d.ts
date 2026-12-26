@@ -313,7 +313,7 @@ declare global {
       destroyHighlightLayer(name: string): void;
       highlightPosition(name: string, options: Point & { color: number; border: number; alpha: number }): void;
     } };
-    visibility?: { testVisibility(point: Point, options: { tolerance: number; object: Token }): boolean };
+    visibility?: { testVisibility(point: Point, options: { tolerance: number; object?: Token | null }): boolean };
     perception: { update(flags: { refreshVision?: boolean; initializeVision?: boolean }): void };
     grid: { size: number; distance: number } | null;
     tokens: { controlled: Token[]; placeables: Token[] } | null;
@@ -336,7 +336,7 @@ declare global {
   const ui: {
     combat?: { render(options: { force: boolean }): Promise<unknown> };
     notifications: Notifications;
-    controls?: { element: HTMLElement };
+    controls?: { element: HTMLElement; render?(options?: Record<string, unknown>): Promise<unknown> };
     nav?: { element: HTMLElement };
   };
 

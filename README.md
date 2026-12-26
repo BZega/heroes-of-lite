@@ -272,7 +272,10 @@ Brighter red marks minimum-to-maximum attack range from the unit's current
 position, including minimum-range holes, and follows the token's rendered grid
 position during movement animation without waiting for vision updates to settle.
 The blue envelope stays anchored as
-the unit moves; Canter instead previews its remaining allowance. An equipped
+the unit moves; Canter instead previews its remaining allowance, as does a unit
+moved off its recorded route by a skill placement or a GM override move. Once a
+unit ends its turn with Wait, its overlay previews its full next turn (movement
+and reach) from where it now stands. An equipped
 staff shows **green healing reach** for Heal and Restore (range 1, or 7 with
 Physic). Red marks anything that can affect enemies, such as Wrathful Staff
 attacks and Shock, Silence, Break or Berserk effects, and takes priority where
@@ -284,6 +287,14 @@ path rules as actual movement. Player previews are restricted to currently
 visible spaces and do not expose hidden occupants. These are equipped-weapon
 range previews, not hit forecasts, siege previews or optional Combat Art reach.
 Square-grid scenes are required.
+
+During a configured encounter, the token controls toolbar adds a **Show _Phase_
+Range** toggle for each phase. Toggling one shades every space that phase's
+units could move to or reach with their equipped weapon or staff on a full
+turn from where they stand, ignoring movement or actions already spent:
+**Enemy** is red, **Partner** is green and every other phase is yellow. Toggles
+are per user and phases can be combined. Players only see the zones of units
+they can see, limited to spaces currently visible to them.
 
 Under **Movement** in the unit controls (also embedded on both sheet modes),
 the GM's **Force Reset Movement** becomes available when the active unit has

@@ -954,6 +954,7 @@ const tests = {
     const token = { actor: { type: 'unit', isOwner: true }, document: {} };
     try {
       const opening = HolActionMenu.select(token);
+      await new Promise(resolve => setTimeout(resolve, 0));
       hooks.targetToken();
       await new Promise(resolve => setTimeout(resolve, 10));
       assert.equal(renders, 1, 'targeting during initial rendering is queued');
@@ -976,6 +977,48 @@ const tests = {
       globalThis.Hooks = previous.hooks;
       globalThis.ui = previous.ui;
       console.error = previous.error;
+    }
+  },
+
+  'Overlapping unit selections open one action panel and pending refreshes never reopen a closed one': async () => {
+    const { default: HolActionMenu } = await import('../modules/combat/actionMenu.ts');
+    const base = Object.getPrototypeOf(HolActionMenu.prototype);
+    const previous = { hooks: globalThis.Hooks, active: HolActionMenu._active,
+      initialPosition: HolActionMenu._initialPosition, render: HolActionMenu.prototype.render,
+      track: HolActionMenu.prototype._trackPosition, close: base.close };
+    globalThis.Hooks = { on: () => 1, off() {} };
+    HolActionMenu._active = null;
+    HolActionMenu._initialPosition = () => ({ left: 0, top: 0 });
+    HolActionMenu.prototype._trackPosition = () => {};
+    const renders = [];
+    HolActionMenu.prototype.render = async function (options = {}) {
+      renders.push({ app: this, force: !!options.force });
+      return this;
+    };
+    base.close = async function () { await new Promise(resolve => setTimeout(resolve, 5)); return this; };
+    const unit = () => ({ actor: { type: 'unit', isOwner: true }, document: {} });
+    const other = unit(), token = unit();
+    try {
+      await HolActionMenu.select(other);
+      // Activation both controls the token and opens its panel.
+      await Promise.all([HolActionMenu.select(token), HolActionMenu.select(token)]);
+      await new Promise(resolve => setTimeout(resolve, 10));
+      const panels = new Set(renders.filter(entry => entry.app.token === token).map(entry => entry.app));
+      assert.equal(panels.size, 1, 'one panel per selected unit');
+      assert.deepEqual(renders.map(entry => entry.force), [true, true, false], 'refreshes do not force a render');
+      const panel = HolActionMenu._active;
+      panel.refresh();
+      await panel.close();
+      await new Promise(resolve => setTimeout(resolve, 10));
+      assert.equal(renders.length, 3, 'a refresh pending at close does not reopen the panel');
+      assert.equal(HolActionMenu._active, null);
+    } finally {
+      HolActionMenu._active = previous.active;
+      HolActionMenu._initialPosition = previous.initialPosition;
+      HolActionMenu.prototype.render = previous.render;
+      HolActionMenu.prototype._trackPosition = previous.track;
+      if (previous.close) base.close = previous.close; else delete base.close;
+      globalThis.Hooks = previous.hooks;
     }
   },
 

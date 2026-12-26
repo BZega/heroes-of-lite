@@ -77,6 +77,7 @@ export default class HolActionMenu extends foundry.applications.api.HandlebarsAp
     await handler.call(this, event, element);
   }
   private static _active: HolActionMenu | null = null;
+  private static _selection: Promise<void> = Promise.resolve();
   private static _savedPosition: { userId: string; position: MenuPosition } | null = null;
   private static _positionWrite = Promise.resolve();
 
@@ -193,7 +194,14 @@ export default class HolActionMenu extends foundry.applications.api.HandlebarsAp
     return this._active;
   }
 
-  static async select(token: Token | null): Promise<void> {
+  /** Selections are serialized: overlapping calls would open duplicate panels sharing one element id. */
+  static select(token: Token | null): Promise<void> {
+    const next = this._selection.then(() => this._select(token));
+    this._selection = next.catch(() => {});
+    return next;
+  }
+
+  private static async _select(token: Token | null): Promise<void> {
     if (this._active?.token === token) {
       this._active._scheduleRefresh();
       return;
@@ -215,8 +223,9 @@ export default class HolActionMenu extends foundry.applications.api.HandlebarsAp
     if (this._closed || this._refreshTimer !== null) return;
     this._refreshTimer = setTimeout(() => {
       this._refreshTimer = null;
+      // Never force: a forced render would reopen a panel that is closing.
       this._refreshQueue = this._refreshQueue.then(async () => {
-        if (!this._closed) await this.render({ force: true });
+        if (!this._closed) await this.render();
       }).catch(reportRefreshError);
     }, 0);
   }
@@ -718,6 +727,14 @@ export default class HolActionMenu extends foundry.applications.api.HandlebarsAp
       if (token.uuid === this.token.document.uuid || token.uuid === this.target?.document.uuid
         || (token.parent && token.parent.id === this.token.document.parent?.id)) this._scheduleRefresh();
     });
+  }
+
+  override async close(options: Record<string, unknown> = {}): Promise<this> {
+    this._closed = true;
+    if (this._refreshTimer !== null) clearTimeout(this._refreshTimer);
+    this._refreshTimer = null;
+    if (HolActionMenu._active === this) HolActionMenu._active = null;
+    return super.close(options);
   }
 
   override _onClose(options: Record<string, unknown>): void {

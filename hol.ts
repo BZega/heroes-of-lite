@@ -26,6 +26,7 @@ import { registerStatusHudAutomation } from './modules/effects/statusHud.ts';
 import { registerTerrainAutomation } from './modules/automation/terrain.ts';
 import { registerMovementAutomation } from './modules/combat/movement.ts';
 import { registerRangeOverlay } from './modules/combat/rangeOverlay.ts';
+import { registerThreatOverlay } from './modules/combat/threatOverlay.ts';
 import { registerRescueAutomation } from './modules/combat/rescue.ts';
 import { registerSupportAutomation } from './modules/automation/supports.ts';
 import { registerSupportTransactions } from './modules/supportTransactions.ts';
@@ -157,6 +158,7 @@ Hooks.once('init', function () {
   registerPhaseAutomation();
   registerMovementAutomation();
   registerRangeOverlay();
+  registerThreatOverlay();
   registerRescueAutomation();
 });
 

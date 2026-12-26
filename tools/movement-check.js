@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { gmMovementOverride, movementCost, movementResetReason, movementState, reachableMovement, registerMovementAutomation,
   resolveAuthoritativeMovement, resolveMovementReset, toggleMovementOverride } from '../modules/combat/movement.ts';
 import { registerRangeOverlay, tacticalRange } from '../modules/combat/rangeOverlay.ts';
+import { registerThreatOverlay, toggleThreatPhase } from '../modules/combat/threatOverlay.ts';
 import { createTerrainTile, promptTerrainTile, promptRegionTerrain, TERRAIN_IMAGES, profileAtTargetCell, registerTerrainAutomation, syncSceneTerrain, syncTokenTerrain, terrainAtCell, terrainForToken } from '../modules/automation/terrain.ts';
 import { registerCombatAuthority } from '../modules/combat/authority.ts';
 import { statusEffectData } from '../modules/effects/statuses.ts';
@@ -685,15 +686,92 @@ const tests = {
     assert(layers.get('hol-attack-current').some(point => point.x === 400 && point.y === 0));
     f.call('canvasTearDown');
   },
+  'After Wait the overlay previews the full next turn from where the unit stands': async () => {
+    const f = fixture();
+    arm(f.actor).system.range = { min: 1, max: 1 };
+    await f.move(f.path([0], [200]));
+    assert(!tacticalRange(f.token).movement.some(point => point.x === 700));
+    await finishUnitTurn(f.token);
+    const range = tacticalRange(f.token);
+    assert(range.movement.some(point => point.x === 700 && point.y === 0));
+    assert(!range.movement.some(point => point.x === 800 && point.y === 0));
+    assert(range.attack.some(point => point.x === 800 && point.y === 0));
+    assert(range.currentAttack.some(point => point.x === 300 && point.y === 0));
+  },
+  'Phase range toggles shade every unit of that phase in its colour and hide unseen units from players': async () => {
+    const f = fixture();
+    f.phases.types.push('Partner');
+    const foe = f.addUnit('foe', 1000, 0, 'Enemy'), ally = f.addUnit('ally', 0, 500, 'Partner');
+    arm(foe.actor).system.range = { min: 1, max: 1 };
+    const layers = new Map();
+    canvas.interface = { grid: {
+      addHighlightLayer(name) { layers.set(name, []); },
+      destroyHighlightLayer(name) { layers.delete(name); },
+      highlightPosition(name, point) { layers.get(name).push(point); }
+    } };
+    registerThreatOverlay();
+    const controls = { tokens: { tools: {} } };
+    f.call('getSceneControlButtons', controls);
+    assert.deepEqual(Object.values(controls.tokens.tools).map(tool => [tool.title, tool.icon, tool.toggle, tool.active]), [
+      ['Show Player Range', 'fas fa-flag', true, false], ['Show Enemy Range', 'fas fa-skull', true, false],
+      ['Show Partner Range', 'fas fa-handshake', true, false]]);
+    const settle = () => new Promise(resolve => setTimeout(resolve, 150));
+    try {
+      controls.tokens.tools.holThreat1.onChange({}, true);
+      controls.tokens.tools.holThreat2.onChange({}, true);
+      await settle();
+      const enemy = layers.get('hol-threat-1'), partner = layers.get('hol-threat-2');
+      assert(enemy.every(point => point.color === 0xe64045));
+      assert(enemy.some(point => point.x === 1500 && point.y === 0), 'movement');
+      assert(enemy.some(point => point.x === 1600 && point.y === 0), 'reach beyond movement');
+      assert(!enemy.some(point => point.x === 1700 && point.y === 0));
+      assert(!enemy.some(point => point.x === 0 && point.y === 0), 'other phases are excluded');
+      assert(partner.length && partner.every(point => point.color === 0x3fbf5f));
+      assert(partner.some(point => point.x === ally.doc.x && point.y === ally.doc.y));
+      assert(!layers.has('hol-threat-0'));
+      game.user = f.player;
+      canvas.visibility = { testVisibility: () => true };
+      foe.doc.hidden = true;
+      f.call('updateToken', foe.doc, { hidden: true });
+      await settle();
+      assert.equal(layers.get('hol-threat-1').length, 0, 'players never see hidden units');
+      controls.tokens.tools.holThreat1.onChange({}, false);
+      await settle();
+      assert(!layers.has('hol-threat-1'));
+    } finally {
+      game.user = f.gm;
+      toggleThreatPhase('Enemy', false);
+      toggleThreatPhase('Partner', false);
+      f.call('canvasTearDown');
+    }
+  },
   'A displaced unit previews remaining movement and attack from its new position': async () => {
     const f = fixture();
     arm(f.actor).system.range = { min: 1, max: 1 };
     await f.move(f.path([0], [200]));
-    f.doc.x = 1000;
+    toggleMovementOverride();
+    try { assert.equal(await f.doc.move(f.path([200], [1000])), true); }
+    finally { toggleMovementOverride(); }
+    assert.equal(f.doc.flags[SYSTEM].movement.displaced, true);
     const range = tacticalRange(f.token);
     assert(range.movement.some(point => point.x === 1300 && point.y === 0));
     assert(!range.movement.some(point => point.x === 500 && point.y === 0));
     assert(range.currentAttack.some(point => point.x === 1100 && point.y === 0));
+  },
+  'The movement envelope stays anchored at the turn start between moves and ignores a stale displacement': async () => {
+    const f = fixture();
+    arm(f.actor).system.range = { min: 1, max: 1 };
+    const envelope = () => tacticalRange(f.token).movement.map(point => `${point.x},${point.y}`).sort();
+    const start = envelope();
+    f.doc.flags[SYSTEM] = { movement: { encounterId: 'encounter', round: 0, type: 'Player', used: 2, canterUsed: 0,
+      origin: { x: 0, y: 0 }, path: [{ x: 0, y: 0 }], displaced: true } };
+    await f.move(f.path([0], [100]));
+    assert.equal(f.doc.flags[SYSTEM].movement.displaced, false, 'a new turn overwrites the merged flag explicitly');
+    await f.move(f.path([100], [200]));
+    assert.deepEqual(envelope(), start);
+    // Foundry may expose the new position before the recorded route during an update.
+    f.doc.x = 300;
+    assert.deepEqual(envelope(), start);
   },
   'Continuous vision updates cannot indefinitely postpone the movement overlay refresh': async () => {
     const f = fixture();

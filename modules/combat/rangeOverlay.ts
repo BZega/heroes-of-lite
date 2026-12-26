@@ -1,9 +1,9 @@
 import { buildUnitProfile } from '../rules.ts';
 import { weaponTags } from '../refineIndex.ts';
 import { buildForecast } from './engine.ts';
-import { recordedHalfActions, spentWholeAction } from './actionState.ts';
-import { movementState, reachableMovement } from './movement.ts';
-import { isCarried } from './rescueState.ts';
+import { endedTurn, recordedHalfActions, spentWholeAction } from './actionState.ts';
+import { baseMovement, movementState, reachableMovement } from './movement.ts';
+import { isCarried, rescueState } from './rescueState.ts';
 import { staffEffects } from './staff.ts';
 import { isLivingProfile } from '../personalSkills.ts';
 import type { UnitProfile } from '../../types/hol.ts';
@@ -31,12 +31,20 @@ interface Reaches { attack: Reach[]; heal: Reach[] }
 
 const empty = (movement: Point[] = []): TacticalRange => ({ movement, attack: [], currentAttack: [], heal: [], currentHeal: [] });
 
-/** Red covers anything that can affect enemies; green covers staff healing. */
-function weaponReaches(token: Token, profile: UnitProfile, state: ReturnType<typeof movementState>): Reaches | null {
-  const member = game.combat?.combatants.find(entry => entry.token?.uuid === token.document.uuid), budget = state.budget;
-  const whole = !!member && !!budget && spentWholeAction(member, budget.round, budget.type);
+/** True once the unit has ended its turn (for example with Wait) in its own phase this round. */
+function turnEnded(document: TokenDocument, state: ReturnType<typeof movementState>): boolean {
+  const member = game.combat?.combatants.find(entry => entry.token?.uuid === document.uuid), budget = state.budget;
+  return !!member && !!budget && endedTurn(member, budget.round, budget.type);
+}
+
+/** Red covers anything that can affect enemies; green covers staff healing. Without a turn state, spent actions are ignored. */
+function weaponReaches(token: Token, profile: UnitProfile, state: ReturnType<typeof movementState> | null): Reaches | null {
+  if (state) {
+    const member = game.combat?.combatants.find(entry => entry.token?.uuid === token.document.uuid), budget = state.budget;
+    if (state.canter || !!member && !!budget && spentWholeAction(member, budget.round, budget.type)) return null;
+  }
   const weapon = profile.equipped;
-  if (!weapon || whole || state.canter || !isLivingProfile(profile)) return null;
+  if (!weapon || !isLivingProfile(profile)) return null;
   const attack: Reach[] = [], heal: Reach[] = [];
   const forecast = buildForecast({ attacker: profile, defender: profile, distance: weapon.range.min });
   if (forecast.attacker.canAct) {
@@ -83,28 +91,20 @@ function currentRings(document: TokenDocument, origin: Point, reaches: Reaches |
   return { attack: [...attack.values()], heal };
 }
 
-export function tacticalRange(token: Token, canPreview?: (point: Point) => boolean): TacticalRange {
-  const document = token.document, scene = document.parent;
-  if (!scene || scene.grid.type !== 1 || !token.actor || isCarried(document)) return empty();
-  const profile = buildUnitProfile(token.actor, { weaponTags }), state = movementState(token);
-  if (!isLivingProfile(profile)) return empty();
-  const member = game.combat?.combatants.find(entry => entry.token?.uuid === document.uuid), budget = state.budget;
-  const whole = !!member && !!budget && spentWholeAction(member, budget.round, budget.type);
-  const acted = !!member && !!budget && (whole || recordedHalfActions(member, budget.round, budget.type) > 0);
-  const last = budget?.path?.at(-1);
-  const displaced = !!budget?.displaced || !!last && (last.x !== document.x || last.y !== document.y);
-  const origin = !state.canter && !acted && !displaced ? state.budget?.origin ?? document : document;
-  const allowance = profile.status.blocksMove || acted && !state.canter ? 0
-    : state.canter || !state.budget?.origin || displaced ? state.remaining : state.total;
-  const occupants = Array.from(scene.tokens).filter(other =>
-    game.user.isGM || !other.hidden && other.object?.visible !== false);
-  const positions = reachableMovement(token, origin, allowance, occupants, canPreview);
+function previewOccupants(scene: Scene): TokenDocument[] {
+  return Array.from(scene.tokens).filter(other => game.user.isGM || !other.hidden && other.object?.visible !== false);
+}
+
+/** Blue movement from origin, with the reach from every reachable position outside it. */
+function envelope(token: Token, origin: Point, allowance: number, reaches: Reaches | null,
+  canPreview?: (point: Point) => boolean): TacticalRange {
+  const document = token.document, scene = document.parent!;
+  const positions = reachableMovement(token, origin, allowance, previewOccupants(scene), canPreview);
   const size = scene.grid.size, blue = new Map<string, Point>();
   for (const point of positions) for (let x = 0; x < document.width; x++) for (let y = 0; y < document.height; y++) {
     const cell = { x: point.x + x * size, y: point.y + y * size };
     blue.set(key(cell), cell);
   }
-  const reaches = weaponReaches(token, profile, state);
   if (!reaches) return empty([...blue.values()]);
   const max = Math.max(...reaches.attack.map(reach => reach.max), ...reaches.heal.map(reach => reach.max));
   if (positions.length * (max * 2 + document.width) * (max * 2 + document.height) > 2000000) {
@@ -119,6 +119,34 @@ export function tacticalRange(token: Token, canPreview?: (point: Point) => boole
   const current = currentRings(document, document, reaches, canPreview);
   return { movement: [...blue.values()], attack: [...red.values()], currentAttack: current.attack,
     heal: [...green.values()], currentHeal: current.heal };
+}
+
+/** A whole turn's reach from where the unit stands, ignoring anything already spent (a danger zone). */
+export function threatRange(token: Token, canPreview?: (point: Point) => boolean): TacticalRange {
+  const document = token.document, scene = document.parent;
+  if (!scene || scene.grid.type !== 1 || !token.actor || isCarried(document)) return empty();
+  const profile = buildUnitProfile(token.actor, { weaponTags, rescuing: !!rescueState(document).carrying });
+  if (!isLivingProfile(profile)) return empty();
+  const allowance = profile.status.blocksMove ? 0 : baseMovement(token.actor, profile);
+  return envelope(token, document, allowance, weaponReaches(token, profile, null), canPreview);
+}
+
+export function tacticalRange(token: Token, canPreview?: (point: Point) => boolean): TacticalRange {
+  const document = token.document, scene = document.parent;
+  if (!scene || scene.grid.type !== 1 || !token.actor || isCarried(document)) return empty();
+  const profile = buildUnitProfile(token.actor, { weaponTags }), state = movementState(token);
+  if (!isLivingProfile(profile)) return empty();
+  // After Wait the turn is over, so preview the next turn from where the unit now stands.
+  if (turnEnded(document, state)) return threatRange(token, canPreview);
+  const member = game.combat?.combatants.find(entry => entry.token?.uuid === document.uuid), budget = state.budget;
+  const whole = !!member && !!budget && spentWholeAction(member, budget.round, budget.type);
+  const acted = !!member && !!budget && (whole || recordedHalfActions(member, budget.round, budget.type) > 0);
+  // Only recorded displacement re-anchors the envelope; the live position can briefly disagree with the path mid-move.
+  const displaced = !!budget?.displaced;
+  const origin = !state.canter && !acted && !displaced ? state.budget?.origin ?? document : document;
+  const allowance = profile.status.blocksMove || acted && !state.canter ? 0
+    : state.canter || !state.budget?.origin || displaced ? state.remaining : state.total;
+  return envelope(token, origin, allowance, weaponReaches(token, profile, state), canPreview);
 }
 
 export function registerRangeOverlay(): void {
@@ -166,7 +194,8 @@ export function registerRangeOverlay(): void {
     if (forced && (key(rendered) === key(forced) || key(token.document) !== key(forced))) forcedPositions.delete(token.document);
     const position = forcedPositions.get(token.document) ?? rendered, positionKey = key(position);
     if (currentToken === token && currentPosition === positionKey) return;
-    const profile = buildUnitProfile(token.actor, { weaponTags }), reaches = weaponReaches(token, profile, movementState(token));
+    const profile = buildUnitProfile(token.actor, { weaponTags }), state = movementState(token);
+    const reaches = weaponReaches(token, profile, turnEnded(token.document, state) ? null : state);
     const canPreview = visibilityFor(token);
     const current = currentRings(token.document, position, reaches, canPreview);
     paint(4, current.heal, canPreview);
