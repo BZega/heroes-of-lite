@@ -124,15 +124,20 @@ function fixture() {
       return (await this.parent.updateEmbeddedDocuments('Token', [{ _id: this.id, ...changes }], operation))[0];
     },
     async setFlag(scope, key, value) { await this.update({ [`flags.${scope}.${key}`]: value }); },
-    async move(path) {
+    async move(path, operation = {}) {
       if (rejectMove) return false;
       const actual = rewritePath ?? path;
+      if (!operation.constrainOptions?.ignoreWalls && this.object.checkCollision(actual.at(-1), {
+        type: 'move', mode: 'any', origin: actual[0]
+      })) return false;
       const movement = { origin: { x: this.x, y: this.y }, passed: { waypoints: actual }, destination: actual.at(-1) };
-      if (!call('preMoveToken', this, movement, {})) return false;
-      const changes = { x: actual.at(-1).x, y: actual.at(-1).y };
-      if (!call('preUpdateToken', this, changes, {})) return false;
+      if (!call('preMoveToken', this, movement, operation)) return false;
+      const changes = { x: actual.at(-1).x, y: actual.at(-1).y,
+        ...(actual.at(-1).elevation === undefined ? {} : { elevation: actual.at(-1).elevation }) };
+      if (!call('preUpdateToken', this, changes, operation)) return false;
       assignPaths(this, changes);
-      call('updateToken', this, changes);
+      call('updateToken', this, changes, operation);
+      call('moveToken', this, movement, operation);
       return true;
     }
   };
@@ -454,27 +459,27 @@ const tests = {
     assert.match(landingError(f.doc, { x: 0, y: 0 }), /occupied/);
     f.doc.object.checkCollision = () => true;
     f.doc.elevation = 5;
-    const update = f.doc.update;
+    const update = f.doc.update, move = f.doc.move;
     const steps = [];
     let operation;
     f.doc.update = function(changes, options) {
-      steps.push('x' in changes ? 'move' : changes[`flags.${SYSTEM}.movement`]?.used === 0 ? 'wipe' : 'other');
-      if ('x' in changes) operation = options;
+      steps.push(changes[`flags.${SYSTEM}.movement`]?.used === 0 ? 'wipe' : 'other');
       return update.call(this, changes, options);
     };
+    f.doc.move = function(path, options) { steps.push('move'); operation = options; return move.call(this, path, options); };
     await resolveMovementReset(f.token, movementState(f.token).turnKey, { x: 200, y: 0 }, f.gm);
     assert.deepEqual([f.doc.x, f.doc.y, f.doc.elevation, movementState(f.token).used], [0, 0, 20, 0]);
-    assert.deepEqual(operation, { movement: false, animate: false });
+    assert.deepEqual(operation, { constrainOptions: { ignoreWalls: true, ignoreCost: true }, animate: false });
     assert.deepEqual(steps, ['wipe', 'move', 'wipe'], 'movement use is wiped, the unit returns, then use is wiped again');
   },
   'Reset retraces all recorded waypoints in reverse after multiple moves': async () => {
     const f = fixture();
     await f.move(f.path([0], [100], [100, 100]));
     await f.move(f.path([100, 100], [200, 100]));
-    const steps = [], update = f.doc.update;
-    f.doc.update = function(changes, options) {
-      if ('x' in changes) steps.push([changes.x, changes.y]);
-      return update.call(this, changes, options);
+    const steps = [], move = f.doc.move;
+    f.doc.move = function(path, options) {
+      steps.push([path.at(-1).x, path.at(-1).y]);
+      return move.call(this, path, options);
     };
     f.doc.object.checkCollision = () => true;
     f.tile('wall', 100, 100);
@@ -497,6 +502,36 @@ const tests = {
     await assert.rejects(resolveMovementReset(f.token, movementState(f.token).turnKey, { x: 200, y: 100 }, f.gm));
     assert.deepEqual([f.doc.x, f.doc.y, movementState(f.token).used], [100, 100, 3]);
     assert.deepEqual(movementState(f.token).budget.path.map(({ x, y }) => [x, y]), [[0, 0], [100, 0], [100, 100]]);
+  },
+  'A failed reset at the starting position preserves movement used and the recorded route': async () => {
+    const f = fixture();
+    await f.move(f.path([0], [100], [0]));
+    f.reject(true);
+    await assert.rejects(resolveMovementReset(f.token, movementState(f.token).turnKey, { x: 0, y: 0 }, f.gm));
+    assert.equal(movementState(f.token).used, 2);
+    assert.deepEqual(movementState(f.token).budget.path.map(({ x, y }) => [x, y]), [[0, 0], [100, 0], [0, 0]]);
+  },
+  'A previously cleared movement budget can still return along its recorded route': async () => {
+    const f = fixture();
+    await f.move(f.path([0], [100], [200]));
+    f.doc.flags[SYSTEM].movement.used = 0;
+    assert.equal(movementResetReason(f.token), '');
+    await resolveMovementReset(f.token, movementState(f.token).turnKey, { x: 200, y: 0 }, f.gm);
+    assert.equal(f.doc.x, 0);
+    assert.equal(movementState(f.token).remaining, movementState(f.token).total);
+  },
+  'Reset ignores terrain effects on intermediate return waypoints': async () => {
+    const f = fixture();
+    await f.move(f.path([0], [100], [200]));
+    f.tile('forest', 100);
+    const updates = [], update = f.actor.update;
+    f.actor.update = async function(changes) {
+      if ('system.terrain' in changes) updates.push(changes['system.terrain']);
+      return update.call(this, changes);
+    };
+    await resolveMovementReset(f.token, movementState(f.token).turnKey, { x: 200, y: 0 }, f.gm);
+    assert(!updates.includes('forest'), 'the return path must not apply intermediate terrain');
+    assert.equal(f.actor.system.terrain, 'plain');
   },
   'Players cannot request a reset, including through an old or forged GM request': async () => {
     const f = fixture();
@@ -1432,12 +1467,44 @@ const tests = {
     tile.setFlag = async (scope, key, value) => { tile.flags[scope][key] = value; };
     canvas.tiles.controlled = [{ document: tile }];
     const previous = globalThis.foundry;
-    globalThis.foundry = { applications: { api: { DialogV2: { prompt: async () => 'forest' } } } };
+    globalThis.foundry = { applications: { api: { DialogV2: { prompt: async config => {
+      assert.match(config.content, /<option value="plain" selected>/);
+      return 'forest';
+    } } } } };
     try {
       await promptRegionTerrain('tiles');
       assert.equal(tile.flags[SYSTEM].terrain, 'forest');
       assert.equal(f.actor.system.terrain, 'forest');
+      foundry.applications.api.DialogV2.prompt = async config => {
+        assert.match(config.content, /<option value="forest" selected>/);
+        assert.doesNotMatch(config.content, /<option value="plain" selected>/);
+        return null;
+      };
+      await promptRegionTerrain('tiles');
+      const mountain = f.tile('mountain', 100);
+      canvas.tiles.controlled.push({ document: mountain });
+      foundry.applications.api.DialogV2.prompt = async config => {
+        assert.match(config.content, /<option value="" selected disabled>Choose terrain/);
+        return null;
+      };
+      await promptRegionTerrain('tiles');
+      assert.equal(tile.flags[SYSTEM].terrain, 'forest');
+      assert.equal(mountain.flags[SYSTEM].terrain, 'mountain');
     } finally { globalThis.foundry = previous; }
+  },
+  'A newly created terrain tile shows its chosen tag and reports a missing persisted tag': async () => {
+    const f = fixture();
+    const tile = await createTerrainTile('mountain', { x: 100, y: 0 });
+    canvas.tiles.controlled = [{ document: tile }];
+    const previous = globalThis.foundry;
+    globalThis.foundry = { applications: { api: { DialogV2: { prompt: async config => {
+      assert.match(config.content, /<option value="mountain" selected>/);
+      return null;
+    } } } } };
+    try { await promptRegionTerrain('tiles'); }
+    finally { globalThis.foundry = previous; }
+    f.scene.createEmbeddedDocuments = async () => [{ flags: {} }];
+    await assert.rejects(createTerrainTile('forest', { x: 0, y: 0 }), /without its selected tag/);
   },
   'Terrain palette displays bundled pictures and creates the chosen tile at the view center': async () => {
     const f = fixture();

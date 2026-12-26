@@ -74,7 +74,141 @@ async function launchBrowser() {
   throw new Error(`Unable to launch a Chromium browser. Run "npx playwright install chromium".\n${lastError}`);
 }
 
+async function checkShopControls() {
+  const { server, port } = await startServer();
+  const browser = await launchBrowser();
+  const page = await browser.newPage({ viewport: { width: 1000, height: 900 } });
+  try {
+    await page.goto(`http://127.0.0.1:${port}/templates/apps/commerce.html`);
+    await page.addStyleTag({ content: 'button { display: block; width: 100%; }' });
+    await page.addStyleTag({ url: `http://127.0.0.1:${port}/hol.css` });
+    await page.addScriptTag({ url: `http://127.0.0.1:${port}/node_modules/handlebars/dist/handlebars.js` });
+    await page.evaluate(async () => {
+      document.body.innerHTML = '';
+      Handlebars.registerHelper('eq', (a, b) => a === b);
+      const template = Handlebars.compile(await (await fetch('/templates/apps/commerce.html')).text());
+      const seed = (await (await fetch('/data/seed/weapons.json')).json())[0];
+      const item = { id: seed.id, type: 'weapon', name: seed.name, img: '', flags: {},
+        system: { ...seed, refines: [{ id: '', name: '' }, { id: '', name: '' }] } };
+      globalThis.shopTest = { item, errors: [], settings: { revision: 'initial',
+        offers: [{ id: item.id, item, enabled: true, price: 500, definitions: [] },
+          { id: 'example.test', item: { ...structuredClone(item), id: 'example.test', name: 'Example sword' },
+            enabled: true, price: 500, definitions: [] }], refines: [] } };
+      globalThis.Hooks = { on: () => 1, off: () => {} };
+      globalThis.canvas = null;
+      globalThis.ui = { notifications: { error: message => shopTest.errors.push(message) } };
+      globalThis.game = { user: { isGM: true }, users: { activeGM: { isSelf: true } }, actors: [],
+        settings: { get: () => shopTest.settings, set: async (_scope, _key, value) => {
+          await new Promise(resolve => setTimeout(resolve, 30));
+          shopTest.settings = value;
+        } } };
+      let serial = 0;
+      globalThis.foundry = { utils: { deepClone: value => structuredClone(value), randomID: () => `new${++serial}` },
+        applications: { api: {
+          HandlebarsApplicationMixin: base => base,
+          DialogV2: { confirm: async () => true },
+          ApplicationV2: class {
+            constructor() {
+              this.element = document.createElement('section');
+              this.element.className = 'heroes-of-lite hol-sheet commerce-app';
+              document.body.append(this.element);
+              this.element.addEventListener('click', event => {
+                const button = event.target.closest('[data-action]');
+                const action = button && this.constructor.DEFAULT_OPTIONS.actions[button.dataset.action];
+                if (action) void action.call(this, event, button);
+              });
+            }
+            async render() {
+              const context = await this._prepareContext();
+              this.element.dataset.mode = this.mode;
+              this.element.innerHTML = template(context);
+              this._onRender(context, {});
+              return this;
+            }
+            _onRender() {}
+            _onClose() {}
+            async close() { this._onClose({}); this.element.remove(); }
+          }
+        } } };
+      const { default: CommerceApp } = await import('/dist/modules/sheets/commerceApp.js');
+      shopTest.CommerceApp = CommerceApp;
+      shopTest.manager = new CommerceApp('stock', [item]);
+      await shopTest.manager.render();
+    });
+
+    const stock = page.locator('[data-mode="stock"]');
+    const base = stock.locator('[data-offer="weapon.sword.iron"]').first();
+    if (await base.locator('[data-action="edit"], [data-action="deleteOffer"]').count()
+      || await base.locator('[data-action="design"]').count() !== 1) {
+      throw new Error('Base weapons must be protected while allowing variants.');
+    }
+    const listing = stock.locator('article[data-offer="example.test"]');
+    const edit = listing.locator('[data-action="edit"]');
+    const remove = listing.locator('[data-action="deleteOffer"]');
+    const editBox = await edit.boundingBox();
+    const deleteBox = await remove.boundingBox();
+    if (!editBox || !deleteBox || Math.abs(editBox.y - deleteBox.y) > 1 || deleteBox.x <= editBox.x) {
+      throw new Error('Shop Edit and Delete buttons must be side by side.');
+    }
+
+    await edit.click();
+    const designer = page.locator('[data-mode="customize"]');
+    await designer.locator('[data-custom-name]').fill('Updated sword');
+    await designer.locator('[data-custom-price]').fill('-1');
+    if (await designer.locator('[data-action="saveEdit"]').isEnabled()
+      || !await designer.locator('[data-commerce-reason]').isVisible()) {
+      throw new Error('Invalid listing prices must disable saving and explain why.');
+    }
+    await designer.locator('[data-custom-price]').fill('0');
+    if (!await designer.locator('[data-action="saveEdit"]').isEnabled()
+      || !(await designer.locator('[data-commerce-total]').innerText()).includes('0g')) {
+      throw new Error('A zero Gold listing must remain valid.');
+    }
+    await designer.locator('[data-custom-price]').fill('650');
+    await designer.locator('[data-action="saveEdit"]').click();
+    try {
+      await page.waitForFunction(() => shopTest.settings.offers.find(offer => offer.id === 'example.test')?.item.name === 'Updated sword'
+        && shopTest.settings.offers.find(offer => offer.id === 'example.test')?.price === 650, null, { timeout: 2000 });
+    } catch {
+      throw new Error(`Editing failed: ${JSON.stringify(await page.evaluate(() => ({
+        offer: shopTest.settings.offers.find(offer => offer.id === 'example.test'), errors: shopTest.errors
+      })))}`);
+    }
+    if (!await page.evaluate(() => shopTest.settings.offers.find(offer => offer.id === 'example.test').enabled
+      && shopTest.settings.offers.length === 2)) {
+      throw new Error('Editing must preserve the listing and its enabled state.');
+    }
+
+    await base.locator('[data-action="design"]').click();
+    if (await designer.locator('[data-action="saveEdit"]').count()) {
+      throw new Error('The base weapon designer must not allow editing the base listing.');
+    }
+    await designer.locator('[data-custom-name]').fill('New variant');
+    await designer.locator('[data-action="forge"]').dblclick({ delay: 1 });
+    await page.waitForFunction(() => shopTest.settings.offers.some(offer => offer.item.name === 'New variant'), null, { timeout: 2000 });
+    if (!await page.evaluate(() => shopTest.settings.offers.length === 3
+      && !shopTest.settings.offers.find(offer => offer.item.name === 'New variant').enabled)) {
+      throw new Error('Creating a variant must add a separate disabled listing.');
+    }
+
+    await listing.locator('[data-shop-price]').fill('700');
+    await listing.locator('[data-action="deleteOffer"]').click();
+    await page.waitForFunction(() => !shopTest.settings.offers.some(offer => offer.id === 'example.test'), null, { timeout: 2000 });
+    if (!await page.evaluate(() => shopTest.settings.deletedOfferIds.includes('example.test')
+      && shopTest.settings.offers.some(offer => offer.id === 'weapon.sword.iron') && !shopTest.errors.length)) {
+      throw new Error('Deleting must persist the deletion without reporting an error.');
+    }
+    console.log('Shop controls: edit, variant, deletion, and layout passed.');
+  } finally {
+    await page.close();
+    await browser.close();
+    server.close();
+  }
+}
+
 async function run() {
+  if (process.argv.includes('--shop-only')) return checkShopControls();
+  await checkShopControls();
   await renderPreviews();
   await mkdir(shotDir, { recursive: true });
 

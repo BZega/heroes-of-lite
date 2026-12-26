@@ -7,6 +7,7 @@ import { phaseRound, phaseState } from '../combat/phaseState.ts';
 import { withTurnLock } from '../combat/turnLock.ts';
 import { clearStatusesOnKO } from '../effects/statuses.ts';
 import { isLivingActor, itemMagnitude } from '../personalSkills.ts';
+import { isMovementReset } from '../combat/movementResetState.ts';
 
 type UtilityKind = 'shineBarrier' | 'mine' | 'torch';
 
@@ -604,7 +605,7 @@ export function registerUtilityItems(): void {
     })();
   });
   Hooks.on('moveToken', (token: TokenDocument, movement: TokenMovementData) => {
-    if (!game.users.activeGM?.isSelf || !movement?.destination
+    if (!game.users.activeGM?.isSelf || isMovementReset(token) || !movement?.destination
       || !Number.isFinite(movement.destination.x) || !Number.isFinite(movement.destination.y)) return;
     const destination = { x: movement.destination.x, y: movement.destination.y };
     void withTurnLock(() => checkMinesForToken(token, destination)).catch(error => {

@@ -92,7 +92,7 @@ export const WINDOWS = [
         { id: 'steel', name: 'Steel', system: { category: 'basic' }, price: 200, enabled: true, description: "Adds +3 to the Weapon's Might." },
         { id: 'silver', name: 'Silver', system: { category: 'advanced' }, price: 600, enabled: true, description: "Adds +4 to the Weapon's Might." }
       ] } },
-    { slug: 'weapon-designer', context: { ...forgeContext, title: 'Design Shop Weapon', customize: true,
+    { slug: 'weapon-designer', context: { ...forgeContext, title: 'Design Shop Weapon', customize: true, canEditListing: true,
       customName: 'Custom Knight Commander Blade', customPrice: 1500, price: 1500, chooseActor: false } }
   ].map(window => ({ ...window, title: window.context.title, template: 'commerce.html', dir: 'apps',
     classes: 'commerce-app', width: 820, height: 720 })),

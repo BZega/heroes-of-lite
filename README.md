@@ -140,10 +140,11 @@ Shop and blacksmith stock have separate GM managers. Shop stock is shared and
 unlimited. Use the weapon-type, Items and All categories to browse it. Siege
 listings are visible only in the GM shop manager while one Siege Emplacement
 token is selected; they do not appear in player shops, including All.
-**Edit** opens a two-slot designer with compatible Basic,
-Advanced and GM-only Attributes, a custom name and sale price. **Edit Listing**
-updates the existing offer; **Create Variant** adds a separate unchecked listing.
-**Delete** removes a weapon listing from the shop. Unknown prices, such as Siege
+Base weapons cannot be edited or deleted; **Create Variant** opens a two-slot
+designer to make a separate unchecked listing. Other weapon listings also offer
+**Edit** and **Delete**; **Edit Listing** updates the existing offer. The designer
+supports compatible Basic, Advanced and GM-only Attributes, a custom name and
+sale price. Unknown prices, such as Siege
 weapons, must be set by the GM before sale. Printed example prices are preserved;
 Might and range are derived from the base weapon and Attribute definitions where
 example tables disagree with those definitions.
@@ -288,9 +289,11 @@ Under **Movement** in the unit controls (also embedded on both sheet modes),
 the GM's **Force Reset Movement** becomes available when the active unit has
 used movement but has not spent an action. It clears movement used, retraces the
 recorded route to the starting location and elevation ignoring walls, units and
-terrain, then clears movement used again. It does not undo HP, items or revealed
-information. Old movement records without a complete route cannot be reset; the
-next fresh turn records one. Reset requires configured encounter phases with unit activation;
+terrain, then clears movement used again. Intermediate terrain and Mines do not
+trigger during the return; terrain at the starting location is refreshed afterward.
+It does not undo HP, items or revealed information. Old movement records without
+a complete route cannot be reset; the next fresh turn records one. Reset requires
+configured encounter phases with unit activation;
 legacy initiative does not track actions sufficiently to verify eligibility.
 
 **GM Movement Override: ON/OFF** is an explicit, per-client toggle, off by default.
@@ -424,9 +427,11 @@ Do not reset an already-opened chest unless deliberately restocking it.
 One-time scene setup
 Create terrain. On the Tiles layer, use **Create Terrain Tile** (mountain-sun
 icon, GM only). Choose a terrain, its size in grid spaces, and optionally an
-image path. Tiles use bundled terrain artwork and appear at the centre of
+image path. Tiles are automatically tagged with the chosen terrain, use bundled
+terrain artwork and appear at the centre of
 your view. Move, resize, rotate, duplicate, or delete them using Foundry's normal
-tile tools. **Tag Terrain** also assigns rules to existing selected map-art tiles.
+tile tools. **Tag Terrain** also assigns rules to existing selected map-art tiles
+and shows their current tag when the selection shares one.
 Existing tagged Regions remain supported. Tiles override Regions; the highest
 sorted visible terrain tile wins when tiles overlap. Terrain uses the unit's
 centre point, not the transparent pixels in the image. Hidden tiles do not apply.

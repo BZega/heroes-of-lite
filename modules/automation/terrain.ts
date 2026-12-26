@@ -6,6 +6,7 @@ import { unitPhase } from '../combat/phaseState.ts';
 import { isCarried, rescueState } from '../combat/rescueState.ts';
 import { readMapObject } from '../mapObjects/state.ts';
 import { isLivingProfile } from '../personalSkills.ts';
+import { isMovementReset } from '../combat/movementResetState.ts';
 import type { UnitProfile } from '../../types/hol.ts';
 
 const FLAG = 'terrain';
@@ -156,6 +157,7 @@ export async function createTerrainTile(
     flags: { [SYSTEM_ID]: { [FLAG]: key } }
   }]);
   if (!tile) throw new Error('The terrain tile was not created.');
+  if (taggedTerrain(tile) !== key) throw new Error('The terrain tile was created without its selected tag. Use Tag Terrain to correct it.');
   canvas?.tiles?.activate();
   await syncSceneTerrain(scene);
   return tile;
@@ -193,8 +195,14 @@ export async function promptRegionTerrain(layer: 'regions' | 'tiles' = 'regions'
     return;
   }
   const choices = terrainChoices();
-  const options = Object.entries(choices).filter(([key]) => key).map(([key, label]) =>
-    `<option value="${key}">${label}</option>`).join('');
+  const keys = selected.map(entry => {
+    const key = entry.document.flags?.[SYSTEM_ID]?.[FLAG];
+    return typeof key === 'string' && key && Object.hasOwn(TERRAIN, key) ? key : '';
+  });
+  const current = keys.every(key => key === keys[0]) ? keys[0] : '';
+  const options = (current ? '' : '<option value="" selected disabled>Choose terrain...</option>')
+    + Object.entries(choices).filter(([key]) => key).map(([key, label]) =>
+      `<option value="${key}"${key === current ? ' selected' : ''}>${label}</option>`).join('');
   const key = await foundry.applications.api.DialogV2.prompt({
     window: { title: 'Tag Terrain' },
     content: `<p>Apply terrain to ${selected.length} selected ${layer}.</p><select name="terrain">${options}</select>`,
@@ -210,6 +218,7 @@ export async function promptRegionTerrain(layer: 'regions' | 'tiles' = 'regions'
 export function registerTerrainAutomation(): void {
   Hooks.on('updateToken', (token: TokenDocument, changes: Record<string, unknown>) => {
     if (!['x', 'y', 'elevation', 'width', 'height'].some(key => key in changes)) return;
+    if (isMovementReset(token)) return;
     if (game.users.activeGM ? !game.users.activeGM.isSelf : !token.actor?.isOwner) return;
     void queueTokenTerrain(token);
   });

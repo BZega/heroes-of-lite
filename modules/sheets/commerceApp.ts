@@ -27,6 +27,8 @@ export default class CommerceApp extends foundry.applications.api.HandlebarsAppl
   customPrice?: number;
   private customOffer?: ShopOffer;
   private busy = false;
+  private pendingStockSave?: Promise<void>;
+  private waitingForStock = false;
   private hooks: { name: string; id: number }[] = [];
   private parentApp?: CommerceApp;
   private displayedSettings?: CommerceSettings;
@@ -36,7 +38,7 @@ export default class CommerceApp extends foundry.applications.api.HandlebarsAppl
     classes: ['heroes-of-lite', 'hol-sheet', 'commerce-app'],
     window: { title: 'Shops and Services', icon: 'fas fa-store', resizable: true },
     position: { width: 820, height: 720 },
-    actions: { category: this._onCategory, buy: this._onBuy, edit: this._onEdit, deleteOffer: this._onDeleteOffer,
+    actions: { category: this._onCategory, buy: this._onBuy, edit: this._onEdit, design: this._onEdit, deleteOffer: this._onDeleteOffer,
       saveEdit: this._onSaveEdit, forge: this._onForge,
       visit: this._onVisit, cancel: this._onCancel, toggleAccess: this._onToggleAccess }
   };
@@ -91,6 +93,10 @@ export default class CommerceApp extends foundry.applications.api.HandlebarsAppl
     return this.actor?.items.get(this.weaponId) ?? this.catalog.find(item => item.id === this.weaponId && item.type === 'weapon');
   }
 
+  private isBaseOffer(offer: ShopOffer): boolean {
+    return this.catalog.some(item => item.type === 'weapon' && item.id === offer.id);
+  }
+
   quote(settings = commerceSettings()) {
     const current = this.currentWeapon();
     if (!current) throw new Error('Choose a weapon first.');
@@ -136,7 +142,8 @@ export default class CommerceApp extends foundry.applications.api.HandlebarsAppl
     const offers = settings.offers.filter(offer => (stock || offer.enabled) &&
       (siege || offer.item.system.weaponGroup !== 'siege') &&
       (this.tab === 'all' || (this.tab === 'items' ? offer.item.type === 'consumable' : offer.item.system.weaponGroup === this.tab)))
-      .map(offer => ({ ...offer, validPrice: Number.isSafeInteger(offer.price) && Number(offer.price) >= 0,
+      .map(offer => ({ ...offer, protectedBase: this.isBaseOffer(offer),
+        validPrice: Number.isSafeInteger(offer.price) && Number(offer.price) >= 0,
         facts: this.facts(offer.item), canBuy: !this.busy && !accessBlocked }));
     const weapon = this.currentWeapon();
     const ownedWeapon = this.actor?.items.get(this.weaponId);
@@ -181,10 +188,10 @@ export default class CommerceApp extends foundry.applications.api.HandlebarsAppl
       gold: this.actor?.system.money ?? 0, tabs: [...groups, ...(!forgeStock ? [['items', 'Items']] : []), ['all', 'All']]
         .map(([id, name]) => ({ id, name, selected: this.tab === id })),
       showTabs: !forge, offers, refines, slots, weapons, price, reason, preview,
-      canForge: !reason && !this.busy, busy: this.busy,
+      canForge: !reason && !this.busy, canEditListing: !!this.customOffer && !this.isBaseOffer(this.customOffer), busy: this.busy,
       customName: this.customName || weapon?.name || '', customPrice: price,
       forgeInstructions: this.mode === 'customize'
-          ? 'Edit this listing or create a new variant with up to two compatible Attributes, including GM-only options. Innate Attributes use no slots. No Gold is charged here.'
+          ? `${this.customOffer && this.isBaseOffer(this.customOffer) ? 'Create a new variant' : 'Edit this listing or create a new variant'} with up to two compatible Attributes, including GM-only options. Innate Attributes use no slots. No Gold is charged here.`
           : '200g service fee per purchase + the costs of new/replaced Attributes. No refund for removed Attributes. Innate Attributes use no slots. Permanent Attributes cannot be replaced.'
     };
   }
@@ -196,19 +203,35 @@ export default class CommerceApp extends foundry.applications.api.HandlebarsAppl
       : `${item.system.uses} uses | ${String(item.system.effect ?? '').replace(/<[^>]*>/g, '')}`;
   }
 
-  private async run(action: () => Promise<void>): Promise<void> {
-    if (this.busy) return;
+  private async run(action: () => Promise<void>, renderAfter = true): Promise<void> {
+    if (this.busy) {
+      if (!this.pendingStockSave || this.waitingForStock) return;
+      this.waitingForStock = true;
+      try { await this.pendingStockSave; }
+      finally { this.waitingForStock = false; }
+      if (this.busy) return;
+    }
     this.busy = true;
-    try { await action(); }
+    let releaseStock: (() => void) | undefined;
+    if (!renderAfter) this.pendingStockSave = new Promise(resolve => { releaseStock = resolve; });
+    let succeeded = false;
+    try { await action(); succeeded = true; }
     catch (error) { report(error); }
-    finally { this.busy = false; if (this.element?.isConnected) await this.render().catch(report); }
+    finally {
+      this.busy = false;
+      try { if ((renderAfter || !succeeded) && this.element?.isConnected) await this.render().catch(report); }
+      finally {
+        this.pendingStockSave = undefined;
+        releaseStock?.();
+      }
+    }
   }
 
   override _onRender(context: Record<string, unknown>, options: Record<string, unknown>): void {
     super._onRender(context, options);
-    const bind = (selector: string, handler: (input: HTMLInputElement | HTMLSelectElement) => Promise<void>) =>
+    const bind = (selector: string, handler: (input: HTMLInputElement | HTMLSelectElement) => Promise<void>, renderAfter = true) =>
       this.element.querySelectorAll<HTMLInputElement | HTMLSelectElement>(selector).forEach(input =>
-        input.addEventListener('change', () => { void this.run(() => handler(input)); }));
+        input.addEventListener('change', () => { void this.run(() => handler(input), renderAfter); }));
     bind('[data-shop-enabled], [data-shop-price]', async input => {
       const row = input.closest<HTMLElement>('[data-offer]')!;
       const priceInput = row.querySelector<HTMLInputElement>('[data-shop-price]')!;
@@ -220,7 +243,7 @@ export default class CommerceApp extends foundry.applications.api.HandlebarsAppl
         if (!offer) throw new Error('This listing no longer exists.');
         offer.price = price; offer.enabled = enabled;
       });
-    });
+    }, false);
     bind('[data-forge-enabled], [data-forge-price]', async input => {
       const row = input.closest<HTMLElement>('[data-refine-offer]')!;
       const enabled = row.querySelector<HTMLInputElement>('[data-forge-enabled]')!.checked;
@@ -249,10 +272,30 @@ export default class CommerceApp extends foundry.applications.api.HandlebarsAppl
         if (this.mode === 'customize' || input.value) { this.draft = previous; throw error; }
       }
     });
-    bind('[data-custom-name]', async input => { this.customName = input.value.trim(); });
-    bind('[data-custom-price]', async input => {
-      if (input.value !== '' && (!Number.isSafeInteger(Number(input.value)) || Number(input.value) < 0)) throw new Error('Enter a nonnegative Gold price.');
-      this.customPrice = input.value === '' ? undefined : Number(input.value);
+    const customName = this.element.querySelector<HTMLInputElement>('[data-custom-name]');
+    customName?.addEventListener('input', () => {
+      this.customName = customName.value.trim();
+    });
+    const customPrice = this.element.querySelector<HTMLInputElement>('[data-custom-price]');
+    customPrice?.addEventListener('input', () => {
+      const input = customPrice;
+      const valid = !input.validity.badInput && (input.value === '' || (Number.isSafeInteger(Number(input.value)) && Number(input.value) >= 0));
+      let reason = valid ? '' : 'Enter a nonnegative Gold price.';
+      if (valid) this.customPrice = input.value === '' ? undefined : Number(input.value);
+      let price: number | null = null;
+      if (!reason) {
+        try {
+          price = this.quote().price;
+          if (!Number.isSafeInteger(price) || Number(price) < 0) reason = 'Set a valid price before saving this listing.';
+        } catch (error) { reason = errorText(error); }
+      }
+      const footer = input.closest('.commerce-body')?.querySelector<HTMLElement>('.commerce-footer');
+      const total = footer?.querySelector<HTMLElement>('[data-commerce-total]');
+      const status = footer?.querySelector<HTMLElement>('[data-commerce-reason]');
+      if (total) total.textContent = `Total: ${price != null && Number.isSafeInteger(price) && price >= 0 ? `${price}g` : '--'}`;
+      if (status) { status.textContent = reason; status.hidden = !reason; }
+      footer?.querySelectorAll<HTMLButtonElement>('[data-action="saveEdit"], [data-action="forge"]')
+        .forEach(button => { button.disabled = !!reason; });
     });
     this.element.querySelectorAll<HTMLElement>('[data-drop-slot]').forEach(slot => {
       slot.addEventListener('dragover', event => event.preventDefault());
@@ -317,6 +360,7 @@ export default class CommerceApp extends foundry.applications.api.HandlebarsAppl
       if (this.mode !== 'stock' || !game.user.isGM) throw new Error('Only a GM may edit shop listings.');
       const offer = commerceSettings().offers.find(offer => offer.id === element.dataset.offer);
       if (!offer || offer.item.type !== 'weapon') throw new Error('Choose a weapon listing.');
+      if (this.isBaseOffer(offer) && element.dataset.action !== 'design') throw new Error('Base weapon listings cannot be edited.');
       const app = new CommerceApp('customize', this.catalog);
       app.customBase = foundry.utils.deepClone(offer.item); app.customOffer = foundry.utils.deepClone(offer);
       app.customName = offer.item.name; app.customPrice = offer.price ?? undefined; app.parentApp = this;
@@ -330,6 +374,7 @@ export default class CommerceApp extends foundry.applications.api.HandlebarsAppl
       const id = element.dataset.offer;
       const offer = commerceSettings().offers.find(entry => entry.id === id && entry.item.type === 'weapon');
       if (!offer) throw new Error('This weapon listing no longer exists.');
+      if (this.isBaseOffer(offer)) throw new Error('Base weapon listings cannot be deleted.');
       const confirmed = await foundry.applications.api.DialogV2.confirm({
         window: { title: 'Delete weapon listing' },
         content: `<p>Delete ${escapeHTML(offer.item.name)} from the shop?</p>`,
@@ -352,6 +397,7 @@ export default class CommerceApp extends foundry.applications.api.HandlebarsAppl
       if (this.mode !== 'customize' || !game.user.isGM || !this.customOffer || !this.customBase) {
         throw new Error('Choose a weapon listing to edit.');
       }
+      if (this.isBaseOffer(this.customOffer)) throw new Error('Base weapon listings cannot be edited.');
       const quote = this.quote();
       if (!Number.isSafeInteger(quote.price) || quote.price < 0) throw new Error('Set a valid price.');
       const item = { ...foundry.utils.deepClone(this.customBase), name: this.customName || this.customBase.name,

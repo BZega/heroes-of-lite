@@ -5,6 +5,8 @@ import { advanceUtilityPhase, promptUtilityItem, registerUtilityItems, triggerMi
 import { terrainAtCell } from '../modules/automation/terrain.ts';
 import { landingError } from '../modules/combat/placement.ts';
 import { movementCost } from '../modules/combat/movement.ts';
+import { beginMovementReset, endMovementReset } from '../modules/combat/movementResetState.ts';
+import { withTurnLock } from '../modules/combat/turnLock.ts';
 
 const notices = [];
 const loggedRolls = [];
@@ -348,6 +350,15 @@ makeTile(pathScene, 'crossed-mine', 100, {
 game.combat = pathCombat;
 game.actors.contents = [pathVictim];
 canvas.scene = pathScene;
+pathToken.x = 100;
+beginMovementReset(pathToken);
+hooks.get('moveToken')(pathToken, {
+  origin: { x: 200, y: 0 }, passed: { waypoints: [] }, destination: { x: 100, y: 0 }
+});
+endMovementReset(pathToken);
+await withTurnLock(async () => {});
+assert.equal(pathVictim.system.resources.hp.value, 25, 'a movement reset does not trigger a mine on its return path');
+assert.equal(pathScene.tiles.length, 1);
 pathToken.x = 200;
 hooks.get('moveToken')(pathToken, {
   origin: { x: 0, y: 0 }, passed: { waypoints: [{ x: 100, y: 0 }] }, destination: { x: 200, y: 0 }

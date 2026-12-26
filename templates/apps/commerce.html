@@ -52,13 +52,14 @@
         <input type="number" min="0" step="1" data-custom-price value="{{customPrice}}" placeholder="Set price for unpriced weapons">
       </label>{{/if}}
       <footer class="commerce-footer">
-        <strong>Total: {{#if canForge}}{{price}}g{{else}}{{#if price}}{{price}}g{{else}}--{{/if}}{{/if}}</strong>
-        {{#if reason}}<p role="status">{{reason}}</p>{{/if}}
-        {{#if customize}}<button type="button" data-action="saveEdit" {{#unless canForge}}disabled{{/unless}}>Edit Listing</button>{{/if}}
+        <strong data-commerce-total>Total: {{#if canForge}}{{price}}g{{else}}{{#if price}}{{price}}g{{else}}--{{/if}}{{/if}}</strong>
+        {{#if customize}}<p role="status" data-commerce-reason {{#unless reason}}hidden{{/unless}}>{{reason}}</p>
+        {{else}}{{#if reason}}<p role="status">{{reason}}</p>{{/if}}{{/if}}
+        {{#if canEditListing}}<button type="button" data-action="saveEdit" {{#unless canForge}}disabled{{/unless}}>Edit Listing</button>{{/if}}
         <button type="button" data-action="forge" {{#unless canForge}}disabled{{/unless}}>{{#if customize}}Create Variant{{else}}Buy Refinements{{/if}}</button>
       </footer>
     {{else}}
-      {{#if stock}}<p class="hol-hint">Check listings to offer them. Edit opens a weapon designer with two refine slots, including GM-only Attributes. Save changes to the listing or create a new variant. Prices and stock selections save immediately.</p>{{/if}}
+      {{#if stock}}<p class="hol-hint">Check listings to offer them. Base weapons are protected; use Create Variant to customize a copy. Edit or delete other weapon listings. Prices and stock selections save immediately.</p>{{/if}}
       <div class="commerce-list">
         {{#each offers}}<article class="commerce-row" data-offer="{{id}}">
           <div class="commerce-item-heading">
@@ -68,7 +69,7 @@
             {{else}}<strong>{{price}}g</strong>{{/if}}
           </div>
           <p>{{facts}}</p>
-          {{#if ../stock}}{{#if (eq item.type "weapon")}}<button type="button" data-action="edit" data-offer="{{id}}"><i class="fas fa-pen"></i> Edit</button> <button type="button" data-action="deleteOffer" data-offer="{{id}}"><i class="fas fa-trash"></i> Delete</button>{{/if}}
+          {{#if ../stock}}{{#if (eq item.type "weapon")}}<div class="commerce-row-actions">{{#if protectedBase}}<button type="button" data-action="design" data-offer="{{id}}"><i class="fas fa-plus"></i> Create Variant</button>{{else}}<button type="button" data-action="edit" data-offer="{{id}}"><i class="fas fa-pen"></i> Edit</button><button type="button" data-action="deleteOffer" data-offer="{{id}}"><i class="fas fa-trash"></i> Delete</button>{{/if}}</div>{{/if}}
           {{else}}<button type="button" data-action="buy" data-offer="{{id}}" {{#unless validPrice}}disabled{{/unless}} {{#unless canBuy}}disabled{{/unless}}>Buy One</button>{{/if}}
         </article>{{else}}<p class="commerce-empty">No items offered in this category. The GM can configure stock using the same shop icon.</p>{{/each}}
       </div>

@@ -3611,6 +3611,8 @@
 .commerce-item-heading h3 { flex: 1; }
 .commerce-row input[type="number"] { width: 100px; }
 .commerce-row button { width: auto; margin-top: 5px; padding: 5px 14px; }
+.commerce-row-actions { display: flex; gap: 8px; }
+.commerce-row-actions button { flex: 0 1 auto; }
 .commerce-slots { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
 .commerce-slot label { display: flex; flex-direction: column; gap: 8px; font-weight: 600; }
 .commerce-slot select { width: 100%; }

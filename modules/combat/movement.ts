@@ -11,6 +11,7 @@ import { isRescuePlacement } from './rescue.ts';
 import { isSkillPlacement } from './skillMovement.ts';
 import { blocksSpace } from '../mapObjects/state.ts';
 import { isLivingActor, isLivingProfile, hunterGraspActive } from '../personalSkills.ts';
+import { beginMovementReset, endMovementReset, isMovementReset } from './movementResetState.ts';
 import type { UnitProfile } from '../../types/hol.ts';
 
 interface MovementBudget {
@@ -31,7 +32,6 @@ interface ResolvedMovement {
 }
 
 const resolved = new WeakMap<TokenDocument, ResolvedMovement>();
-const resetting = new WeakSet<TokenDocument>();
 const untrackedPaths = new WeakMap<TokenDocument, MovementWaypoint[]>();
 let overrideUser: string | null = null;
 
@@ -381,7 +381,9 @@ export function movementResetReason(token: Token, isGM = game.user.isGM): string
   if (!isGM) return 'Only a GM may reset movement.';
   const state = movementState(token);
   if (!state.tracked || !state.budget?.origin) return 'No starting position is recorded for this turn.';
-  if (!state.budget.used && !state.budget.canterUsed) return 'This unit has not used movement.';
+  if (!state.budget.used && !state.budget.canterUsed && (state.budget.path?.length ?? 0) <= 1) {
+    return 'This unit has not used movement.';
+  }
   const combat = game.combat;
   const phase = phaseState(combat);
   if (!combat || !phase || phase.index < 0 || !phase.activationRequired) {
@@ -419,12 +421,12 @@ export async function resolveMovementReset(
     assertRescueAvailable(token.document);
     const origin = state.budget!.origin!;
     const document = token.document;
-    const previous = { ...state.budget! };
-    const path = state.budget!.path!;
-    const cleared = { ...state.budget!, used: 0, canterUsed: 0, path: [path[0]!], displaced: false };
+    const path = state.budget!.path!.map(point => ({ ...point }));
+    const previous = { ...state.budget!, path };
+    const cleared = { ...state.budget!, used: 0, canterUsed: 0 };
     const atOrigin = (): boolean => document.x === origin.x && document.y === origin.y
       && (origin.elevation === undefined || document.elevation === origin.elevation);
-    resetting.add(document);
+    beginMovementReset(document);
     try {
       // 1. Wipe movement use, so nothing judges the trip back against a spent budget.
       await document.update({ [`flags.${SYSTEM_ID}.movement`]: cleared, [`flags.${SYSTEM_ID}.postCombatMovement`]: null });
@@ -433,26 +435,34 @@ export async function resolveMovementReset(
       }
       // 2. Retrace the recorded route, ignoring costs, walls, terrain and occupants.
       let remaining = path.length;
+      let completed = false;
       try {
         for (let index = path.length - 2; index >= 0; index--) {
           const point = path[index]!;
-          await document.update({ x: point.x, y: point.y,
-            ...(point.elevation === undefined ? {} : { elevation: point.elevation }) }, { movement: false, animate: false });
+          const moved = await document.move(
+            [{ x: document.x, y: document.y, elevation: document.elevation }, { ...point }],
+            { constrainOptions: { ignoreWalls: true, ignoreCost: true }, animate: false }
+          );
+          if (!moved) throw new Error('Foundry rejected the return path. The unit retains its movement record.');
           if (document.x !== point.x || document.y !== point.y
             || point.elevation !== undefined && document.elevation !== point.elevation) {
             throw new Error('Foundry interrupted the return path. The GM must check the unit.');
           }
           remaining = index + 1;
         }
+        if (!atOrigin()) throw new Error('Foundry did not return the unit to its starting position.');
+        completed = true;
       } finally {
-        if (!atOrigin()) await document.update({ [`flags.${SYSTEM_ID}.movement`]: { ...previous, path: path.slice(0, remaining) } });
+        if (!completed) await document.update({ [`flags.${SYSTEM_ID}.movement`]: { ...previous, path: path.slice(0, remaining) } });
       }
-      if (!atOrigin()) throw new Error('Foundry did not return the unit to its starting position; its movement was left unchanged.');
       // 3. Wipe again, in case anything recorded the trip back as movement.
-      await document.update({ [`flags.${SYSTEM_ID}.movement`]: cleared });
-      if (movementState(token).used !== 0) throw new Error('Movement reset was cancelled or changed. The GM must check the unit.');
+      await document.update({ [`flags.${SYSTEM_ID}.movement`]: { ...cleared, path: [path[0]!], displaced: false } });
+      const final = movementState(token);
+      if (final.budget?.used !== 0 || final.budget.canterUsed !== 0) {
+        throw new Error('The unit returned, but Foundry did not reset its movement. The GM must check the unit.');
+      }
       await queueTokenTerrain(document);
-    } finally { resetting.delete(document); }
+    } finally { endMovementReset(document); }
   });
 }
 
@@ -490,7 +500,7 @@ export function registerMovementAutomation(): void {
   Hooks.on('preMoveToken', (document: TokenDocument, movement: TokenMovementData) => {
     if (document.actor?.type !== 'unit') return;
     // A GM movement reset is an unrestricted return to the start, not movement to validate.
-    if (resetting.has(document) && game.users.activeGM?.isSelf) return;
+    if (isMovementReset(document) && game.users.activeGM?.isSelf) return;
     if (isRescuePlacement(document, movement.destination) || isSkillPlacement(document, movement.destination)) return;
     const path = [movement.origin, ...movement.passed.waypoints, movement.destination]
       .filter((point, index, points) => !index || point.x !== points[index - 1]!.x || point.y !== points[index - 1]!.y);
@@ -523,7 +533,7 @@ export function registerMovementAutomation(): void {
     const destination = { x: Number(changes.x ?? document.x), y: Number(changes.y ?? document.y) };
     if (isRescuePlacement(document, destination) || isSkillPlacement(document, destination)) return;
     try {
-      if (resetting.has(document) && game.users.activeGM?.isSelf) return;
+      if (isMovementReset(document) && game.users.activeGM?.isSelf) return;
       if (document.flags?.[SYSTEM_ID]?.postCombatMovement != null) changes[`flags.${SYSTEM_ID}.postCombatMovement`] = null;
       if (gmMovementOverride() && !resolved.has(document)) { assertRescueAvailable(document); return; }
       const token = tokenObject(document);

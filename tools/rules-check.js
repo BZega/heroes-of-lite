@@ -4383,7 +4383,7 @@ tests['GM shop designer edits in place, creates separate variants and keeps dele
   await withCommerceFixture(async f => {
     game.user = f.gm;
     const stock = f.settings.get('commerce');
-    const original = stock.offers.find(offer => offer.id === 'weapon.sword.iron');
+    const original = stock.offers.find(offer => offer.id === 'example.weapon.sword.iron.3');
     assert(original);
     original.enabled = true;
     const app = new CommerceApp('customize', f.definitions);
@@ -4424,6 +4424,36 @@ tests['GM shop designer edits in place, creates separate variants and keeps dele
       await CommerceApp.open('shop');
       assert(!f.settings.get('commerce').offers.some(offer => offer.id === original.id));
     } finally { foundry.applications.api.DialogV2 = previousDialog; }
+  });
+};
+
+tests['Base shop weapons cannot be edited or deleted but remain available as variant sources'] = async () => {
+  const { default: CommerceApp } = await import('../modules/sheets/commerceApp.ts');
+  await withCommerceFixture(async f => {
+    game.user = f.gm;
+    const base = f.settings.get('commerce').offers.find(offer => offer.id === 'weapon.sword.iron');
+    const original = structuredClone(base);
+    const manager = new CommerceApp('stock', f.definitions);
+    const designer = new CommerceApp('customize', f.definitions);
+    designer.customBase = structuredClone(base.item);
+    designer.customOffer = structuredClone(base);
+    designer.customName = 'Changed base';
+    const oldUI = globalThis.ui, oldError = console.error;
+    const errors = [];
+    globalThis.ui = { notifications: { error: message => errors.push(message) } };
+    console.error = () => {};
+    try {
+      await CommerceApp.DEFAULT_OPTIONS.actions.edit.call(manager, {}, { dataset: { offer: base.id, action: 'edit' } });
+      await CommerceApp.DEFAULT_OPTIONS.actions.deleteOffer.call(manager, {}, { dataset: { offer: base.id } });
+      await CommerceApp.DEFAULT_OPTIONS.actions.saveEdit.call(designer);
+      assert.deepEqual(f.settings.get('commerce').offers.find(offer => offer.id === base.id), original);
+      assert.deepEqual(errors, ['Base weapon listings cannot be edited.', 'Base weapon listings cannot be deleted.',
+        'Base weapon listings cannot be edited.']);
+      designer.close = async () => {};
+      await CommerceApp.DEFAULT_OPTIONS.actions.forge.call(designer);
+      assert.deepEqual(f.settings.get('commerce').offers.find(offer => offer.id === base.id), original);
+      assert(f.settings.get('commerce').offers.some(offer => offer.item.name === 'Changed base' && offer.id !== base.id));
+    } finally { globalThis.ui = oldUI; console.error = oldError; }
   });
 };
 
